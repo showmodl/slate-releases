@@ -5,6 +5,7 @@ use tauri::{Emitter, Manager};
 
 pub const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const WEBPANEL_PREFIX: &str = "webpanel_";
+const AI_DRAWER_PREFIX: &str = "ai-drawer-";
 const F11_TITLE_PREFIX: &str = "__SLATE_F11__:";
 const HASH_TITLE_PREFIX: &str = "__SLATE_HASH__:";
 
@@ -129,7 +130,7 @@ const ADBLOCK_SCRIPT: &str = r#"
 })();
 "#;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PanelEntry {
     pub url: String,
     pub clip_selector: Option<String>,
@@ -137,6 +138,8 @@ pub struct PanelEntry {
     pub dark_mode: bool,
     pub adblock: bool,
     pub locked: bool,
+    pub is_ai: bool,
+    pub bounds: PanelBounds,
 }
 
 /// Tracks the currently loaded URL, clip config, and display options for each child web panel.
@@ -156,7 +159,8 @@ struct ClipperHashPayload {
     hash: String,
 }
 
-struct PanelBounds {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelBounds {
     x: f64,
     y: f64,
     width: f64,
@@ -1014,7 +1018,12 @@ fn build_panel_init_script(
     locked: bool,
     full_height: f64,
     crop_top: f64,
+    is_ai: bool,
 ) -> Result<String, String> {
+    if is_ai {
+        return Ok(BLOCK_F11_SCRIPT.to_string());
+    }
+
     let mut parts = Vec::with_capacity(6);
     parts.push(BLOCK_F11_SCRIPT.to_string());
 
@@ -1045,6 +1054,7 @@ fn create_child_panel(
     dark_mode: bool,
     adblock: bool,
     locked: bool,
+    is_ai: bool,
     bounds: PanelBounds,
 ) -> Result<(), String> {
     let parsed_url = parse_panel_url(&url)?;
@@ -1056,6 +1066,7 @@ fn create_child_panel(
         locked,
         bounds.full_height,
         bounds.crop_top,
+        is_ai,
     )?;
 
     let app_title = app.clone();
@@ -1068,10 +1079,10 @@ fn create_child_panel(
         .user_agent(CHROME_USER_AGENT)
         .initialization_script(&init_script)
         .on_new_window(move |_url, _features| {
-            if adblock {
-                tauri::webview::NewWindowResponse::Deny
-            } else {
+            if is_ai || !adblock {
                 tauri::webview::NewWindowResponse::Allow
+            } else {
+                tauri::webview::NewWindowResponse::Deny
             }
         })
         .on_document_title_changed(move |_wv, title| {
@@ -1107,6 +1118,8 @@ fn create_child_panel(
             dark_mode,
             adblock,
             locked,
+            is_ai,
+            bounds,
         },
     );
     Ok(())
@@ -1125,12 +1138,14 @@ fn update_existing_panel(
     dark_mode: bool,
     adblock: bool,
     locked: bool,
+    is_ai: bool,
     bounds: PanelBounds,
 ) -> Result<(), String> {
     let needs_recreate = entries.get(&id).is_some_and(|e| {
         e.clip_selector != clip_selector
             || e.clip_actions != clip_actions
             || e.adblock != adblock
+            || e.is_ai != is_ai
     });
 
     if needs_recreate {
@@ -1147,6 +1162,7 @@ fn update_existing_panel(
             dark_mode,
             adblock,
             locked,
+            is_ai,
             bounds,
         );
     }
@@ -1157,24 +1173,26 @@ fn update_existing_panel(
         wv.navigate(parsed_url).map_err(|e| e.to_string())?;
     }
 
-    let dark_changed = entries
-        .get(&id)
-        .is_some_and(|current| current.dark_mode != dark_mode);
-    if dark_changed {
-        let js = format!(
-            "if (typeof window.__slateSetDarkMode === 'function') {{ window.__slateSetDarkMode({dark_mode}, true); }}"
-        );
-        let _ = wv.eval(js);
-    }
+    if !is_ai {
+        let dark_changed = entries
+            .get(&id)
+            .is_some_and(|current| current.dark_mode != dark_mode);
+        if dark_changed {
+            let js = format!(
+                "if (typeof window.__slateSetDarkMode === 'function') {{ window.__slateSetDarkMode({dark_mode}, true); }}"
+            );
+            let _ = wv.eval(js);
+        }
 
-    let lock_changed = entries
-        .get(&id)
-        .is_some_and(|current| current.locked != locked);
-    if lock_changed {
-        let js = format!(
-            "if (typeof window.__slateSetLocked === 'function') {{ window.__slateSetLocked({locked}, true); }}"
-        );
-        let _ = wv.eval(js);
+        let lock_changed = entries
+            .get(&id)
+            .is_some_and(|current| current.locked != locked);
+        if lock_changed {
+            let js = format!(
+                "if (typeof window.__slateSetLocked === 'function') {{ window.__slateSetLocked({locked}, true); }}"
+            );
+            let _ = wv.eval(js);
+        }
     }
 
     entries.insert(
@@ -1186,6 +1204,8 @@ fn update_existing_panel(
             dark_mode,
             adblock,
             locked,
+            is_ai,
+            bounds,
         },
     );
 
@@ -1195,12 +1215,14 @@ fn update_existing_panel(
         .map_err(|e| e.to_string())?;
     wv.set_size(bounds.size()).map_err(|e| e.to_string())?;
 
-    let viewport_js = format!(
-        "if (typeof window.__slateSyncViewport === 'function') {{ window.__slateSyncViewport({}, {}); }}",
-        bounds.full_height.max(0.0).round() as i64,
-        bounds.crop_top.max(0.0).round() as i64
-    );
-    let _ = wv.eval(viewport_js);
+    if !is_ai {
+        let viewport_js = format!(
+            "if (typeof window.__slateSyncViewport === 'function') {{ window.__slateSyncViewport({}, {}); }}",
+            bounds.full_height.max(0.0).round() as i64,
+            bounds.crop_top.max(0.0).round() as i64
+        );
+        let _ = wv.eval(viewport_js);
+    }
     Ok(())
 }
 
@@ -1219,6 +1241,7 @@ pub fn upsert_web_panel(
     width: f64,
     height: f64,
     visible: bool,
+    panel_type: Option<String>,
     clip_selector: Option<String>,
     clip_actions: Option<String>,
     dark_mode: Option<bool>,
@@ -1236,12 +1259,21 @@ pub fn upsert_web_panel(
         return Ok(());
     }
 
-    let clip_selector = normalize_selector(clip_selector);
-    let clip_actions = normalize_actions_json(clip_actions);
-    let is_clip = clip_selector.is_some() || clip_actions.is_some() || adblock == Some(true);
-    let dark_mode = dark_mode.unwrap_or(is_clip);
-    let adblock = adblock.unwrap_or(is_clip);
-    let locked = locked.unwrap_or(is_clip);
+    let is_ai = panel_type.as_deref() == Some("ai") || id.starts_with(AI_DRAWER_PREFIX);
+    let (clip_selector, clip_actions, dark_mode, adblock, locked) = if is_ai {
+        (None, None, false, false, false)
+    } else {
+        let clip_selector = normalize_selector(clip_selector);
+        let clip_actions = normalize_actions_json(clip_actions);
+        let is_clip = clip_selector.is_some() || clip_actions.is_some() || adblock == Some(true);
+        (
+            clip_selector,
+            clip_actions,
+            dark_mode.unwrap_or(is_clip),
+            adblock.unwrap_or(is_clip),
+            locked.unwrap_or(is_clip),
+        )
+    };
 
     let bounds = PanelBounds {
         x,
@@ -1265,6 +1297,7 @@ pub fn upsert_web_panel(
             dark_mode,
             adblock,
             locked,
+            is_ai,
             bounds,
         );
     }
@@ -1280,6 +1313,7 @@ pub fn upsert_web_panel(
         dark_mode,
         adblock,
         locked,
+        is_ai,
         bounds,
     )
 }
@@ -1338,12 +1372,21 @@ pub fn set_web_panel_dark_mode(
 #[tauri::command(async)]
 pub fn set_web_panel_visible(
     app: tauri::AppHandle,
+    state: tauri::State<'_, WebPanelState>,
     id: String,
     visible: bool,
 ) -> Result<(), String> {
     if let Some(wv) = app.get_webview(&id) {
         if visible {
+            let saved_bounds = state
+                .lock_entries()
+                .ok()
+                .and_then(|entries| entries.get(&id).map(|e| e.bounds));
             wv.show().map_err(|e| e.to_string())?;
+            if let Some(bounds) = saved_bounds {
+                let _ = wv.set_position(bounds.position());
+                let _ = wv.set_size(bounds.size());
+            }
         } else {
             wv.hide().map_err(|e| e.to_string())?;
         }
@@ -1416,7 +1459,9 @@ pub fn close_web_panels_except(
     let mut to_close = Vec::new();
 
     for (label, wv) in app.webviews() {
-        if label.starts_with(WEBPANEL_PREFIX) && !keep.contains(label.as_str()) {
+        if (label.starts_with(WEBPANEL_PREFIX) || label.starts_with(AI_DRAWER_PREFIX))
+            && !keep.contains(label.as_str())
+        {
             to_close.push(wv);
         }
     }
@@ -1444,7 +1489,7 @@ mod tests {
     fn escapes_clip_selector_in_init_script() {
         let sel = r#"div#app > table.schedule[data-name="dtek's"]:nth-of-type(2)"#;
         let actions = r##"[{"kind":"input","selector":"#street","value":"Хрещатик"}]"##;
-        let script = build_panel_init_script(Some(sel), Some(actions), true, true, true, 400.0, 40.0).unwrap();
+        let script = build_panel_init_script(Some(sel), Some(actions), true, true, true, 400.0, 40.0, false).unwrap();
         assert!(script.contains("__SLATE_F11__:"));
         assert!(script.contains("slate-adblock-style"));
         assert!(script.contains("__slateSetDarkMode"));
@@ -1455,11 +1500,18 @@ mod tests {
         assert!(script.contains("__SLATE_HASH__:"));
         assert!(script.contains(r#"\"dtek's\""#));
 
-        let ai_script = build_panel_init_script(None, None, false, false, false, 400.0, 0.0).unwrap();
+        let non_clip_script = build_panel_init_script(None, None, false, false, false, 400.0, 0.0, false).unwrap();
+        assert!(!non_clip_script.contains("slate-adblock-style"));
+        assert!(!non_clip_script.contains("__slateClipInstalled"));
+        assert!(!non_clip_script.contains("slate-clip-style"));
+        assert!(non_clip_script.contains("__slateSetLocked"));
+        assert!(non_clip_script.contains("__slateSyncViewport"));
+
+        let ai_script = build_panel_init_script(None, None, true, true, true, 400.0, 0.0, true).unwrap();
+        assert!(ai_script.contains("__SLATE_F11__:"));
         assert!(!ai_script.contains("slate-adblock-style"));
-        assert!(!ai_script.contains("__slateClipInstalled"));
-        assert!(!ai_script.contains("slate-clip-style"));
-        assert!(ai_script.contains("__slateSetLocked"));
-        assert!(ai_script.contains("__slateSyncViewport"));
+        assert!(!ai_script.contains("__slateSetDarkMode"));
+        assert!(!ai_script.contains("__slateSetLocked"));
+        assert!(!ai_script.contains("__slateSyncViewport"));
     }
 }

@@ -1,4 +1,5 @@
 import './games.js';
+import { initAiDrawer } from './ai-drawer.js';
 import { initAllWorkspaces, initWorkspaceGrid } from './workspace-grid.js';
 
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
@@ -196,6 +197,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Активируем модульную сетку для «Учёбы» и «Работы»
   initAllWorkspaces();
+  initAiDrawer();
 
   // Восстанавливаем пользовательские вкладки, созданные в прошлых сессиях
   loadCustomSpaces().forEach((space) => mountCustomSpace(space));
@@ -403,6 +405,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 280);
   });
 
+  window.__TAURI__?.event?.listen?.('slate:main-restored', () => {
+    window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+    }, 120);
+  });
+
   // --- Синхронизация настроек (slate_settings) и модальные окна ----------
   const loadSlateSettings = () => {
     try {
@@ -433,6 +442,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const enabled = await tauriInvoke('get_startup_greeting_enabled').catch(() => true);
       saveSlateSettings({ startupGreeting: Boolean(enabled) });
     }
+
+    const minimizeToTray =
+      typeof settings.minimizeToTray === 'boolean' ? settings.minimizeToTray : true;
+    if (settings.minimizeToTray === undefined) {
+      saveSlateSettings({ minimizeToTray: true });
+    }
+    await tauriInvoke('set_minimize_to_tray', { enabled: minimizeToTray }).catch(() => {});
   })();
 
   let activeModalClose = null;
@@ -547,18 +563,46 @@ document.addEventListener('DOMContentLoaded', () => {
 
         greetRow.append(greetLabel, testToastBtn);
 
+        const trayRow = document.createElement('div');
+        trayRow.className = 'slate-check-row';
+        const trayLabel = document.createElement('label');
+        trayLabel.className = 'slate-check-label';
+        const trayCheck = document.createElement('input');
+        trayCheck.type = 'checkbox';
+        const trayText = document.createElement('span');
+        trayText.textContent = 'Сворачивать в системный трей при закрытии';
+        trayLabel.append(trayCheck, trayText);
+        trayRow.appendChild(trayLabel);
+
         const statusEl = document.createElement('div');
         statusEl.className = 'slate-modal-status';
 
-        sec.append(secTitle, autoRow, greetRow);
+        sec.append(secTitle, autoRow, greetRow, trayRow);
         body.append(sec, statusEl);
 
-        const [autoEnabled, greetEnabled] = await Promise.all([
+        const [autoEnabled, greetEnabled, trayEnabled] = await Promise.all([
           tauriInvoke('get_autostart_enabled').catch(() => false),
           tauriInvoke('get_startup_greeting_enabled').catch(() => true),
+          tauriInvoke('get_minimize_to_tray').catch(() => true),
         ]);
         autoCheck.checked = Boolean(autoEnabled);
         greetCheck.checked = Boolean(greetEnabled);
+        trayCheck.checked = Boolean(trayEnabled);
+
+        trayCheck.addEventListener('change', async () => {
+          statusEl.textContent = '';
+          try {
+            const next = await tauriInvoke('set_minimize_to_tray', { enabled: trayCheck.checked });
+            trayCheck.checked = Boolean(next);
+            saveSlateSettings({ minimizeToTray: Boolean(next) });
+            statusEl.textContent = next
+              ? 'Закрытие сворачивает Slate в трей'
+              : 'Закрытие полностью завершает Slate';
+          } catch (err) {
+            trayCheck.checked = !trayCheck.checked;
+            statusEl.textContent = `Ошибка: ${err}`;
+          }
+        });
 
         autoCheck.addEventListener('change', async () => {
           statusEl.textContent = '';
@@ -608,6 +652,8 @@ document.addEventListener('DOMContentLoaded', () => {
     key === 'slate_custom_spaces' ||
     key === 'slate_last_workspace' ||
     key === 'slate_local_ai_port' ||
+    key === 'slate_ai_drawer' ||
+    key === 'slate_ai_local_history' ||
     key.startsWith('slate_workspace_') ||
     key.startsWith('slate_routine_');
 

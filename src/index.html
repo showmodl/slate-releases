@@ -44,6 +44,10 @@
       </div>
       <div class="top-actions">
         <button id="btn-island" title="Динамический остров (Alt+M)">🏝</button>
+        <button id="btn-ai-drawer" class="top-ai-btn" title="Панель ИИ (Alt+A)">
+          <span class="top-ai-spark">✦</span>
+          <span>ИИ</span>
+        </button>
         <button id="btn-sessions" title="Сохранения и сессии">💾</button>
         <button id="btn-settings" title="Настройки">⚙</button>
         <span id="system-clock">12:00</span>
@@ -71,6 +75,81 @@
         <button class="dock-add" id="btn-add-space" title="Добавить пространство">+</button>
       </nav>
     </footer>
+
+    <div id="ai-edge-trigger" class="ai-edge-trigger" title="Панель ИИ (Alt+A)">
+      <span class="ai-edge-pill"></span>
+    </div>
+
+    <aside id="ai-drawer" class="ai-drawer" aria-label="Панель ИИ">
+      <div id="ai-drawer-resizer" class="ai-drawer-resizer" title="Потяните для изменения ширины"></div>
+      <div class="ai-drawer-header">
+        <div class="ai-provider-tabs" role="tablist" aria-label="Провайдер ИИ">
+          <button type="button" class="ai-provider-tab active" data-provider="gemini">
+            <span class="ai-provider-dot dot-gemini"></span>
+            <span>Gemini</span>
+          </button>
+          <button type="button" class="ai-provider-tab" data-provider="chatgpt">
+            <span class="ai-provider-dot dot-chatgpt"></span>
+            <span>ChatGPT</span>
+          </button>
+          <button type="button" class="ai-provider-tab" data-provider="claude">
+            <span class="ai-provider-dot dot-claude"></span>
+            <span>Claude</span>
+          </button>
+          <button type="button" class="ai-provider-tab" data-provider="local">
+            <span class="ai-provider-dot dot-local"></span>
+            <span>Local</span>
+          </button>
+        </div>
+        <div class="ai-drawer-actions">
+          <button type="button" id="ai-btn-pin" class="ai-action-btn" title="Закрепить рядом с рабочей областью">📌</button>
+          <button type="button" id="ai-btn-wide" class="ai-action-btn" title="Ширина 440px ↔ 640px">⤢</button>
+          <button type="button" id="ai-btn-reload" class="ai-action-btn" title="Обновить панель ИИ">↻</button>
+          <button type="button" id="ai-btn-close" class="ai-action-btn" title="Свернуть панель">✕</button>
+        </div>
+      </div>
+
+      <div id="ai-drawer-body" class="ai-drawer-body">
+        <div id="ai-drawer-webhost" class="ai-drawer-webhost">
+          <div class="ai-webhost-skeleton">
+            <div class="ai-skeleton-orbit">✦</div>
+            <div class="ai-skeleton-title" id="ai-skeleton-title">Gemini</div>
+            <div class="ai-skeleton-sub" id="ai-skeleton-sub">Подключение веб-панели...</div>
+          </div>
+        </div>
+
+        <div id="ai-drawer-local" class="ai-drawer-local" hidden>
+          <div class="ai-local-status-bar">
+            <div class="ai-local-status-left">
+              <span id="ai-local-dot" class="ai-local-dot"></span>
+              <span id="ai-local-status-text" class="ai-local-status-text">LM Studio • не проверено</span>
+            </div>
+            <div class="ai-local-status-right">
+              <button type="button" id="ai-local-port-toggle" class="ai-local-mini-btn" title="Порт LM Studio">:1234</button>
+              <button type="button" id="ai-local-clear" class="ai-local-mini-btn" title="Очистить историю">Очистить</button>
+            </div>
+          </div>
+
+          <div id="ai-local-port-popover" class="ai-local-port-popover" hidden>
+            <label for="ai-local-port-input">Порт LM Studio:</label>
+            <input id="ai-local-port-input" type="text" inputmode="numeric" maxlength="5" value="1234" />
+            <button type="button" id="ai-local-port-save" class="slate-btn slate-btn-sm slate-btn-primary">OK</button>
+          </div>
+
+          <div id="ai-local-messages" class="ai-local-messages"></div>
+
+          <form id="ai-local-form" class="ai-local-composer">
+            <textarea
+              id="ai-local-input"
+              class="ai-local-input"
+              rows="1"
+              placeholder="Написать в LM Studio... (Enter — отправить, Shift+Enter — перенос)"
+            ></textarea>
+            <button type="submit" id="ai-local-send" class="ai-local-send" title="Отправить">➤</button>
+          </form>
+        </div>
+      </div>
+    </aside>
 
   </div>
 </body>

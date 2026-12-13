@@ -63,6 +63,7 @@ const lastRefreshAt = new Map();
 let isLayoutDragging = false;
 let isRoutineModalOpen = false;
 let isExternalModalOpen = false;
+let aiDrawerState = { open: false, pinned: false, width: 440 };
 let syncRafId = null;
 let panelIpcChain = Promise.resolve();
 let clipperEventsBound = false;
@@ -207,7 +208,15 @@ function syncAllWebPanels() {
       const webHostEl = state.webHostMap?.get(widget.id);
       if (canShow && webHostEl) {
         const rect = computeClippedPanelRect(webHostEl, state.grid, dockLimit);
-        if (rect.width > MIN_PANEL_VISIBLE_PX && rect.height > MIN_PANEL_VISIBLE_PX) {
+        const overlappedByAiDrawer =
+          aiDrawerState.open &&
+          !aiDrawerState.pinned &&
+          rect.x + rect.width > window.innerWidth - aiDrawerState.width - 4;
+        if (
+          !overlappedByAiDrawer &&
+          rect.width > MIN_PANEL_VISIBLE_PX &&
+          rect.height > MIN_PANEL_VISIBLE_PX
+        ) {
           syncPanelVisibility(panelId, {
             url,
             clipSelector,
@@ -397,13 +406,13 @@ function createStarterWidgets(spaceId) {
     return [
       make('note', 'Конспекты', 1, 4),
       make('checklist', 'Задачи по учёбе', 5, 4),
-      make('ai', 'Ассистент ИИ', 9, 4)
+      make('pomodoro', 'Pomodoro', 9, 4)
     ];
   }
   if (spaceId === 'work') {
     return [
       make('checklist', 'Рабочие задачи', 1, 6),
-      make('ai', 'Ассистент ИИ', 7, 6)
+      make('note', 'Рабочие заметки', 7, 6)
     ];
   }
   return [];
@@ -1533,6 +1542,7 @@ function openRoutineModal(spaceId) {
 
   isRoutineModalOpen = true;
   hideAllWebPanels();
+  window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: true } }));
 
   const cfg = loadRoutineConfig(spaceId);
   const invoke = (cmd, args = {}) => {
@@ -1743,6 +1753,7 @@ function openRoutineModal(spaceId) {
     setTimeout(() => {
       backdrop.remove();
       isRoutineModalOpen = false;
+      window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: false } }));
       scheduleWebPanelsSync();
     }, delay);
   };
@@ -1788,6 +1799,7 @@ async function executeSpaceRoutine(spaceId, runBtn) {
           .filter((w) => w.type === 'ai' || w.type === 'webclip')
           .map((w) => getWebPanelId(w.id))
       : [];
+    keepIds.push('ai-drawer-gemini', 'ai-drawer-chatgpt', 'ai-drawer-claude');
     const keepSet = new Set(keepIds);
     for (const id of Array.from(createdPanels)) {
       if (!keepSet.has(id)) {
@@ -1838,7 +1850,6 @@ export function initWorkspaceGrid(spaceId) {
   const defs = [
     { type: 'note', label: '+ Блокнот' },
     { type: 'checklist', label: '+ Чек-лист' },
-    { type: 'ai', label: '+ Панель ИИ' },
     { type: 'webclip', label: '+ Веб-блок' },
     { type: 'shelf', label: '+ Полка' },
     { type: 'pomodoro', label: '+ Pomodoro' },
@@ -2097,6 +2108,16 @@ window.addEventListener('slate:layout-drag', (e) => {
 });
 
 window.addEventListener('slate:layout-changed', scheduleWebPanelsSync);
+
+window.addEventListener('slate:ai-drawer-changed', (e) => {
+  aiDrawerState = {
+    open: Boolean(e.detail?.open),
+    pinned: Boolean(e.detail?.pinned),
+    width: Number(e.detail?.width) || 440
+  };
+  syncAllWebPanels();
+  setTimeout(scheduleWebPanelsSync, 260);
+});
 
 window.addEventListener('slate:widget-removed', (e) => {
   const widgetId = e.detail?.widgetId;

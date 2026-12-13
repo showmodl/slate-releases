@@ -1,0 +1,817 @@
+const DRAWER_STATE_KEY = 'slate_ai_drawer';
+const LOCAL_HISTORY_KEY = 'slate_ai_local_history';
+const PORT_KEY = 'slate_local_ai_port';
+const DEFAULT_PORT = '1234';
+const MIN_WIDTH = 380;
+const MAX_WIDTH = 760;
+const DEFAULT_WIDTH = 440;
+const WIDE_WIDTH = 640;
+
+const PROVIDERS = {
+  gemini: { id: 'ai-drawer-gemini', label: 'Gemini', url: 'https://gemini.google.com/app' },
+  chatgpt: { id: 'ai-drawer-chatgpt', label: 'ChatGPT', url: 'https://chatgpt.com/' },
+  claude: { id: 'ai-drawer-claude', label: 'Claude', url: 'https://claude.ai/' },
+  local: { id: null, label: 'LM Studio', url: null },
+};
+
+const CLOUD_IDS = ['ai-drawer-gemini', 'ai-drawer-chatgpt', 'ai-drawer-claude'];
+
+const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
+function loadDrawerState() {
+  try {
+    const raw = localStorage.getItem(DRAWER_STATE_KEY);
+    if (!raw) return { provider: 'gemini', width: DEFAULT_WIDTH, pinned: false };
+    const parsed = JSON.parse(raw);
+    const provider = PROVIDERS[parsed?.provider] ? parsed.provider : 'gemini';
+    const width = clamp(Number(parsed?.width) || DEFAULT_WIDTH, MIN_WIDTH, MAX_WIDTH);
+    const pinned = Boolean(parsed?.pinned);
+    return { provider, width, pinned };
+  } catch {
+    return { provider: 'gemini', width: DEFAULT_WIDTH, pinned: false };
+  }
+}
+
+function saveDrawerState(state) {
+  try {
+    localStorage.setItem(DRAWER_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getAiPort() {
+  const saved = localStorage.getItem(PORT_KEY);
+  const clean = saved ? saved.replace(/\D/g, '') : '';
+  return clean || DEFAULT_PORT;
+}
+
+function setAiPort(port) {
+  const clean = String(port || '').replace(/\D/g, '') || DEFAULT_PORT;
+  localStorage.setItem(PORT_KEY, clean);
+  return clean;
+}
+
+function loadLocalHistory() {
+  try {
+    const raw = localStorage.getItem(LOCAL_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+      .slice(-60);
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalHistory(messages) {
+  try {
+    localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(messages.slice(-60)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function appendFormattedInline(parent, text) {
+  const tokenRe = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`)/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      const strong = document.createElement('strong');
+      strong.textContent = token.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      const code = document.createElement('code');
+      code.className = 'ai-inline-code';
+      code.textContent = token.slice(1, -1);
+      parent.appendChild(code);
+    }
+    lastIdx = match.index + token.length;
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+function renderMessageContent(container, text) {
+  const fenceRe = /```([a-zA-Z0-9_-]*)\r?\n?([\s\S]*?)```/g;
+  let lastIdx = 0;
+  let match;
+
+  const appendTextSegment = (segment) => {
+    const lines = segment.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      if (idx > 0) container.appendChild(document.createElement('br'));
+      if (line) appendFormattedInline(container, line);
+    });
+  };
+
+  while ((match = fenceRe.exec(text)) !== null) {
+    const before = text.slice(lastIdx, match.index);
+    if (before.trim() || before) appendTextSegment(before.replace(/^\n+|\n+$/g, ''));
+
+    const lang = (match[1] || '').trim() || 'code';
+    const codeText = match[2].replace(/\n$/, '');
+
+    const block = document.createElement('div');
+    block.className = 'ai-code-block';
+
+    const head = document.createElement('div');
+    head.className = 'ai-code-header';
+
+    const langEl = document.createElement('span');
+    langEl.className = 'ai-code-lang';
+    langEl.textContent = lang;
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'ai-code-copy';
+    copyBtn.textContent = 'Копировать';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(codeText);
+        copyBtn.textContent = 'Скопировано ✓';
+        setTimeout(() => {
+          copyBtn.textContent = 'Копировать';
+        }, 1400);
+      } catch {
+        copyBtn.textContent = 'Ошибка';
+      }
+    });
+
+    const pre = document.createElement('pre');
+    const codeEl = document.createElement('code');
+    codeEl.textContent = codeText;
+    pre.appendChild(codeEl);
+
+    head.append(langEl, copyBtn);
+    block.append(head, pre);
+    container.appendChild(block);
+
+    lastIdx = match.index + match[0].length;
+  }
+
+  const tail = text.slice(lastIdx);
+  if (tail) appendTextSegment(tail.replace(/^\n+/, ''));
+}
+
+export function initAiDrawer() {
+  const drawerEl = document.getElementById('ai-drawer');
+  const edgeTriggerEl = document.getElementById('ai-edge-trigger');
+  const toggleBtn = document.getElementById('btn-ai-drawer');
+  const resizerEl = document.getElementById('ai-drawer-resizer');
+  const webHostEl = document.getElementById('ai-drawer-webhost');
+  const skeletonTitleEl = document.getElementById('ai-skeleton-title');
+  const skeletonSubEl = document.getElementById('ai-skeleton-sub');
+  const localEl = document.getElementById('ai-drawer-local');
+  const pinBtn = document.getElementById('ai-btn-pin');
+  const wideBtn = document.getElementById('ai-btn-wide');
+  const reloadBtn = document.getElementById('ai-btn-reload');
+  const closeBtn = document.getElementById('ai-btn-close');
+  const providerTabs = Array.from(document.querySelectorAll('.ai-provider-tab'));
+
+  const localDotEl = document.getElementById('ai-local-dot');
+  const localStatusEl = document.getElementById('ai-local-status-text');
+  const portToggleBtn = document.getElementById('ai-local-port-toggle');
+  const portPopoverEl = document.getElementById('ai-local-port-popover');
+  const portInputEl = document.getElementById('ai-local-port-input');
+  const portSaveBtn = document.getElementById('ai-local-port-save');
+  const clearBtn = document.getElementById('ai-local-clear');
+  const messagesEl = document.getElementById('ai-local-messages');
+  const localFormEl = document.getElementById('ai-local-form');
+  const localInputEl = document.getElementById('ai-local-input');
+  const localSendBtn = document.getElementById('ai-local-send');
+
+  if (!drawerEl || !edgeTriggerEl || !webHostEl || !localEl) return;
+
+  const state = loadDrawerState();
+  const createdIds = new Set();
+  let localHistory = loadLocalHistory();
+  let activeModelId = 'local-model';
+  let isOpen = false;
+  let isResizing = false;
+  let isModalOpen = false;
+  let isGridDragging = false;
+  let isSendingLocal = false;
+  let edgeOpenTimer = null;
+  let autoCloseTimer = null;
+  let syncOpenTimer = null;
+  let transitionEndCleanup = null;
+  let ipcChain = Promise.resolve();
+
+  const queueAiInvoke = (cmd, args = {}) => {
+    const fn = window.__TAURI__?.core?.invoke;
+    if (typeof fn !== 'function') return Promise.resolve(null);
+    ipcChain = ipcChain
+      .then(() => fn(cmd, args))
+      .catch((err) => {
+        console.warn(`Slate AI Drawer [${cmd}]:`, err);
+      });
+    return ipcChain;
+  };
+
+  // Clear any previously open drawer webview if the main frontend reloaded
+  for (const id of CLOUD_IDS) {
+    queueAiInvoke('set_web_panel_visible', { id, visible: false });
+  }
+
+  const getMaxAllowedWidth = () => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - 300));
+
+  const syncCssWidth = () => {
+    state.width = clamp(state.width, MIN_WIDTH, getMaxAllowedWidth());
+    document.documentElement.style.setProperty('--ai-drawer-width', `${state.width}px`);
+    document.body.classList.toggle('ai-drawer-pinned', isOpen && state.pinned);
+    pinBtn?.classList.toggle('is-active', state.pinned);
+    wideBtn?.classList.toggle('is-active', state.width >= 540);
+  };
+
+  const emitDrawerState = () => {
+    window.dispatchEvent(
+      new CustomEvent('slate:ai-drawer-changed', {
+        detail: { open: isOpen, pinned: state.pinned, width: state.width },
+      }),
+    );
+  };
+
+  const hideCloudWebViewsExcept = (keepId = null) => {
+    for (const id of CLOUD_IDS) {
+      if (id === keepId) continue;
+      if (createdIds.has(id)) {
+        queueAiInvoke('set_web_panel_visible', { id, visible: false });
+      }
+    }
+  };
+
+  const hideAllCloudWebViews = () => hideCloudWebViewsExcept(null);
+
+  const syncDrawerWebView = () => {
+    if (
+      !isOpen ||
+      isModalOpen ||
+      isResizing ||
+      document.visibilityState !== 'visible' ||
+      state.provider === 'local'
+    ) {
+      hideAllCloudWebViews();
+      return;
+    }
+
+    const prov = PROVIDERS[state.provider];
+    if (!prov || !prov.id || !prov.url) {
+      hideAllCloudWebViews();
+      return;
+    }
+
+    hideCloudWebViewsExcept(prov.id);
+
+    const rect = webHostEl.getBoundingClientRect();
+    if (rect.width <= 40 || rect.height <= 40) return;
+
+    createdIds.add(prov.id);
+    queueAiInvoke('upsert_web_panel', {
+      id: prov.id,
+      url: prov.url,
+      panelType: 'ai',
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      visible: true,
+    });
+  };
+
+  const clearAutoCloseTimer = () => {
+    if (autoCloseTimer !== null) {
+      clearTimeout(autoCloseTimer);
+      autoCloseTimer = null;
+    }
+  };
+
+  const clearOpenSync = () => {
+    if (syncOpenTimer !== null) {
+      clearTimeout(syncOpenTimer);
+      syncOpenTimer = null;
+    }
+    if (transitionEndCleanup) {
+      transitionEndCleanup();
+      transitionEndCleanup = null;
+    }
+  };
+
+  const applyProviderUi = () => {
+    const prov = PROVIDERS[state.provider] || PROVIDERS.gemini;
+    const isLocal = state.provider === 'local';
+
+    providerTabs.forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.provider === state.provider);
+    });
+
+    if (skeletonTitleEl) skeletonTitleEl.textContent = prov.label;
+    if (skeletonSubEl) skeletonSubEl.textContent = `Подключение ${prov.label}...`;
+
+    webHostEl.hidden = isLocal;
+    localEl.hidden = !isLocal;
+    if (!isLocal && portPopoverEl) portPopoverEl.hidden = true;
+  };
+
+  const checkLocalLmStudio = async () => {
+    const port = getAiPort();
+    if (portToggleBtn) portToggleBtn.textContent = `:${port}`;
+    if (portInputEl && document.activeElement !== portInputEl) portInputEl.value = port;
+    if (localDotEl) {
+      localDotEl.classList.remove('is-online', 'is-offline');
+    }
+    if (localStatusEl) localStatusEl.textContent = `LM Studio :${port} • проверка...`;
+
+    try {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 2500);
+      const res = await fetch(`http://localhost:${port}/v1/models`, { signal: controller.signal });
+      clearTimeout(tid);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const models = Array.isArray(data?.data) ? data.data : [];
+      const firstId = models[0]?.id;
+      activeModelId = typeof firstId === 'string' && firstId.trim() ? firstId.trim() : 'local-model';
+      if (localDotEl) {
+        localDotEl.classList.remove('is-offline');
+        localDotEl.classList.add('is-online');
+      }
+      if (localStatusEl) {
+        localStatusEl.textContent = firstId
+          ? `Подключено • ${firstId}`
+          : `LM Studio :${port} • онлайн`;
+      }
+    } catch {
+      activeModelId = 'local-model';
+      if (localDotEl) {
+        localDotEl.classList.remove('is-online');
+        localDotEl.classList.add('is-offline');
+      }
+      if (localStatusEl) {
+        localStatusEl.textContent = `LM Studio не отвечает (:${port})`;
+      }
+    }
+  };
+
+  const openDrawer = () => {
+    if (isModalOpen) return;
+    clearTimeout(edgeOpenTimer);
+    edgeOpenTimer = null;
+    clearAutoCloseTimer();
+
+    if (isOpen) {
+      syncDrawerWebView();
+      return;
+    }
+
+    isOpen = true;
+    drawerEl.classList.add('is-open');
+    edgeTriggerEl.classList.add('is-hidden');
+    toggleBtn?.classList.add('is-active');
+    syncCssWidth();
+    emitDrawerState();
+
+    clearOpenSync();
+    const finishOpenSync = () => {
+      clearOpenSync();
+      if (!isOpen) return;
+      if (state.provider === 'local') {
+        checkLocalLmStudio();
+      } else {
+        syncDrawerWebView();
+      }
+      if (state.pinned) {
+        window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+      }
+    };
+
+    const onEnd = (e) => {
+      if (e.target === drawerEl && e.propertyName === 'transform') {
+        finishOpenSync();
+      }
+    };
+    drawerEl.addEventListener('transitionend', onEnd);
+    transitionEndCleanup = () => drawerEl.removeEventListener('transitionend', onEnd);
+    syncOpenTimer = setTimeout(finishOpenSync, 265);
+  };
+
+  const closeDrawer = () => {
+    if (!isOpen) return;
+    clearTimeout(edgeOpenTimer);
+    edgeOpenTimer = null;
+    clearAutoCloseTimer();
+    clearOpenSync();
+
+    // Hide child WebView2 first so it never remains floating while drawer slides out
+    hideAllCloudWebViews();
+
+    isOpen = false;
+    drawerEl.classList.remove('is-open');
+    edgeTriggerEl.classList.remove('is-hidden');
+    toggleBtn?.classList.remove('is-active');
+    syncCssWidth();
+
+    setTimeout(() => {
+      if (!isOpen) {
+        emitDrawerState();
+        window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+      }
+    }, 250);
+  };
+
+  const toggleDrawer = () => {
+    if (isOpen) closeDrawer();
+    else openDrawer();
+  };
+
+  const setProvider = (nextProvider) => {
+    if (!PROVIDERS[nextProvider]) return;
+    if (state.provider === nextProvider) {
+      if (isOpen && nextProvider === 'local') checkLocalLmStudio();
+      return;
+    }
+
+    state.provider = nextProvider;
+    saveDrawerState(state);
+    applyProviderUi();
+
+    if (isOpen) {
+      if (nextProvider === 'local') {
+        hideAllCloudWebViews();
+        checkLocalLmStudio();
+        setTimeout(() => localInputEl?.focus(), 40);
+      } else {
+        syncDrawerWebView();
+      }
+    }
+  };
+
+  // --- Edge Hover Trigger, Button & Shortcut ------------------------------
+  edgeTriggerEl.addEventListener('mouseenter', () => {
+    if (isOpen || isModalOpen || isGridDragging || isResizing) return;
+    clearTimeout(edgeOpenTimer);
+    edgeOpenTimer = setTimeout(() => {
+      edgeOpenTimer = null;
+      openDrawer();
+    }, 140);
+  });
+
+  edgeTriggerEl.addEventListener('mouseleave', () => {
+    if (edgeOpenTimer !== null) {
+      clearTimeout(edgeOpenTimer);
+      edgeOpenTimer = null;
+    }
+  });
+
+  edgeTriggerEl.addEventListener('click', () => {
+    clearTimeout(edgeOpenTimer);
+    edgeOpenTimer = null;
+    toggleDrawer();
+  });
+
+  toggleBtn?.addEventListener('click', toggleDrawer);
+  closeBtn?.addEventListener('click', closeDrawer);
+
+  // Unpinned auto-hide via pointer distance on parent window (safe for WebView2 hover)
+  window.addEventListener('mousemove', (e) => {
+    if (!isOpen || state.pinned || isResizing || isModalOpen) {
+      clearAutoCloseTimer();
+      return;
+    }
+
+    const thresholdX = window.innerWidth - state.width - 20;
+    if (e.clientX < thresholdX) {
+      if (autoCloseTimer === null) {
+        autoCloseTimer = setTimeout(() => {
+          autoCloseTimer = null;
+          if (isOpen && !state.pinned && !isResizing && !isModalOpen) {
+            closeDrawer();
+          }
+        }, 320);
+      }
+    } else {
+      clearAutoCloseTimer();
+    }
+  });
+
+  drawerEl.addEventListener('pointerenter', clearAutoCloseTimer);
+  window.addEventListener('blur', clearAutoCloseTimer);
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!isOpen || state.pinned || isResizing || isModalOpen) return;
+    if (
+      drawerEl.contains(e.target) ||
+      edgeTriggerEl.contains(e.target) ||
+      toggleBtn?.contains(e.target)
+    ) {
+      return;
+    }
+    closeDrawer();
+  });
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyA') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) toggleDrawer();
+        return;
+      }
+
+      if (e.key === 'Escape' && isOpen && !state.pinned && !isModalOpen) {
+        e.preventDefault();
+        closeDrawer();
+      }
+    },
+    true,
+  );
+
+  // --- Provider Tabs & Drawer Toolbar Actions -----------------------------
+  providerTabs.forEach((tab) => {
+    tab.addEventListener('click', () => setProvider(tab.dataset.provider));
+  });
+
+  pinBtn?.addEventListener('click', () => {
+    state.pinned = !state.pinned;
+    saveDrawerState(state);
+    if (isOpen && state.provider !== 'local') {
+      hideAllCloudWebViews();
+    }
+    syncCssWidth();
+    emitDrawerState();
+    setTimeout(() => {
+      if (isOpen) syncDrawerWebView();
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+    }, 255);
+  });
+
+  wideBtn?.addEventListener('click', () => {
+    state.width = state.width >= 540 ? DEFAULT_WIDTH : Math.min(WIDE_WIDTH, getMaxAllowedWidth());
+    saveDrawerState(state);
+    if (isOpen && state.provider !== 'local') {
+      hideAllCloudWebViews();
+    }
+    syncCssWidth();
+    emitDrawerState();
+    setTimeout(() => {
+      if (isOpen) syncDrawerWebView();
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+    }, 255);
+  });
+
+  reloadBtn?.addEventListener('click', () => {
+    if (state.provider === 'local') {
+      checkLocalLmStudio();
+      return;
+    }
+    const prov = PROVIDERS[state.provider];
+    if (prov?.id && createdIds.has(prov.id)) {
+      queueAiInvoke('reload_web_panel', { id: prov.id });
+    } else if (isOpen) {
+      syncDrawerWebView();
+    }
+  });
+
+  // --- Left Edge Resizer --------------------------------------------------
+  resizerEl?.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !isOpen) return;
+    e.preventDefault();
+    isResizing = true;
+    clearAutoCloseTimer();
+    document.body.classList.add('ai-drawer-resizing');
+    hideAllCloudWebViews();
+    if (state.pinned) {
+      window.dispatchEvent(new CustomEvent('slate:layout-drag', { detail: { dragging: true } }));
+    }
+
+    const onMove = (moveEvt) => {
+      if (!isResizing) return;
+      state.width = clamp(
+        Math.round(window.innerWidth - moveEvt.clientX),
+        MIN_WIDTH,
+        getMaxAllowedWidth(),
+      );
+      syncCssWidth();
+    };
+
+    const finishResize = () => {
+      if (!isResizing) return;
+      isResizing = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finishResize);
+      window.removeEventListener('pointercancel', finishResize);
+      document.body.classList.remove('ai-drawer-resizing');
+      saveDrawerState(state);
+      emitDrawerState();
+      if (state.pinned) {
+        window.dispatchEvent(new CustomEvent('slate:layout-drag', { detail: { dragging: false } }));
+      }
+      if (isOpen) syncDrawerWebView();
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finishResize);
+    window.addEventListener('pointercancel', finishResize);
+  });
+
+  // --- Global App Event Coordination -------------------------------------
+  window.addEventListener('slate:modal-open', (e) => {
+    isModalOpen = Boolean(e.detail?.open);
+    clearAutoCloseTimer();
+    if (isModalOpen) {
+      hideAllCloudWebViews();
+    } else if (isOpen) {
+      syncDrawerWebView();
+    }
+  });
+
+  window.addEventListener('slate:layout-drag', (e) => {
+    if (isResizing) return;
+    isGridDragging = Boolean(e.detail?.dragging);
+  });
+
+  window.addEventListener('slate:layout-changed', () => {
+    if (isOpen && !isResizing && !isModalOpen) {
+      syncDrawerWebView();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    syncCssWidth();
+    if (isOpen) {
+      syncDrawerWebView();
+      setTimeout(() => isOpen && syncDrawerWebView(), 160);
+      setTimeout(() => isOpen && syncDrawerWebView(), 330);
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') {
+      hideAllCloudWebViews();
+    } else if (isOpen) {
+      syncDrawerWebView();
+    }
+  });
+
+  // --- Local LM Studio Chat ----------------------------------------------
+  const scrollMessagesToBottom = () => {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  };
+
+  const appendBubbleEl = (role, content) => {
+    const empty = messagesEl.querySelector('.ai-local-empty');
+    if (empty) empty.remove();
+
+    const row = document.createElement('div');
+    row.className = `ai-msg ai-msg-${role}`;
+    if (role === 'assistant') {
+      renderMessageContent(row, content);
+    } else {
+      row.textContent = content;
+    }
+    messagesEl.appendChild(row);
+    scrollMessagesToBottom();
+    return row;
+  };
+
+  const renderLocalHistory = () => {
+    messagesEl.replaceChildren();
+    if (localHistory.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'ai-local-empty';
+      empty.textContent = 'Локальный чат LM Studio готов к работе. Задайте вопрос ниже.';
+      messagesEl.appendChild(empty);
+      return;
+    }
+    localHistory.forEach((msg) => appendBubbleEl(msg.role, msg.content));
+  };
+
+  const autoResizeInput = () => {
+    if (!localInputEl) return;
+    localInputEl.style.height = 'auto';
+    localInputEl.style.height = `${Math.min(localInputEl.scrollHeight, 130)}px`;
+  };
+
+  portToggleBtn?.addEventListener('click', () => {
+    if (!portPopoverEl) return;
+    portPopoverEl.hidden = !portPopoverEl.hidden;
+    if (!portPopoverEl.hidden && portInputEl) {
+      portInputEl.value = getAiPort();
+      portInputEl.focus();
+      portInputEl.select();
+    }
+  });
+
+  const applyPort = () => {
+    if (!portInputEl) return;
+    const clean = setAiPort(portInputEl.value);
+    portInputEl.value = clean;
+    if (portToggleBtn) portToggleBtn.textContent = `:${clean}`;
+    if (portPopoverEl) portPopoverEl.hidden = true;
+    checkLocalLmStudio();
+  };
+
+  portSaveBtn?.addEventListener('click', applyPort);
+  portInputEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      applyPort();
+    } else if (e.key === 'Escape' && portPopoverEl) {
+      portPopoverEl.hidden = true;
+    }
+  });
+
+  clearBtn?.addEventListener('click', () => {
+    localHistory = [];
+    saveLocalHistory(localHistory);
+    renderLocalHistory();
+  });
+
+  localInputEl?.addEventListener('input', autoResizeInput);
+  localInputEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      localFormEl?.requestSubmit();
+    }
+  });
+
+  localFormEl?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (isSendingLocal || state.provider !== 'local') return;
+
+    const text = (localInputEl?.value || '').trim();
+    if (!text) return;
+
+    const port = getAiPort();
+    localHistory.push({ role: 'user', content: text });
+    saveLocalHistory(localHistory);
+    appendBubbleEl('user', text);
+
+    if (localInputEl) {
+      localInputEl.value = '';
+      autoResizeInput();
+    }
+
+    const payloadMessages = localHistory.slice(-24).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+    isSendingLocal = true;
+    localSendBtn?.classList.add('is-loading');
+    if (localSendBtn) localSendBtn.disabled = true;
+    const thinkingEl = appendBubbleEl('system', 'Модель печатает...');
+
+    try {
+      const res = await fetch(`http://localhost:${port}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: activeModelId || 'local-model',
+          messages: payloadMessages,
+          temperature: 0.7,
+        }),
+      });
+
+      const data = await res.json().catch(() => null);
+      const reply = data?.choices?.[0]?.message?.content;
+      if (!res.ok || typeof reply !== 'string' || !reply.trim()) {
+        const msg = data?.error?.message || (!res.ok ? `Ошибка HTTP ${res.status}` : 'Пустой ответ модели');
+        appendBubbleEl('system', msg);
+        return;
+      }
+
+      localHistory.push({ role: 'assistant', content: reply });
+      saveLocalHistory(localHistory);
+      appendBubbleEl('assistant', reply);
+    } catch {
+      appendBubbleEl(
+        'system',
+        `Не удалось подключиться к LM Studio на порту ${port}. Проверьте запуск локального сервера и CORS.`,
+      );
+    } finally {
+      thinkingEl.remove();
+      isSendingLocal = false;
+      localSendBtn?.classList.remove('is-loading');
+      if (localSendBtn) localSendBtn.disabled = false;
+    }
+  });
+
+  // Initial setup
+  applyProviderUi();
+  syncCssWidth();
+  renderLocalHistory();
+  if (portToggleBtn) portToggleBtn.textContent = `:${getAiPort()}`;
+
+  if (state.pinned) {
+    requestAnimationFrame(() => openDrawer());
+  }
+}

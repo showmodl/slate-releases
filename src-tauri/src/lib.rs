@@ -6,10 +6,12 @@ mod routines;
 mod sessions;
 mod startup_toast;
 mod sys_monitor;
+mod system_app;
 mod web_clipper;
 mod web_panels;
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
@@ -150,10 +152,12 @@ pub fn run() {
         .manage(web_panels::WebPanelState::default())
         .manage(sys_monitor::MonitorState::default())
         .manage(startup_toast::StartupGreetingState::default())
+        .manage(system_app::AppTrayState::default())
         .setup(|app| {
             quick_capture::setup_quick_capture(app)?;
             island::setup_dynamic_island(app)?;
             startup_toast::setup_startup_toast(app)?;
+            system_app::setup_tray(app)?;
 
             let is_autostart = std::env::args().any(|a| a == "--autostart");
             if !is_autostart {
@@ -176,9 +180,25 @@ pub fn run() {
                     let _ = window.set_fullscreen(true);
                 }
             }
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == "main" {
+                    let state = window.state::<system_app::AppTrayState>();
+                    if !state.is_quitting.load(Ordering::SeqCst)
+                        && state.minimize_to_tray.load(Ordering::SeqCst)
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
             tauri::WindowEvent::Destroyed => {
                 if window.label() == "main" {
-                    window.app_handle().exit(0);
+                    let state = window.state::<system_app::AppTrayState>();
+                    if state.is_quitting.load(Ordering::SeqCst)
+                        || !state.minimize_to_tray.load(Ordering::SeqCst)
+                    {
+                        window.app_handle().exit(0);
+                    }
                 }
             }
             _ => {}
@@ -226,10 +246,22 @@ pub fn run() {
             sessions::load_session_snapshot,
             sessions::delete_session_snapshot,
             sessions::export_session_to_file,
-            sessions::import_session_from_file
+            sessions::import_session_from_file,
+            system_app::get_minimize_to_tray,
+            system_app::set_minimize_to_tray
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                let state = app_handle.state::<system_app::AppTrayState>();
+                if !state.is_quitting.load(Ordering::SeqCst)
+                    && state.minimize_to_tray.load(Ordering::SeqCst)
+                {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

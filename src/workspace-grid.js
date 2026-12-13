@@ -68,6 +68,7 @@ let isWorkspaceTransitioning = false;
 let wsTransitionFallbackTimer = null;
 let aiDrawerState = { open: false, pinned: false, width: 440 };
 let leftDrawerState = { open: false, pinned: false, width: 268 };
+const aiDrawerSnapshots = new Map();
 let syncRafId = null;
 let panelIpcChain = Promise.resolve();
 let clipperEventsBound = false;
@@ -169,6 +170,65 @@ function computeClippedPanelRect(webHostEl, gridEl, dockLimit) {
   };
 }
 
+function getVisibleStageWidth(state, isDrawerOpen) {
+  const leftOffset = leftDrawerState.open && leftDrawerState.pinned ? leftDrawerState.width : 0;
+  const rightOffset = isDrawerOpen ? Math.max(0, Number(aiDrawerState.width) || 440) : 0;
+  const expected = Math.max(324, Math.round(window.innerWidth - leftOffset - rightOffset - 40));
+  const actual = Math.round(state?.grid?.clientWidth || 0);
+  if (actual > 100 && Math.abs(actual - expected) <= 18) {
+    return actual;
+  }
+  return expected;
+}
+
+function fitWindowsToVisibleStage(isDrawerOpen = Boolean(aiDrawerState.open)) {
+  for (const state of spaces.values()) {
+    const stageW = getVisibleStageWidth(state, Boolean(isDrawerOpen));
+    const maxW = Math.max(300, stageW - 24);
+
+    for (const widget of state.widgets) {
+      const snapKey = `${state.spaceId}::${widget.id}`;
+      const cardEl = state.cardMap.get(widget.id);
+
+      if (isDrawerOpen) {
+        if (widget.minimized) continue;
+        if (widget.maximized) {
+          if (cardEl) updateCardPosition(cardEl, widget, state);
+          continue;
+        }
+        if (!aiDrawerSnapshots.has(snapKey)) {
+          aiDrawerSnapshots.set(snapKey, { x: widget.x, width: widget.width });
+        }
+        const base = aiDrawerSnapshots.get(snapKey);
+        if (base.width > maxW) {
+          widget.width = Math.max(300, maxW);
+          widget.x = 12;
+        } else if (base.x + base.width > stageW - 12) {
+          widget.width = base.width;
+          widget.x = Math.max(12, stageW - 12 - base.width);
+        } else {
+          widget.width = base.width;
+          widget.x = base.x;
+        }
+        if (cardEl) updateCardPosition(cardEl, widget, state);
+      } else if (aiDrawerSnapshots.has(snapKey)) {
+        const snap = aiDrawerSnapshots.get(snapKey);
+        aiDrawerSnapshots.delete(snapKey);
+        if (!widget.maximized) {
+          widget.width = snap.width > maxW ? Math.max(300, maxW) : snap.width;
+          widget.x =
+            snap.x + widget.width > stageW - 12
+              ? Math.max(0, stageW - 12 - widget.width)
+              : Math.max(0, snap.x);
+        }
+        if (cardEl) updateCardPosition(cardEl, widget, state);
+      }
+    }
+  }
+
+  scheduleWebPanelsSync();
+}
+
 function getCanvasSize(gridEl) {
   return {
     width: Math.max(360, gridEl?.clientWidth || window.innerWidth - 48),
@@ -263,8 +323,7 @@ function syncAllWebPanels() {
         const rect = computeClippedPanelRect(webHostEl, state.grid, dockLimit);
         const overlappedByAiDrawer =
           aiDrawerState.open &&
-          !aiDrawerState.pinned &&
-          rect.x + rect.width > window.innerWidth - aiDrawerState.width - 4;
+          rect.x + rect.width > window.innerWidth - aiDrawerState.width + 2;
         const overlappedByLeftDrawer =
           leftDrawerState.open &&
           !leftDrawerState.pinned &&
@@ -2079,6 +2138,7 @@ function createWidgetCard(widget, state) {
   cardEl.append(headerEl, bodyEl);
 
   const toggleMaximize = () => {
+    aiDrawerSnapshots.delete(`${state.spaceId}::${widget.id}`);
     isLayoutDragging = true;
     hideAllWebPanels();
 
@@ -2200,6 +2260,9 @@ function createWidgetCard(widget, state) {
         cardEl.classList.remove('is-resizing');
         document.body.classList.remove('slate-resizing');
         isLayoutDragging = false;
+        if (widget.x !== orig.x || widget.width !== orig.width) {
+          aiDrawerSnapshots.delete(`${state.spaceId}::${widget.id}`);
+        }
         saveWidgets(state.spaceId, state.widgets);
         dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
         dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
@@ -2423,6 +2486,14 @@ function createWidgetCard(widget, state) {
       }
 
       saveWidgets(state.spaceId, state.widgets);
+      if (
+        commit &&
+        (widget.x !== preDragBounds.x ||
+          widget.width !== preDragBounds.width ||
+          Boolean(snapZone))
+      ) {
+        aiDrawerSnapshots.delete(`${state.spaceId}::${widget.id}`);
+      }
       dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
       dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
     };
@@ -3196,6 +3267,9 @@ function startAutoRefreshLoop() {
 
 window.addEventListener('slate:workspace-changed', (e) => {
   hideAllWebPanels();
+  if (aiDrawerState.open) {
+    fitWindowsToVisibleStage(true);
+  }
   clearTimeout(wsTransitionFallbackTimer);
   if (e.detail?.animated) {
     isWorkspaceTransitioning = true;
@@ -3271,8 +3345,12 @@ window.addEventListener('slate:ai-drawer-changed', (e) => {
     pinned: Boolean(e.detail?.pinned),
     width: Number(e.detail?.width) || 440
   };
+  fitWindowsToVisibleStage(aiDrawerState.open);
   syncAllWebPanels();
-  setTimeout(scheduleWebPanelsSync, 260);
+  setTimeout(() => {
+    fitWindowsToVisibleStage(aiDrawerState.open);
+    scheduleWebPanelsSync();
+  }, 260);
 });
 
 window.addEventListener('slate:left-drawer-changed', (e) => {
@@ -3294,10 +3372,17 @@ window.addEventListener('slate:widget-removed', (e) => {
 });
 
 window.addEventListener('resize', () => {
+  fitWindowsToVisibleStage(aiDrawerState.open);
   scheduleWebPanelsSync();
   // Re-sync after the Windows maximize/restore animation finishes,
   // so panel coordinates are recalculated against the final window size.
-  setTimeout(() => scheduleWebPanelsSync(), 150);
-  setTimeout(() => scheduleWebPanelsSync(), 320);
+  setTimeout(() => {
+    fitWindowsToVisibleStage(aiDrawerState.open);
+    scheduleWebPanelsSync();
+  }, 150);
+  setTimeout(() => {
+    fitWindowsToVisibleStage(aiDrawerState.open);
+    scheduleWebPanelsSync();
+  }, 320);
 });
 document.addEventListener('visibilitychange', scheduleWebPanelsSync);

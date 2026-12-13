@@ -229,6 +229,8 @@ export function initAiDrawer() {
   const syncCssWidth = () => {
     state.width = clamp(state.width, MIN_WIDTH, getMaxAllowedWidth());
     document.documentElement.style.setProperty('--ai-drawer-width', `${state.width}px`);
+    document.documentElement.style.setProperty('--ai-drawer-offset', isOpen ? `${state.width}px` : '0px');
+    document.body.classList.toggle('ai-drawer-open', isOpen);
     document.body.classList.toggle('ai-drawer-pinned', isOpen && state.pinned);
     pinBtn?.classList.toggle('is-active', state.pinned);
     wideBtn?.classList.toggle('is-active', state.width >= 540);
@@ -390,9 +392,7 @@ export function initAiDrawer() {
       } else {
         syncDrawerWebView();
       }
-      if (state.pinned) {
-        window.dispatchEvent(new CustomEvent('slate:layout-changed'));
-      }
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
     };
 
     const onEnd = (e) => {
@@ -420,6 +420,7 @@ export function initAiDrawer() {
     edgeTriggerEl.classList.remove('is-hidden');
     toggleBtn?.classList.remove('is-active');
     syncCssWidth();
+    emitDrawerState();
 
     setTimeout(() => {
       if (!isOpen) {
@@ -591,10 +592,9 @@ export function initAiDrawer() {
     clearAutoCloseTimer();
     document.body.classList.add('ai-drawer-resizing');
     hideAllCloudWebViews();
-    if (state.pinned) {
-      window.dispatchEvent(new CustomEvent('slate:layout-drag', { detail: { dragging: true } }));
-    }
+    window.dispatchEvent(new CustomEvent('slate:layout-drag', { detail: { dragging: true } }));
 
+    let resizeEmitRaf = null;
     const onMove = (moveEvt) => {
       if (!isResizing) return;
       state.width = clamp(
@@ -603,20 +603,28 @@ export function initAiDrawer() {
         getMaxAllowedWidth(),
       );
       syncCssWidth();
+      if (resizeEmitRaf === null) {
+        resizeEmitRaf = requestAnimationFrame(() => {
+          resizeEmitRaf = null;
+          if (isResizing) emitDrawerState();
+        });
+      }
     };
 
     const finishResize = () => {
       if (!isResizing) return;
       isResizing = false;
+      if (resizeEmitRaf !== null) {
+        cancelAnimationFrame(resizeEmitRaf);
+        resizeEmitRaf = null;
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', finishResize);
       window.removeEventListener('pointercancel', finishResize);
       document.body.classList.remove('ai-drawer-resizing');
       saveDrawerState(state);
       emitDrawerState();
-      if (state.pinned) {
-        window.dispatchEvent(new CustomEvent('slate:layout-drag', { detail: { dragging: false } }));
-      }
+      window.dispatchEvent(new CustomEvent('slate:layout-drag', { detail: { dragging: false } }));
       if (isOpen) syncDrawerWebView();
     };
 

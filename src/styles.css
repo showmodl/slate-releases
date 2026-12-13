@@ -287,6 +287,7 @@ body, html {
   z-index: 1;
   isolation: isolate;
   padding: 16px 20px 84px 20px;
+  margin-right: var(--ai-drawer-offset, 0px);
   overflow: hidden;
   transition:
     margin-left var(--dur-mid) var(--ease-out-expo),
@@ -1114,12 +1115,13 @@ body.ai-drawer-pinned .ai-drawer {
   box-shadow: none;
 }
 
-body.ai-drawer-pinned .workspace-area {
-  margin-right: var(--ai-drawer-width, 440px);
+body.ai-drawer-resizing .workspace-area {
+  transition: none;
 }
 
+body.ai-drawer-open .bottom-dock,
 body.ai-drawer-pinned .bottom-dock {
-  --right-dock-offset: var(--ai-drawer-width, 440px);
+  --right-dock-offset: var(--ai-drawer-offset, 0px);
 }
 
 body.widgets-drawer-pinned .widgets-drawer {

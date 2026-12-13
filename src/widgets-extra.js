@@ -8,6 +8,9 @@ const deadlineControllers = new Map();
 let shelfDragBound = false;
 let lastHoveredShelfId = null;
 let pomoStartBound = false;
+let draggingShelfItem = null;
+let closeActiveShelfOverlay = null;
+const hydratedIconPaths = new Set();
 
 const DOC_EXTS = new Set([
   'pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'odt'
@@ -16,7 +19,9 @@ const CODE_EXTS = new Set([
   'js', 'ts', 'jsx', 'tsx', 'rs', 'py', 'html', 'css', 'json', 'toml',
   'yaml', 'yml', 'c', 'cpp', 'h', 'cs', 'go', 'java', 'ps1', 'bat', 'cmd', 'sh', 'sql', 'xml'
 ]);
-const EXE_EXTS = new Set(['exe', 'lnk', 'msi', 'url', 'appref-ms']);
+const EXE_EXTS = new Set(['exe', 'lnk', 'msi', 'url', 'bat', 'cmd', 'appref-ms']);
+const APP_SHORTCUT_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd', 'appref-ms']);
+const STRIP_DISPLAY_EXTS = new Set(['lnk', 'url', 'exe']);
 const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
 
 const POMO_MODES = [
@@ -75,6 +80,18 @@ function inferPathMeta(path) {
   return { name, isDir: false, ext };
 }
 
+function stripShelfDisplayExt(name, ext, isDir) {
+  if (isDir || !name) return name;
+  const lowerExt = String(ext || '').toLowerCase();
+  if (!STRIP_DISPLAY_EXTS.has(lowerExt)) return name;
+  const dot = name.lastIndexOf('.');
+  if (dot > 0) {
+    const stem = name.slice(0, dot).trim();
+    if (stem) return stem;
+  }
+  return name;
+}
+
 function deriveUrlTitle(target) {
   if (isHttpUrl(target)) {
     try {
@@ -131,26 +148,79 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
     return { defaultNotify, defaultThresholds, items };
   }
   if (type === 'shelf') {
+    const rawCats = Array.isArray(rawData?.categories)
+      ? rawData.categories
+          .map((c) => {
+            if (!c || typeof c !== 'object') return null;
+            const name = String(c.name ?? '').trim().slice(0, 32);
+            if (!name) return null;
+            const id = typeof c.id === 'string' && c.id && c.id !== 'all' ? c.id : generateId();
+            return { id, name };
+          })
+          .filter(Boolean)
+      : [{ id: 'cat-default', name: 'Основное' }];
+
+    const seenCatIds = new Set();
+    const categories = [];
+    for (const cat of rawCats) {
+      if (seenCatIds.has(cat.id)) continue;
+      seenCatIds.add(cat.id);
+      categories.push(cat);
+    }
+
+    const activeCategoryId =
+      typeof rawData?.activeCategoryId === 'string' && seenCatIds.has(rawData.activeCategoryId)
+        ? rawData.activeCategoryId
+        : 'all';
+
     const items = Array.isArray(rawData?.items)
       ? rawData.items
           .map((x) => {
             if (!x || typeof x !== 'object') return null;
             const path = cleanPathString(x.path ?? x.url ?? x.target);
             if (!path) return null;
-            const isUrl = x.kind === 'url' || isHttpUrl(path);
-            const fallbackName = isUrl ? deriveUrlTitle(path) : inferPathMeta(path).name;
+            const lowerPath = path.toLowerCase();
+            const isLink =
+              x.kind === 'url' ||
+              x.kind === 'link' ||
+              isHttpUrl(path) ||
+              lowerPath.endsWith('.url');
+            const isDir = !isLink && (x.kind === 'folder' || Boolean(x.isDir));
+            const inferred = inferPathMeta(path);
+            const ext = isLink || isDir ? '' : String(x.ext || inferred.ext || '').toLowerCase();
+            const kind = isDir
+              ? 'folder'
+              : isLink
+                ? 'link'
+                : x.kind === 'app' || APP_SHORTCUT_EXTS.has(ext)
+                  ? 'app'
+                  : 'file';
+            const fallbackName = isHttpUrl(path)
+              ? deriveUrlTitle(path)
+              : stripShelfDisplayExt(inferred.name, ext, isDir);
+            const categoryId =
+              typeof x.categoryId === 'string' && seenCatIds.has(x.categoryId)
+                ? x.categoryId
+                : null;
+            const icon =
+              typeof x.icon === 'string' && x.icon.startsWith('data:image/')
+                ? x.icon
+                : null;
             return {
               id: typeof x.id === 'string' && x.id ? x.id : generateId(),
               path,
               name: String(x.name ?? x.title ?? '').trim() || fallbackName || path,
-              kind: isUrl ? 'url' : 'file',
-              isDir: urlFlag(isUrl, x.isDir),
-              ext: isUrl ? '' : String(x.ext || '').toLowerCase()
+              customName: String(x.customName ?? '').trim(),
+              kind,
+              categoryId,
+              icon,
+              isDir,
+              ext
             };
           })
           .filter(Boolean)
       : [];
-    return { items };
+    return { categories, activeCategoryId, items };
   }
 
   const mode = POMO_MODE_MAP.has(rawData?.mode) ? rawData.mode : 'focus';
@@ -167,21 +237,17 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
   };
 }
 
-function urlFlag(isUrl, isDir) {
-  return isUrl ? false : Boolean(isDir);
-}
-
 /* ==========================================================================
  * А) Полка (файлы, папки, программы и веб-ссылки в одном списке)
  * ========================================================================== */
 
 function getShelfIcon(item) {
-  if (item.kind === 'url' || isHttpUrl(item.path)) return '🌐';
-  if (item.isDir) return '📁';
+  if (item.kind === 'url' || item.kind === 'link' || isHttpUrl(item.path)) return '🌐';
+  if (item.kind === 'folder' || item.isDir) return '📁';
   const ext = String(item.ext || '').toLowerCase();
+  if (item.kind === 'app' || EXE_EXTS.has(ext)) return '⚙';
   if (DOC_EXTS.has(ext)) return '📄';
   if (CODE_EXTS.has(ext)) return '💻';
-  if (EXE_EXTS.has(ext)) return '⚙';
   if (IMG_EXTS.has(ext)) return '🖼';
   return '📎';
 }
@@ -202,21 +268,44 @@ function itemDedupeKey(path, isUrl) {
   return isUrl ? path : path.toLowerCase();
 }
 
+function closeShelfFloatingUi() {
+  if (typeof closeActiveShelfOverlay === 'function') {
+    closeActiveShelfOverlay();
+    closeActiveShelfOverlay = null;
+  }
+}
+
+function positionFloatingEl(el, anchorX, anchorY) {
+  const pad = 10;
+  const rect = el.getBoundingClientRect();
+  const left = clamp(anchorX, pad, Math.max(pad, window.innerWidth - rect.width - pad));
+  const top = clamp(anchorY, pad, Math.max(pad, window.innerHeight - rect.height - pad));
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(top)}px`;
+}
+
 function findShelfAtPosition(pos) {
   if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number') return null;
 
   const activeEntries = [];
   for (const entry of shelfRegistry.values()) {
-    if (!entry.dropzoneEl.isConnected) continue;
-    const view = entry.dropzoneEl.closest('.workspace-view');
+    const hitEl = entry.cardEl || entry.dropzoneEl;
+    if (!hitEl.isConnected) continue;
+    if (entry.cardEl?.hidden) continue;
+    const view = hitEl.closest('.workspace-view');
     if (view && !view.classList.contains('active')) continue;
     activeEntries.push(entry);
   }
   if (activeEntries.length === 0) return null;
 
+  activeEntries.sort(
+    (a, b) => (Number(b.widget?.zIndex) || 0) - (Number(a.widget?.zIndex) || 0)
+  );
+
   const hitAt = (x, y) => {
     for (const entry of activeEntries) {
-      const rect = entry.dropzoneEl.getBoundingClientRect();
+      const hitEl = entry.cardEl || entry.dropzoneEl;
+      const rect = hitEl.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) continue;
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
         return entry;
@@ -235,6 +324,7 @@ function clearShelfDragHighlights(exceptId = null) {
   for (const [id, entry] of shelfRegistry.entries()) {
     if (id !== exceptId) {
       entry.dropzoneEl.classList.remove('is-drag-over');
+      entry.cardEl?.classList.remove('is-shelf-drag-over');
     }
   }
 }
@@ -248,6 +338,7 @@ function handleDragPayload(payload) {
     clearShelfDragHighlights(matched ? matched.widget.id : null);
     if (matched) {
       matched.dropzoneEl.classList.add('is-drag-over');
+      matched.cardEl?.classList.add('is-shelf-drag-over');
       lastHoveredShelfId = matched.widget.id;
     } else {
       lastHoveredShelfId = null;
@@ -306,6 +397,14 @@ function bindGlobalShelfDragDrop() {
 
 export function renderShelfBody(bodyEl, widget, _state, helpers) {
   bindGlobalShelfDragDrop();
+  if (!Array.isArray(widget.data.categories)) {
+    widget.data.categories = [{ id: 'cat-default', name: 'Основное' }];
+  }
+  if (!widget.data.activeCategoryId) {
+    widget.data.activeCategoryId = 'all';
+  }
+
+  const cardEl = bodyEl.closest('.widget-card');
 
   const toolbarEl = document.createElement('div');
   toolbarEl.className = 'shelf-toolbar';
@@ -313,7 +412,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   const pickFileBtn = document.createElement('button');
   pickFileBtn.type = 'button';
   pickFileBtn.className = 'shelf-action-btn';
-  pickFileBtn.title = 'Выбрать файлы с ПК';
+  pickFileBtn.title = 'Выбрать файлы и ярлыки с ПК';
   pickFileBtn.textContent = '+ Файл';
 
   const pickFolderBtn = document.createElement('button');
@@ -338,7 +437,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   titleInput.type = 'text';
   titleInput.className = 'shelf-link-input';
   titleInput.placeholder = 'Название (необязательно)';
-  titleInput.maxLength = 48;
+  titleInput.maxLength = 64;
 
   const urlRow = document.createElement('div');
   urlRow.className = 'shelf-link-row';
@@ -356,6 +455,9 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   urlRow.append(targetInput, submitBtn);
   linkForm.append(titleInput, urlRow);
 
+  const tabsBarEl = document.createElement('div');
+  tabsBarEl.className = 'shelf-tabs-bar';
+
   const dropzoneEl = document.createElement('div');
   dropzoneEl.className = 'shelf-dropzone';
   dropzoneEl.dataset.widgetId = widget.id;
@@ -368,13 +470,464 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
   const emptyEl = document.createElement('div');
   emptyEl.className = 'shelf-empty-hint';
-  emptyEl.textContent = 'Перетащите файлы или папки сюда';
+  emptyEl.textContent = 'Перетащите ярлыки, файлы или папки сюда';
 
   dropzoneEl.append(listEl, emptyEl);
-  bodyEl.append(toolbarEl, linkForm, dropzoneEl);
+  bodyEl.append(toolbarEl, linkForm, tabsBarEl, dropzoneEl);
+
+  let editingCatId = null;
+  let creatingCategory = false;
+
+  const getActiveCategoryId = () => {
+    const cats = widget.data.categories;
+    if (widget.data.activeCategoryId !== 'all' && cats.some((c) => c.id === widget.data.activeCategoryId)) {
+      return widget.data.activeCategoryId;
+    }
+    widget.data.activeCategoryId = 'all';
+    return 'all';
+  };
+
+  const getVisibleItems = () => {
+    const activeCat = getActiveCategoryId();
+    if (activeCat === 'all') return widget.data.items;
+    return widget.data.items.filter((item) => item.categoryId === activeCat);
+  };
+
+  const startInlineCategoryRename = (catId) => {
+    editingCatId = catId;
+    creatingCategory = false;
+    renderTabs();
+  };
+
+  const startInlineCategoryCreate = () => {
+    creatingCategory = true;
+    editingCatId = null;
+    renderTabs();
+  };
+
+  const openItemEditPopover = (item, anchorRect) => {
+    closeShelfFloatingUi();
+
+    const pop = document.createElement('form');
+    pop.className = 'shelf-edit-popover';
+
+    const popTitle = document.createElement('div');
+    popTitle.className = 'shelf-edit-title';
+    popTitle.textContent = 'Свойства элемента';
+
+    const nameField = document.createElement('label');
+    nameField.className = 'shelf-edit-field';
+    const nameLbl = document.createElement('span');
+    nameLbl.textContent = 'Своё название';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'shelf-link-input';
+    nameInput.value = item.customName || '';
+    nameInput.placeholder = item.name;
+    nameInput.maxLength = 72;
+    nameField.append(nameLbl, nameInput);
+
+    const catField = document.createElement('label');
+    catField.className = 'shelf-edit-field';
+    const catLbl = document.createElement('span');
+    catLbl.textContent = 'Категория';
+    const catSelect = document.createElement('select');
+    catSelect.className = 'shelf-edit-select';
+
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'Без категории (только «Все»)';
+    catSelect.appendChild(noneOpt);
+    for (const cat of widget.data.categories) {
+      const opt = document.createElement('option');
+      opt.value = cat.id;
+      opt.textContent = cat.name;
+      catSelect.appendChild(opt);
+    }
+    catSelect.value = item.categoryId || '';
+    catField.append(catLbl, catSelect);
+
+    let urlInput = null;
+    let urlField = null;
+    if (isHttpUrl(item.path)) {
+      urlField = document.createElement('label');
+      urlField.className = 'shelf-edit-field';
+      const urlLbl = document.createElement('span');
+      urlLbl.textContent = 'URL';
+      urlInput = document.createElement('input');
+      urlInput.type = 'text';
+      urlInput.className = 'shelf-link-input';
+      urlInput.value = item.path;
+      urlField.append(urlLbl, urlInput);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'shelf-edit-actions';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'submit';
+    saveBtn.className = 'shelf-link-submit';
+    saveBtn.textContent = 'Сохранить';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'shelf-action-btn';
+    cancelBtn.textContent = 'Отмена';
+
+    actions.append(saveBtn);
+
+    if (item.customName) {
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'shelf-action-btn';
+      resetBtn.textContent = 'Сбросить';
+      resetBtn.title = 'Вернуть исходное название';
+      resetBtn.addEventListener('click', () => {
+        item.customName = '';
+        helpers.save();
+        closeShelfFloatingUi();
+        renderList();
+      });
+      actions.append(resetBtn);
+    }
+    actions.append(cancelBtn);
+
+    pop.append(popTitle, nameField, catField);
+    if (urlField) pop.append(urlField);
+    pop.append(actions);
+
+    document.body.appendChild(pop);
+    positionFloatingEl(pop, anchorRect.left, anchorRect.bottom + 6);
+
+    const teardown = () => {
+      window.removeEventListener('pointerdown', onOutside, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', closeShelfFloatingUi);
+      pop.remove();
+    };
+    const onOutside = (ev) => {
+      if (!pop.contains(ev.target)) closeShelfFloatingUi();
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeShelfFloatingUi();
+      }
+    };
+
+    closeActiveShelfOverlay = teardown;
+    cancelBtn.addEventListener('click', () => closeShelfFloatingUi());
+    window.addEventListener('pointerdown', onOutside, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', closeShelfFloatingUi);
+
+    pop.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      item.customName = nameInput.value.trim();
+      const nextCat = catSelect.value.trim();
+      item.categoryId = nextCat || null;
+      if (urlInput) {
+        const { value, isUrl } = normalizeLinkOrPathInput(urlInput.value);
+        if (value && isUrl) {
+          item.path = value;
+          item.name = deriveUrlTitle(value);
+        }
+      }
+      helpers.save();
+      closeShelfFloatingUi();
+      renderTabs();
+      renderList();
+    });
+
+    nameInput.focus();
+    nameInput.select();
+  };
+
+  const openItemContextMenu = (item, clientX, clientY, anchorEl) => {
+    closeShelfFloatingUi();
+
+    const menu = document.createElement('div');
+    menu.className = 'shelf-context-menu';
+
+    const addMenuItem = (label, onClick, isDanger = false) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `shelf-context-item${isDanger ? ' is-danger' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeShelfFloatingUi();
+        onClick();
+      });
+      menu.appendChild(btn);
+    };
+
+    addMenuItem('✎ Переименовать / Категория…', () => {
+      const rect = anchorEl.getBoundingClientRect();
+      openItemEditPopover(item, rect);
+    });
+
+    if (item.customName) {
+      addMenuItem('↺ Сбросить название', () => {
+        item.customName = '';
+        helpers.save();
+        renderList();
+      });
+    }
+
+    if (!isHttpUrl(item.path)) {
+      addMenuItem('📂 Открыть папку файла', () => {
+        helpers.invoke('reveal_local_path', { path: item.path }).catch((err) => {
+          console.warn('Slate: не удалось показать путь:', err);
+        });
+      });
+    }
+
+    addMenuItem(
+      '× Удалить с Полки',
+      () => {
+        widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
+        helpers.save();
+        renderTabs();
+        renderList();
+      },
+      true
+    );
+
+    document.body.appendChild(menu);
+    positionFloatingEl(menu, clientX, clientY);
+
+    const teardown = () => {
+      window.removeEventListener('pointerdown', onOutside, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', closeShelfFloatingUi);
+      menu.remove();
+    };
+    const onOutside = (ev) => {
+      if (!menu.contains(ev.target)) closeShelfFloatingUi();
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeShelfFloatingUi();
+      }
+    };
+
+    closeActiveShelfOverlay = teardown;
+    window.addEventListener('pointerdown', onOutside, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', closeShelfFloatingUi);
+  };
+
+  const renderTabs = () => {
+    const activeCat = getActiveCategoryId();
+    tabsBarEl.replaceChildren();
+
+    const makeDropTarget = (tabEl, targetCatId) => {
+      tabEl.addEventListener('dragover', (e) => {
+        if (!draggingShelfItem || draggingShelfItem.widgetId !== widget.id) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        tabEl.classList.add('is-drop-target');
+      });
+      tabEl.addEventListener('dragleave', () => {
+        tabEl.classList.remove('is-drop-target');
+      });
+      tabEl.addEventListener('drop', (e) => {
+        tabEl.classList.remove('is-drop-target');
+        if (!draggingShelfItem || draggingShelfItem.widgetId !== widget.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const moved = widget.data.items.find((x) => x.id === draggingShelfItem.itemId);
+        draggingShelfItem = null;
+        if (!moved) return;
+        moved.categoryId = targetCatId === 'all' ? null : targetCatId;
+        helpers.save();
+        renderTabs();
+        renderList();
+      });
+    };
+
+    const allTab = document.createElement('button');
+    allTab.type = 'button';
+    allTab.className = `shelf-tab${activeCat === 'all' ? ' is-active' : ''}`;
+    allTab.textContent = `Все (${widget.data.items.length})`;
+    allTab.title = 'Все элементы Полки (перетащите сюда, чтобы убрать из категории)';
+    allTab.addEventListener('click', () => {
+      widget.data.activeCategoryId = 'all';
+      helpers.save();
+      renderTabs();
+      renderList();
+    });
+    makeDropTarget(allTab, 'all');
+    tabsBarEl.appendChild(allTab);
+
+    for (const cat of widget.data.categories) {
+      if (editingCatId === cat.id) {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'shelf-tab-input';
+        input.value = cat.name;
+        input.maxLength = 32;
+        let done = false;
+        const finishRename = (commit) => {
+          if (done) return;
+          done = true;
+          editingCatId = null;
+          const nextName = input.value.trim();
+          if (commit && nextName) {
+            cat.name = nextName;
+            helpers.save();
+          }
+          renderTabs();
+        };
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            finishRename(true);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            finishRename(false);
+          }
+        });
+        input.addEventListener('blur', () => finishRename(true));
+        tabsBarEl.appendChild(input);
+        requestAnimationFrame(() => {
+          input.focus();
+          input.select();
+        });
+        continue;
+      }
+
+      const isAct = activeCat === cat.id;
+      const tabEl = document.createElement('div');
+      tabEl.className = `shelf-tab${isAct ? ' is-active' : ''}`;
+      tabEl.title = `${cat.name} (двойной клик для переименования)`;
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'shelf-tab-label';
+      nameSpan.textContent = cat.name;
+      tabEl.appendChild(nameSpan);
+
+      if (isAct) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'shelf-tab-edit';
+        editBtn.textContent = '✎';
+        editBtn.title = 'Переименовать категорию';
+        editBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          startInlineCategoryRename(cat.id);
+        });
+        tabEl.appendChild(editBtn);
+      }
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'shelf-tab-close';
+      closeBtn.textContent = '×';
+      closeBtn.title = 'Удалить вкладку (элементы останутся во вкладке «Все»)';
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        widget.data.categories = widget.data.categories.filter((c) => c.id !== cat.id);
+        for (const item of widget.data.items) {
+          if (item.categoryId === cat.id) item.categoryId = null;
+        }
+        if (widget.data.activeCategoryId === cat.id) {
+          widget.data.activeCategoryId = 'all';
+        }
+        helpers.save();
+        renderTabs();
+        renderList();
+      });
+      tabEl.appendChild(closeBtn);
+
+      tabEl.addEventListener('click', () => {
+        widget.data.activeCategoryId = cat.id;
+        helpers.save();
+        renderTabs();
+        renderList();
+      });
+      tabEl.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        startInlineCategoryRename(cat.id);
+      });
+
+      makeDropTarget(tabEl, cat.id);
+      tabsBarEl.appendChild(tabEl);
+    }
+
+    if (creatingCategory) {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'shelf-tab-input';
+      input.placeholder = 'Категория...';
+      input.maxLength = 32;
+      let done = false;
+      const finishCreate = (commit) => {
+        if (done) return;
+        done = true;
+        creatingCategory = false;
+        const nextName = input.value.trim();
+        if (commit && nextName) {
+          const existingIds = new Set(widget.data.categories.map((c) => c.id));
+          const newId = helpers.generateId(existingIds);
+          widget.data.categories.push({ id: newId, name: nextName });
+          widget.data.activeCategoryId = newId;
+          helpers.save();
+        }
+        renderTabs();
+        renderList();
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finishCreate(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          finishCreate(false);
+        }
+      });
+      input.addEventListener('blur', () => finishCreate(true));
+      tabsBarEl.appendChild(input);
+      requestAnimationFrame(() => input.focus());
+    } else {
+      const addTabBtn = document.createElement('button');
+      addTabBtn.type = 'button';
+      addTabBtn.className = 'shelf-tab-add';
+      addTabBtn.textContent = '+';
+      addTabBtn.title = 'Создать категорию';
+      addTabBtn.addEventListener('click', startInlineCategoryCreate);
+      tabsBarEl.appendChild(addTabBtn);
+    }
+  };
+
+  const hydrateMissingItemIcon = (item, iconWrap) => {
+    if (item.icon || isHttpUrl(item.path) || hydratedIconPaths.has(item.path)) return;
+    hydratedIconPaths.add(item.path);
+    helpers
+      .invoke('inspect_shelf_path', { path: item.path })
+      .then((meta) => {
+        if (!meta || typeof meta !== 'object') return;
+        if (typeof meta.iconDataUrl === 'string' && meta.iconDataUrl.startsWith('data:image/')) {
+          item.icon = meta.iconDataUrl;
+          helpers.save();
+          if (iconWrap.isConnected) {
+            const img = document.createElement('img');
+            img.className = 'shelf-item-img';
+            img.alt = '';
+            img.src = meta.iconDataUrl;
+            iconWrap.replaceChildren(img);
+          }
+        }
+      })
+      .catch(() => {});
+  };
 
   const renderList = () => {
-    const items = widget.data.items;
+    const activeCat = getActiveCategoryId();
+    const items = getVisibleItems();
     const isEmpty = items.length === 0;
     listEl.replaceChildren();
 
@@ -382,26 +935,52 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     listEl.style.display = isEmpty ? 'none' : 'flex';
     emptyEl.hidden = !isEmpty;
     emptyEl.style.display = isEmpty ? 'flex' : 'none';
+    emptyEl.textContent =
+      activeCat === 'all'
+        ? 'Перетащите ярлыки, файлы или папки сюда'
+        : 'В этой категории пока пусто — перетащите файлы или карточки на вкладку';
 
     if (isEmpty) return;
 
     for (const item of items) {
-      const isUrl = item.kind === 'url' || isHttpUrl(item.path);
+      const isWeb = isHttpUrl(item.path);
       const li = document.createElement('li');
       li.className = 'shelf-item';
       li.title = item.path;
+      li.draggable = true;
 
-      const iconSpan = document.createElement('span');
-      iconSpan.className = 'shelf-item-icon';
-      iconSpan.textContent = getShelfIcon(item);
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'shelf-item-icon';
+      if (item.icon) {
+        const img = document.createElement('img');
+        img.className = 'shelf-item-img';
+        img.alt = '';
+        img.src = item.icon;
+        iconWrap.appendChild(img);
+      } else {
+        iconWrap.textContent = getShelfIcon(item);
+        hydrateMissingItemIcon(item, iconWrap);
+      }
 
       const nameSpan = document.createElement('span');
       nameSpan.className = 'shelf-item-name';
-      nameSpan.textContent = item.name;
+      nameSpan.textContent = item.customName || item.name;
 
-      li.append(iconSpan, nameSpan);
+      const actionsEl = document.createElement('span');
+      actionsEl.className = 'shelf-item-actions';
 
-      if (!isUrl) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'shelf-item-btn';
+      editBtn.title = 'Переименовать / категория';
+      editBtn.textContent = '✎';
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openItemEditPopover(item, li.getBoundingClientRect());
+      });
+      actionsEl.appendChild(editBtn);
+
+      if (!isWeb) {
         const revealBtn = document.createElement('button');
         revealBtn.type = 'button';
         revealBtn.className = 'shelf-item-btn';
@@ -413,7 +992,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
             console.warn('Slate: не удалось показать путь:', err);
           });
         });
-        li.appendChild(revealBtn);
+        actionsEl.appendChild(revealBtn);
       }
 
       const delBtn = document.createElement('button');
@@ -425,12 +1004,38 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
         e.stopPropagation();
         widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
         helpers.save();
+        renderTabs();
         renderList();
       });
-      li.appendChild(delBtn);
+      actionsEl.appendChild(delBtn);
+
+      li.append(iconWrap, nameSpan, actionsEl);
+
+      li.addEventListener('dragstart', (e) => {
+        draggingShelfItem = { widgetId: widget.id, itemId: item.id };
+        li.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', item.id);
+        }
+      });
+
+      li.addEventListener('dragend', () => {
+        draggingShelfItem = null;
+        li.classList.remove('is-dragging');
+        tabsBarEl.querySelectorAll('.is-drop-target').forEach((el) => {
+          el.classList.remove('is-drop-target');
+        });
+      });
+
+      li.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openItemContextMenu(item, e.clientX, e.clientY, li);
+      });
 
       li.addEventListener('click', () => {
-        helpers.invoke('open_local_path', { path: item.path }).catch((err) => {
+        helpers.invoke('open_shelf_item', { path: item.path }).catch((err) => {
           console.warn('Slate: не удалось открыть элемент полки:', err);
         });
       });
@@ -441,7 +1046,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
   const addLocalPaths = async (rawPaths, customTitle = '') => {
     const existingKeys = new Set(
-      widget.data.items.map((x) => itemDedupeKey(x.path, x.kind === 'url' || isHttpUrl(x.path)))
+      widget.data.items.map((x) => itemDedupeKey(x.path, isHttpUrl(x.path)))
     );
     const candidates = [];
     for (const raw of rawPaths) {
@@ -454,52 +1059,75 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     }
     if (candidates.length === 0) return;
 
+    const activeCat = getActiveCategoryId();
+    const bindCategoryId = activeCat !== 'all' ? activeCat : null;
     const existingIds = new Set(widget.data.items.map((x) => x.id));
+
     for (const path of candidates) {
-      let meta = null;
+      let info = null;
       try {
-        meta = await helpers.invoke('get_path_meta', { path });
+        info = await helpers.invoke('inspect_shelf_path', { path });
       } catch {
-        meta = null;
+        info = null;
       }
-      const info = meta && typeof meta === 'object' ? meta : inferPathMeta(path);
+      const fallback = inferPathMeta(path);
       const id = helpers.generateId(existingIds);
       existingIds.add(id);
-      const name =
-        (candidates.length === 1 && customTitle.trim()) ||
-        String(info.name || path).trim() ||
-        path;
+
+      const kind =
+        info && typeof info.kind === 'string'
+          ? info.kind
+          : fallback.ext && APP_SHORTCUT_EXTS.has(fallback.ext)
+            ? 'app'
+            : 'file';
+      const isDir = kind === 'folder';
+      const name = String(info?.name || stripShelfDisplayExt(fallback.name, fallback.ext, isDir) || path).trim();
+      const customName = candidates.length === 1 && customTitle.trim() ? customTitle.trim() : '';
+      const icon =
+        typeof info?.iconDataUrl === 'string' && info.iconDataUrl.startsWith('data:image/')
+          ? info.iconDataUrl
+          : null;
+
       widget.data.items.push({
         id,
         path,
         name,
-        kind: 'file',
-        isDir: Boolean(info.isDir),
-        ext: String(info.ext || '').toLowerCase()
+        customName,
+        kind,
+        categoryId: bindCategoryId,
+        icon,
+        isDir,
+        ext: fallback.ext
       });
     }
 
     helpers.save();
+    renderTabs();
     renderList();
   };
 
   const addUrlItem = (url, customTitle = '') => {
     const existingKeys = new Set(
-      widget.data.items.map((x) => itemDedupeKey(x.path, x.kind === 'url' || isHttpUrl(x.path)))
+      widget.data.items.map((x) => itemDedupeKey(x.path, isHttpUrl(x.path)))
     );
     if (existingKeys.has(itemDedupeKey(url, true))) return;
 
+    const activeCat = getActiveCategoryId();
     const existingIds = new Set(widget.data.items.map((x) => x.id));
-    const name = customTitle.trim() || deriveUrlTitle(url);
+    const derivedName = deriveUrlTitle(url);
     widget.data.items.push({
       id: helpers.generateId(existingIds),
       path: url,
-      name,
-      kind: 'url',
+      name: derivedName,
+      customName: customTitle.trim(),
+      kind: 'link',
+      categoryId: activeCat !== 'all' ? activeCat : null,
+      icon: null,
       isDir: false,
       ext: ''
     });
     helpers.save();
+    renderTabs();
     renderList();
   };
 
@@ -569,7 +1197,13 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     }
   });
 
-  shelfRegistry.set(widget.id, { widget, dropzoneEl, addPaths: (paths) => addLocalPaths(paths) });
+  shelfRegistry.set(widget.id, {
+    widget,
+    cardEl,
+    dropzoneEl,
+    addPaths: (paths) => addLocalPaths(paths)
+  });
+  renderTabs();
   renderList();
 }
 

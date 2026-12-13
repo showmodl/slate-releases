@@ -62,9 +62,7 @@ fn open_local_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
             .open_url(trimmed, None::<&str>)
             .map_err(|e| e.to_string())
     } else {
-        app.opener()
-            .open_path(trimmed, None::<&str>)
-            .map_err(|e| e.to_string())
+        system_app::launch_with_shell_execute(trimmed)
     }
 }
 
@@ -104,15 +102,7 @@ where
 
 #[tauri::command]
 async fn pick_local_files() -> Result<Vec<String>, String> {
-    run_on_sta_thread(|| {
-        rfd::FileDialog::new()
-            .pick_files()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect()
-    })
-    .await
+    run_on_sta_thread(system_app::pick_files_no_dereference).await
 }
 
 #[tauri::command]
@@ -256,6 +246,8 @@ pub fn run() {
             system_app::pick_space_wallpaper,
             system_app::load_space_wallpaper,
             system_app::clear_space_wallpaper,
+            system_app::inspect_shelf_path,
+            system_app::open_shelf_item,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

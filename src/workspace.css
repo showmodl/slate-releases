@@ -344,7 +344,7 @@
   width: 100%;
   border-radius: 10px;
   overflow: hidden;
-  background: rgba(12, 13, 16, 0.7);
+  background: #12141c;
   border: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   align-items: center;
@@ -354,6 +354,9 @@
 .ai-web-placeholder {
   color: #6b7280;
   font-size: 12.5px;
+  text-align: center;
+  padding: 0 14px;
+  line-height: 1.45;
   pointer-events: none;
   user-select: none;
 }
@@ -406,4 +409,130 @@ body.slate-dragging * {
 
 body.slate-resizing {
   user-select: none !important;
+}
+
+/* ---------- Веб-блок («Ножницы» / Web Clipper) ---------- */
+.widget-change-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  position: relative;
+  z-index: 18;
+  transition: background 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.widget-change-dot:hover {
+  transform: scale(1.2);
+}
+
+.widget-change-dot.is-active {
+  background: #818cf8;
+  box-shadow: 0 0 8px rgba(99, 102, 241, 0.9);
+}
+
+.webclip-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.webclip-url-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f9fafb;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.webclip-url-input:focus {
+  border-color: rgba(99, 102, 241, 0.6);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.webclip-url-input.is-invalid {
+  border-color: rgba(239, 68, 68, 0.75);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.webclip-pick-btn {
+  width: 30px;
+  height: 28px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.webclip-pick-btn:hover {
+  background: #6366f1;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+.webclip-dark-btn {
+  width: 30px;
+  height: 28px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: #9ca3af;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.webclip-dark-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e5e7eb;
+}
+
+.webclip-dark-btn.active {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(99, 102, 241, 0.65);
+  color: #e0e7ff;
+}
+
+.webclip-dark-btn.active:hover {
+  background: #6366f1;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+.webclip-interval-select {
+  flex-shrink: 0;
+  padding: 6px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #161922;
+  color: #e5e7eb;
+  font-size: 11.5px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.webclip-interval-select:focus {
+  border-color: rgba(99, 102, 241, 0.6);
 }

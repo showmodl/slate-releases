@@ -18,8 +18,19 @@ const RESIZE_DIRS = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
 const WIDGET_META = {
   note: { title: 'Блокнот', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
   checklist: { title: 'Чек-лист', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
-  ai: { title: 'Панель ИИ', colSpan: 6, rowSpan: DEFAULT_ROW_SPAN }
+  ai: { title: 'Панель ИИ', colSpan: 6, rowSpan: DEFAULT_ROW_SPAN },
+  webclip: { title: 'Веб-блок', colSpan: 5, rowSpan: DEFAULT_ROW_SPAN }
 };
+
+const REFRESH_INTERVAL_OPTIONS = [
+  { value: 0, label: 'Выкл' },
+  { value: 5, label: '5 мин' },
+  { value: 15, label: '15 мин' },
+  { value: 30, label: '30 мин' },
+  { value: 60, label: '60 мин' }
+];
+const VALID_REFRESH_INTERVALS = new Set(REFRESH_INTERVAL_OPTIONS.map((o) => o.value));
+const AUTO_REFRESH_CHECK_MS = 30_000;
 
 const AI_PROVIDERS = [
   { value: 'lmstudio', label: 'LM Studio (Локально)', url: null },
@@ -35,9 +46,13 @@ const LEGACY_ROW_MAP = { 1: 3, 2: 5, 3: 7 };
 const spaces = new Map();
 const panelCache = new Map();
 const createdPanels = new Set();
+const lastRefreshAt = new Map();
 
 let isLayoutDragging = false;
 let syncRafId = null;
+let panelIpcChain = Promise.resolve();
+let clipperEventsBound = false;
+let autoRefreshTimerId = null;
 
 const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
 
@@ -49,22 +64,33 @@ function getProviderUrl(provider) {
   return AI_PROVIDER_MAP.get(provider)?.url || null;
 }
 
-function tauriInvoke(cmd, args = {}) {
+function normalizeHttpUrl(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function queuePanelInvoke(cmd, args = {}) {
   const invoke = window.__TAURI__?.core?.invoke;
   if (typeof invoke !== 'function') return Promise.resolve();
-  try {
-    return Promise.resolve(invoke(cmd, args)).catch((err) => {
+  panelIpcChain = panelIpcChain
+    .then(() => invoke(cmd, args))
+    .catch((err) => {
       console.warn(`Slate: ошибка команды ${cmd}:`, err);
     });
-  } catch (err) {
-    console.warn(`Slate: ошибка вызова ${cmd}:`, err);
-    return Promise.resolve();
-  }
+  return panelIpcChain;
 }
 
 function hideAllWebPanels() {
   panelCache.clear();
-  tauriInvoke('hide_all_web_panels', {});
+  queuePanelInvoke('hide_all_web_panels', {});
 }
 
 function removeWebPanel(widgetId) {
@@ -72,7 +98,8 @@ function removeWebPanel(widgetId) {
   const panelId = getWebPanelId(widgetId);
   panelCache.delete(panelId);
   createdPanels.delete(panelId);
-  tauriInvoke('remove_web_panel', { id: panelId });
+  lastRefreshAt.delete(widgetId);
+  queuePanelInvoke('remove_web_panel', { id: panelId });
 }
 
 function syncPanelVisibility(panelId, payload) {
@@ -82,6 +109,10 @@ function syncPanelVisibility(panelId, payload) {
     prev.visible === payload.visible &&
     (!payload.visible ||
       (prev.url === payload.url &&
+        prev.clipSelector === payload.clipSelector &&
+        prev.clipActions === payload.clipActions &&
+        prev.darkMode === payload.darkMode &&
+        prev.adblock === payload.adblock &&
         prev.x === payload.x &&
         prev.y === payload.y &&
         prev.width === payload.width &&
@@ -93,8 +124,9 @@ function syncPanelVisibility(panelId, payload) {
   if (payload.visible) {
     createdPanels.add(panelId);
   }
-  tauriInvoke('upsert_web_panel', { id: panelId, ...payload });
+  queuePanelInvoke('upsert_web_panel', { id: panelId, ...payload });
 }
+
 
 function computeClippedPanelRect(webHostEl, gridEl, dockLimit) {
   const hostRect = webHostEl.getBoundingClientRect();
@@ -123,23 +155,63 @@ function syncAllWebPanels() {
     const canShow = isSpaceActive && isPageVisible && !isLayoutDragging;
 
     for (const widget of state.widgets) {
-      if (widget.type !== 'ai') continue;
-      const url = getProviderUrl(widget.data?.provider);
-      if (!url) continue;
+      let url = null;
+      let clipSelector = null;
+      let clipActions = null;
+      let darkMode = false;
+      let adblock = false;
+
+      if (widget.type === 'ai') {
+        url = getProviderUrl(widget.data?.provider);
+      } else if (widget.type === 'webclip') {
+        url = normalizeHttpUrl(widget.data?.url);
+        const sel = typeof widget.data?.selector === 'string' ? widget.data.selector.trim() : '';
+        clipSelector = sel || null;
+        clipActions = JSON.stringify(Array.isArray(widget.data?.actions) ? widget.data.actions : []);
+        darkMode = widget.data?.darkMode !== undefined ? Boolean(widget.data.darkMode) : true;
+        adblock = true;
+      } else {
+        continue;
+      }
 
       const panelId = getWebPanelId(widget.id);
-      const webHostEl = state.webHostMap?.get(widget.id);
+      if (!url) {
+        if (createdPanels.has(panelId)) {
+          removeWebPanel(widget.id);
+        }
+        continue;
+      }
 
+      const webHostEl = state.webHostMap?.get(widget.id);
       if (canShow && webHostEl) {
         const rect = computeClippedPanelRect(webHostEl, state.grid, dockLimit);
         if (rect.width > MIN_PANEL_VISIBLE_PX && rect.height > MIN_PANEL_VISIBLE_PX) {
-          syncPanelVisibility(panelId, { url, ...rect, visible: true });
+          syncPanelVisibility(panelId, {
+            url,
+            clipSelector,
+            clipActions,
+            darkMode,
+            adblock,
+            ...rect,
+            visible: true
+          });
           continue;
         }
       }
 
       if (createdPanels.has(panelId)) {
-        syncPanelVisibility(panelId, { url, x: 0, y: 0, width: 0, height: 0, visible: false });
+        syncPanelVisibility(panelId, {
+          url,
+          clipSelector,
+          clipActions,
+          darkMode,
+          adblock,
+          x: 0,
+          y: 0,
+          width: 0,
+          height: 0,
+          visible: false
+        });
       }
     }
   }
@@ -249,6 +321,17 @@ function normalizeWidgetData(type, rawData) {
         }))
       : [];
     return { items };
+  }
+  if (type === 'webclip') {
+    const url = normalizeHttpUrl(rawData?.url);
+    const selector = typeof rawData?.selector === 'string' ? rawData.selector.trim() : '';
+    const actions = Array.isArray(rawData?.actions) ? rawData.actions.slice(0, 20) : [];
+    const darkMode = rawData?.darkMode !== undefined ? Boolean(rawData.darkMode) : true;
+    const rawMin = Number(rawData?.refreshMin);
+    const refreshMin = VALID_REFRESH_INTERVALS.has(rawMin) ? rawMin : 0;
+    const lastHash = typeof rawData?.lastHash === 'string' ? rawData.lastHash.trim() : '';
+    const hasChanges = Boolean(rawData?.hasChanges);
+    return { url, selector, actions, darkMode, refreshMin, lastHash, hasChanges };
   }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
   const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
@@ -666,7 +749,7 @@ function renderAiBody(bodyEl, widget, state) {
   });
 
   reloadBtn.addEventListener('click', () => {
-    tauriInvoke('reload_web_panel', { id: getWebPanelId(widget.id) });
+    queuePanelInvoke('reload_web_panel', { id: getWebPanelId(widget.id) });
   });
 
   clearBtn.addEventListener('click', () => {
@@ -738,6 +821,185 @@ function renderAiBody(bodyEl, widget, state) {
       pendingEl.remove();
       isSending = false;
       sendBtn.disabled = false;
+    }
+  });
+}
+
+function findWidgetById(widgetId) {
+  if (!widgetId) return null;
+  for (const state of spaces.values()) {
+    const widget = state.widgets.find((w) => w.id === widgetId);
+    if (widget) return { state, widget };
+  }
+  return null;
+}
+
+function clearWebClipChanges(widget, state) {
+  if (!widget || widget.type !== 'webclip' || !widget.data?.hasChanges) return;
+  widget.data.hasChanges = false;
+  state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
+  saveWidgets(state.spaceId, state.widgets);
+}
+
+function renderWebClipBody(bodyEl, widget, state) {
+  const toolbar = document.createElement('div');
+  toolbar.className = 'webclip-toolbar';
+
+  const urlInput = document.createElement('input');
+  urlInput.type = 'text';
+  urlInput.className = 'webclip-url-input';
+  urlInput.placeholder = 'https://...';
+  urlInput.title = 'Адрес сайта (Enter — применить)';
+  urlInput.value = widget.data.url || '';
+
+  const pickBtn = document.createElement('button');
+  pickBtn.type = 'button';
+  pickBtn.className = 'webclip-pick-btn';
+  pickBtn.title = 'Выбрать блок на сайте';
+  pickBtn.textContent = '✂';
+
+  const darkBtn = document.createElement('button');
+  darkBtn.type = 'button';
+  darkBtn.className = 'webclip-dark-btn';
+  darkBtn.classList.toggle('active', Boolean(widget.data.darkMode));
+  darkBtn.title = 'Тёмный режим';
+  darkBtn.setAttribute('aria-label', 'Тёмный режим');
+  darkBtn.textContent = '🌙';
+
+  const intervalSelect = document.createElement('select');
+  intervalSelect.className = 'webclip-interval-select';
+  intervalSelect.title = 'Автообновление';
+  for (const optDef of REFRESH_INTERVAL_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = String(optDef.value);
+    opt.textContent = optDef.label;
+    intervalSelect.appendChild(opt);
+  }
+  intervalSelect.value = String(widget.data.refreshMin ?? 0);
+
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.className = 'ai-reload-btn';
+  reloadBtn.title = 'Обновить блок';
+  reloadBtn.setAttribute('aria-label', 'Обновить блок');
+  reloadBtn.textContent = '↻';
+
+  toolbar.append(urlInput, pickBtn, darkBtn, intervalSelect, reloadBtn);
+
+  const webHostEl = document.createElement('div');
+  webHostEl.className = 'ai-web-host';
+  const placeholderEl = document.createElement('span');
+  placeholderEl.className = 'ai-web-placeholder';
+  webHostEl.appendChild(placeholderEl);
+  state.webHostMap.set(widget.id, webHostEl);
+  state.resizeObserver?.observe(webHostEl);
+
+  const updatePlaceholder = () => {
+    if (!widget.data.url) {
+      placeholderEl.textContent = 'Вставьте ссылку и нажмите ✂, чтобы вырезать блок с сайта';
+    } else if (widget.data.selector) {
+      placeholderEl.textContent = 'Загрузка вырезанного блока…';
+    } else {
+      placeholderEl.textContent = 'Загрузка сайта… (нажмите ✂ для вырезки блока)';
+    }
+  };
+  updatePlaceholder();
+
+  state.webClipUiMap.set(widget.id, { urlInput, updatePlaceholder });
+  if (!lastRefreshAt.has(widget.id)) {
+    lastRefreshAt.set(widget.id, Date.now());
+  }
+
+  bodyEl.append(toolbar, webHostEl);
+
+  const flashInvalidUrl = () => {
+    urlInput.classList.add('is-invalid');
+    urlInput.focus();
+  };
+
+  urlInput.addEventListener('input', () => {
+    urlInput.classList.remove('is-invalid');
+  });
+
+  urlInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const raw = urlInput.value.trim();
+    if (!raw) {
+      widget.data.url = '';
+      widget.data.selector = '';
+      widget.data.actions = [];
+      widget.data.lastHash = '';
+      clearWebClipChanges(widget, state);
+      updatePlaceholder();
+      saveWidgets(state.spaceId, state.widgets);
+      scheduleWebPanelsSync();
+      return;
+    }
+
+    const normalized = normalizeHttpUrl(raw);
+    if (!normalized) {
+      flashInvalidUrl();
+      return;
+    }
+
+    urlInput.value = normalized;
+    if (normalized !== widget.data.url) {
+      widget.data.url = normalized;
+      widget.data.selector = '';
+      widget.data.actions = [];
+      widget.data.lastHash = '';
+      widget.data.hasChanges = false;
+      state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
+      lastRefreshAt.set(widget.id, Date.now());
+      updatePlaceholder();
+      saveWidgets(state.spaceId, state.widgets);
+      scheduleWebPanelsSync();
+    }
+  });
+
+  pickBtn.addEventListener('click', () => {
+    const normalized = normalizeHttpUrl(urlInput.value || widget.data.url);
+    if (!normalized) {
+      flashInvalidUrl();
+      return;
+    }
+    urlInput.value = normalized;
+    widget.data.url = normalized;
+    updatePlaceholder();
+    saveWidgets(state.spaceId, state.widgets);
+    queuePanelInvoke('open_clipper_picker', { widgetId: widget.id, url: normalized });
+  });
+
+  darkBtn.addEventListener('click', () => {
+    const nextDark = !widget.data.darkMode;
+    widget.data.darkMode = nextDark;
+    darkBtn.classList.toggle('active', nextDark);
+    saveWidgets(state.spaceId, state.widgets);
+
+    const panelId = getWebPanelId(widget.id);
+    const cached = panelCache.get(panelId);
+    if (cached) {
+      cached.darkMode = nextDark;
+    }
+    queuePanelInvoke('set_web_panel_dark_mode', { id: panelId, darkMode: nextDark });
+  });
+
+  intervalSelect.addEventListener('change', () => {
+    const val = Number(intervalSelect.value);
+    widget.data.refreshMin = VALID_REFRESH_INTERVALS.has(val) ? val : 0;
+    lastRefreshAt.set(widget.id, Date.now());
+    saveWidgets(state.spaceId, state.widgets);
+  });
+
+  reloadBtn.addEventListener('click', () => {
+    clearWebClipChanges(widget, state);
+    lastRefreshAt.set(widget.id, Date.now());
+    const panelId = getWebPanelId(widget.id);
+    if (createdPanels.has(panelId)) {
+      queuePanelInvoke('reload_web_panel', { id: panelId });
+    } else {
+      scheduleWebPanelsSync();
     }
   });
 }
@@ -864,7 +1126,22 @@ function createWidgetCard(widget, state) {
   closeBtn.textContent = '✕';
 
   controlsEl.appendChild(closeBtn);
-  headerEl.append(titleEl, controlsEl);
+
+  if (widget.type === 'webclip') {
+    const dotEl = document.createElement('span');
+    dotEl.className = 'widget-change-dot';
+    dotEl.classList.toggle('is-active', Boolean(widget.data?.hasChanges));
+    dotEl.title = 'Контент блока обновился (нажмите, чтобы сбросить)';
+    dotEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    dotEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearWebClipChanges(widget, state);
+    });
+    state.changeDotMap.set(widget.id, dotEl);
+    headerEl.append(dotEl, titleEl, controlsEl);
+  } else {
+    headerEl.append(titleEl, controlsEl);
+  }
 
   const bodyEl = document.createElement('div');
   bodyEl.className = 'widget-body';
@@ -873,6 +1150,8 @@ function createWidgetCard(widget, state) {
     renderNoteBody(bodyEl, widget, state);
   } else if (widget.type === 'checklist') {
     renderChecklistBody(bodyEl, widget, state);
+  } else if (widget.type === 'webclip') {
+    renderWebClipBody(bodyEl, widget, state);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -948,6 +1227,8 @@ function createWidgetCard(widget, state) {
     state.widgets = state.widgets.filter((w) => w.id !== widget.id);
     state.cardMap.delete(widget.id);
     state.webHostMap?.delete(widget.id);
+    state.changeDotMap?.delete(widget.id);
+    state.webClipUiMap?.delete(widget.id);
     cardEl.remove();
     syncEmptyHint(state);
     saveWidgets(state.spaceId, state.widgets);
@@ -1001,6 +1282,9 @@ function createWidgetCard(widget, state) {
   });
 
   headerEl.addEventListener('pointerdown', (e) => {
+    if (widget.type === 'webclip' && widget.data?.hasChanges) {
+      clearWebClipChanges(widget, state);
+    }
     if (e.button !== 0) return;
     if (headerEl.dataset.editing === 'true') return;
     if (e.target.closest('.widget-controls, button, input')) return;
@@ -1088,7 +1372,8 @@ export function initWorkspaceGrid(spaceId) {
   const defs = [
     { type: 'note', label: '+ Блокнот' },
     { type: 'checklist', label: '+ Чек-лист' },
-    { type: 'ai', label: '+ Панель ИИ' }
+    { type: 'ai', label: '+ Панель ИИ' },
+    { type: 'webclip', label: '+ Веб-блок' }
   ];
   for (const def of defs) {
     const btn = document.createElement('button');
@@ -1112,9 +1397,14 @@ export function initWorkspaceGrid(spaceId) {
     widgets,
     cardMap: new Map(),
     webHostMap: new Map(),
+    changeDotMap: new Map(),
+    webClipUiMap: new Map(),
     resizeObserver: null
   };
   spaces.set(spaceId, state);
+
+  bindClipperEvents();
+  startAutoRefreshLoop();
 
   if (typeof ResizeObserver === 'function') {
     state.resizeObserver = new ResizeObserver(() => {
@@ -1140,6 +1430,94 @@ export function initAllWorkspaces() {
   initWorkspaceGrid('work');
 }
 
+function bindClipperEvents() {
+  if (clipperEventsBound) return;
+  const listen = window.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return;
+  clipperEventsBound = true;
+
+  listen('slate:clipper-selected', (event) => {
+    const payload = event?.payload;
+    if (!payload || !payload.widgetId || !payload.selector) return;
+
+    const found = findWidgetById(payload.widgetId);
+    if (!found || found.widget.type !== 'webclip') return;
+
+    const { state, widget } = found;
+    const nextUrl = normalizeHttpUrl(payload.url) || widget.data.url;
+    widget.data.url = nextUrl;
+    widget.data.selector = String(payload.selector).trim();
+    widget.data.actions = Array.isArray(payload.actions) ? payload.actions.slice(0, 20) : [];
+    widget.data.lastHash = '';
+    widget.data.hasChanges = false;
+
+    state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
+    const ui = state.webClipUiMap?.get(widget.id);
+    if (ui) {
+      ui.urlInput.value = nextUrl;
+      ui.urlInput.classList.remove('is-invalid');
+      ui.updatePlaceholder();
+    }
+
+    lastRefreshAt.set(widget.id, Date.now());
+    panelCache.delete(getWebPanelId(widget.id));
+    saveWidgets(state.spaceId, state.widgets);
+    scheduleWebPanelsSync();
+  });
+
+  listen('slate:clipper-hash', (event) => {
+    const payload = event?.payload;
+    if (!payload || !payload.panelId || !payload.hash) return;
+    if (!String(payload.panelId).startsWith(WEBPANEL_PREFIX)) return;
+
+    const widgetId = String(payload.panelId).slice(WEBPANEL_PREFIX.length);
+    const found = findWidgetById(widgetId);
+    if (!found || found.widget.type !== 'webclip') return;
+
+    const { state, widget } = found;
+    const nextHash = String(payload.hash).trim();
+    if (!nextHash) return;
+
+    if (!widget.data.lastHash) {
+      widget.data.lastHash = nextHash;
+      saveWidgets(state.spaceId, state.widgets);
+    } else if (widget.data.lastHash !== nextHash) {
+      widget.data.lastHash = nextHash;
+      widget.data.hasChanges = true;
+      state.changeDotMap?.get(widget.id)?.classList.add('is-active');
+      saveWidgets(state.spaceId, state.widgets);
+    }
+  });
+}
+
+function startAutoRefreshLoop() {
+  if (autoRefreshTimerId !== null) return;
+  autoRefreshTimerId = setInterval(() => {
+    if (document.visibilityState !== 'visible' || isLayoutDragging) return;
+    const now = Date.now();
+
+    for (const state of spaces.values()) {
+      const isSpaceActive = Boolean(state.container.closest('.workspace-view')?.classList.contains('active'));
+      if (!isSpaceActive) continue;
+
+      for (const widget of state.widgets) {
+        if (widget.type !== 'webclip') continue;
+        const refreshMin = Number(widget.data?.refreshMin || 0);
+        if (!refreshMin || refreshMin <= 0) continue;
+
+        const panelId = getWebPanelId(widget.id);
+        if (!createdPanels.has(panelId)) continue;
+
+        const prev = lastRefreshAt.get(widget.id) || 0;
+        if (now - prev >= refreshMin * 60_000) {
+          lastRefreshAt.set(widget.id, now);
+          queuePanelInvoke('reload_web_panel', { id: panelId });
+        }
+      }
+    }
+  }, AUTO_REFRESH_CHECK_MS);
+}
+
 window.addEventListener('slate:workspace-changed', () => {
   hideAllWebPanels();
   scheduleWebPanelsSync();
@@ -1150,7 +1528,11 @@ window.addEventListener('slate:workspace-removed', (e) => {
   const state = spaceId ? spaces.get(spaceId) : null;
   if (state) {
     for (const widget of state.widgets) {
-      if (widget.type === 'ai' && (getProviderUrl(widget.data?.provider) || createdPanels.has(getWebPanelId(widget.id)))) {
+      if (
+        widget.type === 'ai' ||
+        widget.type === 'webclip' ||
+        createdPanels.has(getWebPanelId(widget.id))
+      ) {
         removeWebPanel(widget.id);
       }
     }
@@ -1160,6 +1542,7 @@ window.addEventListener('slate:workspace-removed', (e) => {
   scheduleWebPanelsSync();
 });
 
+// Native panels sit above the page and would swallow the mouse, so hide them while dragging.
 window.addEventListener('slate:layout-drag', (e) => {
   if (e.detail?.dragging === true) {
     isLayoutDragging = true;
@@ -1170,9 +1553,7 @@ window.addEventListener('slate:layout-drag', (e) => {
   }
 });
 
-window.addEventListener('slate:layout-changed', () => {
-  scheduleWebPanelsSync();
-});
+window.addEventListener('slate:layout-changed', scheduleWebPanelsSync);
 
 window.addEventListener('slate:widget-removed', (e) => {
   const widgetId = e.detail?.widgetId;
@@ -1183,8 +1564,9 @@ window.addEventListener('slate:widget-removed', (e) => {
 
 window.addEventListener('resize', () => {
   scheduleWebPanelsSync();
-  // Re-sync after the Windows maximize/restore animation finishes (~150ms),
+  // Re-sync after the Windows maximize/restore animation finishes,
   // so panel coordinates are recalculated against the final window size.
   setTimeout(() => scheduleWebPanelsSync(), 150);
+  setTimeout(() => scheduleWebPanelsSync(), 320);
 });
 document.addEventListener('visibilitychange', scheduleWebPanelsSync);

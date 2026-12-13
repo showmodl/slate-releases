@@ -1,18 +1,158 @@
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
-const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const WEBPANEL_PREFIX: &str = "webpanel_";
+const F11_TITLE_PREFIX: &str = "__SLATE_F11__:";
+const HASH_TITLE_PREFIX: &str = "__SLATE_HASH__:";
 
-/// Tracks the currently loaded URL for each child web panel by webview ID.
+const BLOCK_F11_SCRIPT: &str = r#"
+(() => {
+  if (window.__slateBlockF11Installed) return;
+  window.__slateBlockF11Installed = true;
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'F11' || e.key === 'F11') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat && window === window.top) {
+        const prev = document.title;
+        document.title = '__SLATE_F11__:' + Date.now();
+        setTimeout(() => {
+          if (document.title.startsWith('__SLATE_F11__:')) {
+            document.title = prev;
+          }
+        }, 0);
+      }
+    }
+  }, true);
+})();
+"#;
+
+const ADBLOCK_SCRIPT: &str = r#"
+(() => {
+  if (window.__slateAdblockInstalled) return;
+  window.__slateAdblockInstalled = true;
+
+  try {
+    window.open = () => null;
+  } catch {}
+
+  const ADBLOCK_CSS = `
+    ins.adsbygoogle,
+    [id^="google_ads"],
+    [id*="adfox"],
+    [id*="admixer"],
+    [class*="adsbygoogle"],
+    [class*="ad-banner"],
+    [class*="ad_banner"],
+    [data-ad-slot],
+    [data-google-query-id],
+    iframe[src*="doubleclick"],
+    iframe[src*="googlesyndication"],
+    iframe[src*="adnxs"],
+    iframe[src*="admixer"],
+    iframe[src*="mgid"],
+    iframe[src*="taboola"],
+    iframe[src*="outbrain"] {
+      display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+  `;
+
+  const AD_DOMAINS = [
+    'googlesyndication.com',
+    'doubleclick.net',
+    'googleadservices.com',
+    'adservice.google',
+    'admixer.net',
+    'mgid.com',
+    'taboola.com',
+    'outbrain.com',
+    'criteo.com',
+    'holder.com.ua',
+    'popads.net',
+    'exoclick.com',
+    'yandex.ru/ads'
+  ];
+
+  function isAdUrl(src) {
+    if (!src) return false;
+    const lower = String(src).toLowerCase();
+    return AD_DOMAINS.some((domain) => lower.includes(domain));
+  }
+
+  function ensureAdblockStyle() {
+    const parent = document.head || document.documentElement;
+    if (!parent || document.getElementById('slate-adblock-style')) return;
+    const style = document.createElement('style');
+    style.id = 'slate-adblock-style';
+    style.textContent = ADBLOCK_CSS;
+    parent.appendChild(style);
+  }
+
+  function stripAdsInNode(root) {
+    if (!root || root.nodeType !== 1) return;
+    const tag = root.tagName;
+    if ((tag === 'SCRIPT' || tag === 'IFRAME') && isAdUrl(root.src || root.getAttribute('src'))) {
+      root.remove();
+      return;
+    }
+    if (typeof root.querySelectorAll === 'function') {
+      root.querySelectorAll('script[src], iframe[src]').forEach((el) => {
+        if (isAdUrl(el.src || el.getAttribute('src'))) {
+          el.remove();
+        }
+      });
+    }
+  }
+
+  ensureAdblockStyle();
+  if (document.documentElement) {
+    stripAdsInNode(document.documentElement);
+  }
+
+  if (typeof MutationObserver === 'function' && document.documentElement) {
+    const observer = new MutationObserver((mutations) => {
+      ensureAdblockStyle();
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          stripAdsInNode(node);
+        }
+      }
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+  }
+  document.addEventListener('DOMContentLoaded', ensureAdblockStyle);
+})();
+"#;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelEntry {
+    pub url: String,
+    pub clip_selector: Option<String>,
+    pub clip_actions: Option<String>,
+    pub dark_mode: bool,
+    pub adblock: bool,
+}
+
+/// Tracks the currently loaded URL, clip config, and display options for each child web panel.
 #[derive(Default)]
-pub struct WebPanelState(pub Mutex<HashMap<String, String>>);
+pub struct WebPanelState(pub Mutex<HashMap<String, PanelEntry>>);
 
 impl WebPanelState {
-    fn lock_urls(&self) -> Result<MutexGuard<'_, HashMap<String, String>>, String> {
+    fn lock_entries(&self) -> Result<MutexGuard<'_, HashMap<String, PanelEntry>>, String> {
         self.0.lock().map_err(|e| e.to_string())
     }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipperHashPayload {
+    panel_id: String,
+    hash: String,
 }
 
 struct PanelBounds {
@@ -32,61 +172,794 @@ impl PanelBounds {
     }
 }
 
+/// Toggles borderless fullscreen of the main Slate window, unmaximizing first on Windows.
+pub fn toggle_main_fullscreen(window: &tauri::Window) -> Result<bool, String> {
+    let is_fullscreen = window.is_fullscreen().map_err(|e| e.to_string())?;
+    let next = !is_fullscreen;
+    if next && window.is_maximized().unwrap_or(false) {
+        window.unmaximize().map_err(|e| e.to_string())?;
+    }
+    window.set_fullscreen(next).map_err(|e| e.to_string())?;
+    Ok(next)
+}
+
 fn parse_panel_url(raw: &str) -> Result<tauri::Url, String> {
     raw.parse::<tauri::Url>().map_err(|e| e.to_string())
 }
 
-fn update_existing_panel(
-    wv: &tauri::Webview,
-    urls: &mut HashMap<String, String>,
-    id: String,
-    url: String,
-    bounds: PanelBounds,
-) -> Result<(), String> {
-    let url_changed = urls.get(&id).is_none_or(|current| current != &url);
-    if url_changed {
-        let parsed_url = parse_panel_url(&url)?;
-        wv.navigate(parsed_url).map_err(|e| e.to_string())?;
-        urls.insert(id, url);
-    }
-
-    wv.set_position(bounds.position())
-        .map_err(|e| e.to_string())?;
-    wv.set_size(bounds.size()).map_err(|e| e.to_string())?;
-    wv.show().map_err(|e| e.to_string())?;
-    Ok(())
+fn normalize_selector(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+fn normalize_actions_json(raw: Option<String>) -> Option<String> {
+    let actions = crate::web_clipper::parse_recorded_actions(raw.as_deref());
+    if actions.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&actions).ok()
+    }
+}
+
+fn build_dark_mode_script(dark_mode: bool) -> String {
+    let default_flag = if dark_mode { "true" } else { "false" };
+    format!(
+        r#"
+(() => {{
+  if (window !== window.top || window.__slateDarkModeInstalled) return;
+  window.__slateDarkModeInstalled = true;
+
+  const STYLE_ID = 'slate-dark-style';
+  const STORAGE_KEY = '__slate_dark_mode__';
+  const DARK_CSS = `
+    html {{
+      background: #12141c !important;
+      filter: invert(0.92) hue-rotate(180deg) !important;
+      color-scheme: dark !important;
+    }}
+    img,
+    video,
+    picture,
+    canvas,
+    svg:not(svg svg):not(picture svg),
+    [style*="background-image"]:not(img):not(video),
+    #slate-replay-overlay {{
+      filter: invert(1) hue-rotate(180deg) !important;
+    }}
+    picture img {{
+      filter: none !important;
+    }}
+  `;
+
+  let currentEnabled = false;
+  try {{
+    const stored = sessionStorage.getItem(STORAGE_KEY);
+    currentEnabled = stored === '1' ? true : stored === '0' ? false : {default_flag};
+  }} catch {{
+    currentEnabled = {default_flag};
+  }}
+
+  function applyStyle() {{
+    const existing = document.getElementById(STYLE_ID);
+    if (!currentEnabled) {{
+      if (existing) existing.remove();
+      return;
+    }}
+    if (existing) return;
+    const parent = document.head || document.documentElement;
+    if (!parent) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = DARK_CSS;
+    parent.appendChild(style);
+  }}
+
+  window.__slateSetDarkMode = (enabled, persist = true) => {{
+    currentEnabled = Boolean(enabled);
+    if (persist) {{
+      try {{
+        sessionStorage.setItem(STORAGE_KEY, currentEnabled ? '1' : '0');
+      }} catch {{}}
+    }}
+    applyStyle();
+  }};
+
+  if (currentEnabled) {{
+    applyStyle();
+  }}
+  document.addEventListener('DOMContentLoaded', applyStyle);
+}})();
+"#
+    )
+}
+
+fn build_clip_and_replay_script(
+    clip_selector: Option<&str>,
+    clip_actions: Option<&str>,
+) -> Result<String, String> {
+    let sel_json = serde_json::to_string(&clip_selector).map_err(|e| e.to_string())?;
+    let actions_json = clip_actions.unwrap_or("[]");
+
+    Ok(format!(
+        r#"
+(() => {{
+  if (window !== window.top || window.__slateClipInstalled) return;
+  window.__slateClipInstalled = true;
+
+  const SEL = {sel_json};
+  const ACTIONS = {actions_json};
+  const STYLE_ID = 'slate-clip-style';
+  const OVERLAY_ID = 'slate-replay-overlay';
+  let currentTarget = null;
+  let lastSentHash = '';
+  let hashTimer = null;
+  let mutationTimer = null;
+  let isolationStarted = false;
+
+  function showReplayOverlay(message) {{
+    const root = document.documentElement;
+    if (!root) return;
+    let el = document.getElementById(OVERLAY_ID);
+    if (!el) {{
+      el = document.createElement('div');
+      el.id = OVERLAY_ID;
+      el.style.cssText = [
+        'position: fixed',
+        'inset: 0',
+        'z-index: 2147483646',
+        'background: #12141c',
+        'color: #cbd5e1',
+        'display: flex',
+        'align-items: center',
+        'justify-content: center',
+        'padding: 16px',
+        'text-align: center',
+        'font-family: "Segoe UI", Inter, sans-serif',
+        'font-size: 13px',
+        'font-weight: 500',
+        'letter-spacing: 0.01em'
+      ].join(';');
+      root.appendChild(el);
+    }}
+    el.textContent = message || 'Slate: обновляем данные...';
+  }}
+
+  function setOverlayStatus(message) {{
+    showReplayOverlay(message);
+  }}
+
+  function removeReplayOverlay() {{
+    document.getElementById(OVERLAY_ID)?.remove();
+  }}
+
+  function ensureClipStyle() {{
+    const parent = document.head || document.documentElement;
+    if (!parent || document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+      body > *:not([data-slate-clip-ancestor]):not([data-slate-clip-target]):not(#slate-replay-overlay),
+      body [data-slate-clip-ancestor] > *:not([data-slate-clip-ancestor]):not([data-slate-clip-target]) {{
+        display: none !important;
+      }}
+      html, body {{
+        margin: 0 !important;
+        padding: 0 !important;
+        min-width: 0 !important;
+        min-height: 0 !important;
+        width: 100% !important;
+        height: auto !important;
+        overflow: auto !important;
+      }}
+      body::before, body::after,
+      [data-slate-clip-ancestor]::before, [data-slate-clip-ancestor]::after {{
+        display: none !important;
+        content: none !important;
+      }}
+      body [data-slate-clip-ancestor] {{
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        width: 100% !important;
+        height: auto !important;
+        position: static !important;
+        transform: none !important;
+      }}
+      [data-slate-clip-target] {{
+        margin: 0 !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+      }}
+    `;
+    parent.appendChild(style);
+  }}
+
+  function clearMarks() {{
+    document.querySelectorAll('[data-slate-clip-target]').forEach((el) => {{
+      el.removeAttribute('data-slate-clip-target');
+    }});
+    document.querySelectorAll('[data-slate-clip-ancestor]').forEach((el) => {{
+      el.removeAttribute('data-slate-clip-ancestor');
+    }});
+  }}
+
+  function fnv1aHex(str) {{
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {{
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }}
+    return hash.toString(16).padStart(8, '0');
+  }}
+
+  function normalizedText(el) {{
+    if (!el) return '';
+    const raw = el.innerText !== undefined ? el.innerText : el.textContent;
+    return String(raw || '').replace(/\s+/g, ' ').trim();
+  }}
+
+  function scheduleHashCheck() {{
+    if (hashTimer !== null) clearTimeout(hashTimer);
+    hashTimer = setTimeout(() => {{
+      hashTimer = null;
+      if (!currentTarget || !currentTarget.isConnected) return;
+      const text = normalizedText(currentTarget);
+      if (!text) return;
+      const hash = fnv1aHex(text);
+      if (hash && hash !== lastSentHash) {{
+        lastSentHash = hash;
+        document.title = '__SLATE_HASH__:' + hash;
+      }}
+    }}, 1000);
+  }}
+
+  function applyClip() {{
+    if (!SEL || !document.documentElement) return false;
+    let target = null;
+    try {{
+      target = document.querySelector(SEL);
+    }} catch {{
+      return false;
+    }}
+    if (!target) return false;
+
+    if (target !== currentTarget || !target.hasAttribute('data-slate-clip-target')) {{
+      clearMarks();
+      currentTarget = target;
+      target.setAttribute('data-slate-clip-target', '1');
+      let p = target.parentElement;
+      while (p) {{
+        p.setAttribute('data-slate-clip-ancestor', '1');
+        if (p === document.documentElement) break;
+        p = p.parentElement;
+      }}
+    }}
+    ensureClipStyle();
+    if (normalizedText(target).length > 0) {{
+      removeReplayOverlay();
+    }}
+    scheduleHashCheck();
+    return true;
+  }}
+
+  function startIsolation() {{
+    if (isolationStarted) return;
+    isolationStarted = true;
+    if (!SEL) {{
+      removeReplayOverlay();
+      return;
+    }}
+
+    applyClip();
+    if (typeof MutationObserver === 'function' && document.documentElement) {{
+      const observer = new MutationObserver(() => {{
+        if (mutationTimer !== null) return;
+        mutationTimer = setTimeout(() => {{
+          mutationTimer = null;
+          applyClip();
+        }}, 200);
+      }});
+      observer.observe(document.documentElement, {{
+        childList: true,
+        subtree: true,
+        characterData: true
+      }});
+    }}
+
+    let elapsed = 0;
+    const poll = setInterval(() => {{
+      elapsed += 300;
+      applyClip();
+      if (elapsed >= 15000) {{
+        clearInterval(poll);
+        removeReplayOverlay();
+      }}
+    }}, 300);
+
+    setTimeout(removeReplayOverlay, 10000);
+  }}
+
+  function sleep(ms) {{
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }}
+
+  function safeQuery(selector) {{
+    if (!selector) return null;
+    try {{
+      return document.querySelector(selector);
+    }} catch {{
+      return null;
+    }}
+  }}
+
+  function safeQueryAll(selector) {{
+    if (!selector) return [];
+    try {{
+      return Array.from(document.querySelectorAll(selector));
+    }} catch {{
+      return [];
+    }}
+  }}
+
+  function isElementVisible(el) {{
+    if (!el || !el.isConnected) return false;
+    if (el.id === OVERLAY_ID) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style) {{
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {{
+        return false;
+      }}
+      if (el.offsetParent === null && style.position !== 'fixed' && el !== document.body) {{
+        return false;
+      }}
+    }} else if (el.offsetParent === null && el !== document.body) {{
+      return false;
+    }}
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }}
+
+  function isControlInteractive(el, requireWritable) {{
+    if (!el || el.disabled) return false;
+    if (requireWritable && el.readOnly) return false;
+    return true;
+  }}
+
+  function findFormFieldFallback(step, selectorTagFilter, requireWritable) {{
+    const fieldId = typeof step.fieldId === 'string' ? step.fieldId.trim() : '';
+    const fieldName = typeof step.fieldName === 'string' ? step.fieldName.trim() : '';
+    const placeholder = typeof step.placeholder === 'string' ? step.placeholder.trim() : '';
+    if (!fieldId && !fieldName && !placeholder) return null;
+
+    const controls = Array.from(document.querySelectorAll(selectorTagFilter || 'input, textarea, select'))
+      .filter((c) => isElementVisible(c) && isControlInteractive(c, requireWritable));
+    if (controls.length === 0) return null;
+
+    if (fieldId) {{
+      const byId = controls.find((c) => c.id === fieldId);
+      if (byId) return byId;
+    }}
+    if (fieldName) {{
+      const byName = controls.find((c) => c.name === fieldName || c.getAttribute('name') === fieldName);
+      if (byName) return byName;
+    }}
+    if (placeholder) {{
+      const byExactPh = controls.find((c) => (c.placeholder || '').trim() === placeholder);
+      if (byExactPh) return byExactPh;
+      const lowerPh = placeholder.toLowerCase();
+      const byLowerPh = controls.find((c) => (c.placeholder || '').trim().toLowerCase() === lowerPh);
+      if (byLowerPh) return byLowerPh;
+    }}
+    return null;
+  }}
+
+  function pickLeafMatch(root, targetText, caseInsensitive) {{
+    if (!root || !targetText) return null;
+    const needle = caseInsensitive ? targetText.toLowerCase() : targetText;
+    const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'PATH', 'HEAD', 'META', 'LINK']);
+    const all = root.querySelectorAll('*');
+    const matches = [];
+
+    for (let i = 0; i < all.length; i++) {{
+      const c = all[i];
+      if (skipTags.has(c.tagName) || c.id === OVERLAY_ID || c.disabled) continue;
+      if (!isElementVisible(c)) continue;
+      const txt = normalizedText(c);
+      if (!txt) continue;
+      const cmp = caseInsensitive ? txt.toLowerCase() : txt;
+      if (cmp === needle) {{
+        matches.push(c);
+      }}
+    }}
+
+    if (matches.length === 0) return null;
+    for (let i = matches.length - 1; i >= 0; i--) {{
+      const c = matches[i];
+      const hasMatchingChild = matches.some((other) => other !== c && c.contains(other));
+      if (!hasMatchingChild) return c;
+    }}
+    return matches[matches.length - 1];
+  }}
+
+  function findTargetElement(step) {{
+    if (step.kind === 'input' || step.kind === 'select') {{
+      const requireWritable = step.kind === 'input';
+      const bySelector = safeQueryAll(step.selector).find(
+        (el) => isElementVisible(el) && isControlInteractive(el, requireWritable)
+      );
+      if (bySelector) return bySelector;
+      return findFormFieldFallback(step, 'input, textarea, select', requireWritable);
+    }}
+
+    const targetText = typeof step.text === 'string' ? step.text.replace(/\s+/g, ' ').trim() : '';
+    if (targetText) {{
+      const exact = safeQuery(step.selector);
+      if (exact && isElementVisible(exact) && !exact.disabled && normalizedText(exact) === targetText) {{
+        return pickLeafMatch(exact, targetText, false) || exact;
+      }}
+
+      const lastSep = step.selector.lastIndexOf(' > ');
+      const parentEl = lastSep > 0 ? safeQuery(step.selector.slice(0, lastSep)) : null;
+      const bodyRoot = document.body || document.documentElement;
+
+      const exactLeaf =
+        (parentEl ? pickLeafMatch(parentEl, targetText, false) : null) ||
+        pickLeafMatch(bodyRoot, targetText, false);
+      if (exactLeaf) return exactLeaf;
+
+      const lowerLeaf =
+        (parentEl ? pickLeafMatch(parentEl, targetText, true) : null) ||
+        pickLeafMatch(bodyRoot, targetText, true);
+      if (lowerLeaf) return lowerLeaf;
+
+      return null;
+    }}
+
+    const bySelector = safeQueryAll(step.selector).find((el) => isElementVisible(el) && !el.disabled);
+    if (bySelector) return bySelector;
+    return findFormFieldFallback(step, 'input, textarea, select, button', false);
+  }}
+
+  async function waitForStepElement(step) {{
+    const start = Date.now();
+    while (Date.now() - start < 8000) {{
+      const el = findTargetElement(step);
+      if (el) return el;
+      await sleep(150);
+    }}
+    return null;
+  }}
+
+  function setNativeValue(el, value) {{
+    const proto =
+      el.tagName === 'TEXTAREA'
+        ? window.HTMLTextAreaElement?.prototype
+        : window.HTMLInputElement?.prototype;
+    const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
+    if (setter) {{
+      setter.call(el, value);
+    }} else {{
+      el.value = value;
+    }}
+  }}
+
+  function dispatchFullClick(el) {{
+    try {{ el.scrollIntoView({{ block: 'nearest' }}); }} catch {{}}
+    const rect = el.getBoundingClientRect();
+    const clientX = Math.round(rect.left + rect.width / 2);
+    const clientY = Math.round(rect.top + rect.height / 2);
+    const baseOpts = {{ bubbles: true, cancelable: true, view: window, clientX, clientY, button: 0 }};
+
+    try {{
+      if (typeof PointerEvent === 'function') {{
+        el.dispatchEvent(new PointerEvent('pointerdown', {{ ...baseOpts, buttons: 1 }}));
+      }}
+      el.dispatchEvent(new MouseEvent('mousedown', {{ ...baseOpts, buttons: 1 }}));
+      if (typeof PointerEvent === 'function') {{
+        el.dispatchEvent(new PointerEvent('pointerup', {{ ...baseOpts, buttons: 0 }}));
+      }}
+      el.dispatchEvent(new MouseEvent('mouseup', {{ ...baseOpts, buttons: 0 }}));
+      el.dispatchEvent(new MouseEvent('click', {{ ...baseOpts, buttons: 0 }}));
+    }} catch {{
+      try {{ el.click(); }} catch {{}}
+    }}
+  }}
+
+  function waitForDocumentComplete() {{
+    if (document.readyState === 'complete') return Promise.resolve();
+    return new Promise((resolve) => {{
+      let done = false;
+      const finish = () => {{
+        if (done) return;
+        done = true;
+        resolve();
+      }};
+      window.addEventListener('load', finish, {{ once: true }});
+      setTimeout(finish, 6000);
+    }});
+  }}
+
+  async function typeTextCharByChar(el, text) {{
+    try {{ el.scrollIntoView({{ block: 'nearest' }}); }} catch {{}}
+    try {{ el.focus(); }} catch {{}}
+    dispatchFullClick(el);
+    try {{ el.focus(); }} catch {{}}
+
+    setNativeValue(el, '');
+    try {{
+      el.dispatchEvent(new InputEvent('input', {{ bubbles: true, cancelable: true, inputType: 'deleteContentBackward', data: null }}));
+    }} catch {{
+      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+    }}
+
+    const chars = Array.from(String(text ?? ''));
+    const charDelay = chars.length > 25 ? 10 : 30;
+    let acc = '';
+
+    for (const ch of chars) {{
+      el.dispatchEvent(new KeyboardEvent('keydown', {{ key: ch, bubbles: true, cancelable: true }}));
+      acc += ch;
+      setNativeValue(el, acc);
+      try {{
+        el.dispatchEvent(new InputEvent('input', {{ bubbles: true, cancelable: true, inputType: 'insertText', data: ch }}));
+      }} catch {{
+        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      }}
+      el.dispatchEvent(new KeyboardEvent('keyup', {{ key: ch, bubbles: true, cancelable: true }}));
+      await sleep(charDelay);
+    }}
+
+    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+  }}
+
+  async function runReplayAndIsolation() {{
+    if (Array.isArray(ACTIONS) && ACTIONS.length > 0) {{
+      setOverlayStatus('Slate: загрузка страницы...');
+      await waitForDocumentComplete();
+      await sleep(600);
+
+      const total = ACTIONS.length;
+      for (let i = 0; i < total; i++) {{
+        const step = ACTIONS[i];
+        if (!step || !step.kind || !step.selector) continue;
+
+        const label =
+          step.kind === 'input'
+            ? 'ввод текста...'
+            : step.kind === 'select'
+              ? 'выбор из списка...'
+              : 'выбор пункта...';
+        setOverlayStatus(`Slate: шаг ${{i + 1}}/${{total}} — ${{label}}`);
+        console.log('[Slate Replay]', `step ${{i + 1}}/${{total}} start`, step);
+
+        const el = await waitForStepElement(step);
+        if (!el) {{
+          console.log('[Slate Replay]', `step ${{i + 1}}/${{total}} element NOT found`, step.selector, step.text || '');
+          continue;
+        }}
+        console.log('[Slate Replay]', `step ${{i + 1}}/${{total}} found`, el.tagName, el.id || '', el.name || '');
+
+        if (step.kind === 'input') {{
+          await typeTextCharByChar(el, step.value ?? '');
+          await sleep(800);
+        }} else if (step.kind === 'select') {{
+          try {{ el.focus(); }} catch {{}}
+          el.value = String(step.value ?? '');
+          el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          await sleep(400);
+        }} else if (step.kind === 'click') {{
+          dispatchFullClick(el);
+          await sleep(650);
+        }}
+      }}
+      console.log('[Slate Replay]', 'all steps finished');
+    }}
+
+    startIsolation();
+  }}
+
+  if (Array.isArray(ACTIONS) && ACTIONS.length > 0) {{
+    if (document.documentElement) {{
+      showReplayOverlay();
+    }} else {{
+      document.addEventListener('DOMContentLoaded', showReplayOverlay, {{ once: true }});
+    }}
+  }}
+
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', () => {{ runReplayAndIsolation(); }}, {{ once: true }});
+  }} else {{
+    runReplayAndIsolation();
+  }}
+  window.addEventListener('load', () => {{
+    if (isolationStarted) applyClip();
+  }});
+}})();
+"#
+    ))
+}
+
+fn build_panel_init_script(
+    clip_selector: Option<&str>,
+    clip_actions: Option<&str>,
+    dark_mode: bool,
+    adblock: bool,
+) -> Result<String, String> {
+    let mut parts = Vec::with_capacity(4);
+    parts.push(BLOCK_F11_SCRIPT.to_string());
+
+    if adblock {
+        parts.push(ADBLOCK_SCRIPT.to_string());
+    }
+
+    parts.push(build_dark_mode_script(dark_mode));
+
+    if clip_selector.is_some() || clip_actions.is_some() {
+        parts.push(build_clip_and_replay_script(clip_selector, clip_actions)?);
+    }
+
+    Ok(parts.join("\n"))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn create_child_panel(
-    window: &tauri::WebviewWindow,
-    urls: &mut HashMap<String, String>,
+    app: &tauri::AppHandle,
+    window: &tauri::Window,
+    entries: &mut HashMap<String, PanelEntry>,
     id: String,
     url: String,
+    clip_selector: Option<String>,
+    clip_actions: Option<String>,
+    dark_mode: bool,
+    adblock: bool,
     bounds: PanelBounds,
 ) -> Result<(), String> {
     let parsed_url = parse_panel_url(&url)?;
-    // Chrome UA avoids OAuth/login blocks; Allow lets Google OAuth popups open.
+    let init_script = build_panel_init_script(
+        clip_selector.as_deref(),
+        clip_actions.as_deref(),
+        dark_mode,
+        adblock,
+    )?;
+
+    let app_title = app.clone();
+    let id_title = id.clone();
+
+    // Chrome UA avoids OAuth/login blocks; AI panels keep Allow for Google OAuth popups,
+    // while web-clip panels deny popups to block ads.
     let builder = tauri::webview::WebviewBuilder::new(&id, tauri::WebviewUrl::External(parsed_url))
+        .background_color(tauri::window::Color(18, 20, 28, 255))
         .user_agent(CHROME_USER_AGENT)
-        .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Allow);
+        .initialization_script(&init_script)
+        .on_new_window(move |_url, _features| {
+            if adblock {
+                tauri::webview::NewWindowResponse::Deny
+            } else {
+                tauri::webview::NewWindowResponse::Allow
+            }
+        })
+        .on_document_title_changed(move |_wv, title| {
+            if title.starts_with(F11_TITLE_PREFIX) {
+                if let Some(main_win) = app_title.get_window("main") {
+                    let _ = toggle_main_fullscreen(&main_win);
+                }
+            } else if let Some(hash) = title.strip_prefix(HASH_TITLE_PREFIX) {
+                let clean = hash.trim();
+                if !clean.is_empty() {
+                    let _ = app_title.emit_to(
+                        "main",
+                        "slate:clipper-hash",
+                        ClipperHashPayload {
+                            panel_id: id_title.clone(),
+                            hash: clean.to_string(),
+                        },
+                    );
+                }
+            }
+        });
 
     window
-        .as_ref()
-        .window()
         .add_child(builder, bounds.position(), bounds.size())
         .map_err(|e| e.to_string())?;
 
-    urls.insert(id, url);
+    entries.insert(
+        id,
+        PanelEntry {
+            url,
+            clip_selector,
+            clip_actions,
+            dark_mode,
+            adblock,
+        },
+    );
     Ok(())
 }
 
-/// Creates, updates, or hides a child AI web panel inside the main window.
+#[allow(clippy::too_many_arguments)]
+fn update_existing_panel(
+    app: &tauri::AppHandle,
+    window: &tauri::Window,
+    wv: &tauri::Webview,
+    entries: &mut HashMap<String, PanelEntry>,
+    id: String,
+    url: String,
+    clip_selector: Option<String>,
+    clip_actions: Option<String>,
+    dark_mode: bool,
+    adblock: bool,
+    bounds: PanelBounds,
+) -> Result<(), String> {
+    let needs_recreate = entries.get(&id).is_some_and(|e| {
+        e.clip_selector != clip_selector
+            || e.clip_actions != clip_actions
+            || e.adblock != adblock
+    });
+
+    if needs_recreate {
+        entries.remove(&id);
+        wv.close().map_err(|e| e.to_string())?;
+        return create_child_panel(
+            app,
+            window,
+            entries,
+            id,
+            url,
+            clip_selector,
+            clip_actions,
+            dark_mode,
+            adblock,
+            bounds,
+        );
+    }
+
+    let url_changed = entries.get(&id).is_none_or(|current| current.url != url);
+    if url_changed {
+        let parsed_url = parse_panel_url(&url)?;
+        wv.navigate(parsed_url).map_err(|e| e.to_string())?;
+    }
+
+    let dark_changed = entries
+        .get(&id)
+        .is_some_and(|current| current.dark_mode != dark_mode);
+    if dark_changed {
+        let js = format!(
+            "if (typeof window.__slateSetDarkMode === 'function') {{ window.__slateSetDarkMode({dark_mode}, true); }}"
+        );
+        let _ = wv.eval(js);
+    }
+
+    entries.insert(
+        id,
+        PanelEntry {
+            url,
+            clip_selector,
+            clip_actions,
+            dark_mode,
+            adblock,
+        },
+    );
+
+    // Critical for Windows WebView2: show() MUST precede set_position() and set_size().
+    wv.show().map_err(|e| e.to_string())?;
+    wv.set_position(bounds.position())
+        .map_err(|e| e.to_string())?;
+    wv.set_size(bounds.size()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Creates, updates, or hides a child AI or web-clip panel inside the main window.
 /// Runs on Tauri's async threadpool so `Window::add_child` does not deadlock on Windows WebView2.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 pub fn upsert_web_panel(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: tauri::State<'_, WebPanelState>,
     id: String,
     url: String,
@@ -95,8 +968,12 @@ pub fn upsert_web_panel(
     width: f64,
     height: f64,
     visible: bool,
+    clip_selector: Option<String>,
+    clip_actions: Option<String>,
+    dark_mode: Option<bool>,
+    adblock: Option<bool>,
 ) -> Result<(), String> {
-    let mut urls = state.lock_urls()?;
+    let mut entries = state.lock_entries()?;
 
     if !visible || !(width > 1.0 && height > 1.0) {
         if let Some(wv) = app.get_webview(&id) {
@@ -104,6 +981,12 @@ pub fn upsert_web_panel(
         }
         return Ok(());
     }
+
+    let clip_selector = normalize_selector(clip_selector);
+    let clip_actions = normalize_actions_json(clip_actions);
+    let is_clip = clip_selector.is_some() || clip_actions.is_some();
+    let dark_mode = dark_mode.unwrap_or(is_clip);
+    let adblock = adblock.unwrap_or(is_clip);
 
     let bounds = PanelBounds {
         x,
@@ -113,10 +996,58 @@ pub fn upsert_web_panel(
     };
 
     if let Some(wv) = app.get_webview(&id) {
-        return update_existing_panel(&wv, &mut urls, id, url, bounds);
+        return update_existing_panel(
+            &app,
+            &window,
+            &wv,
+            &mut entries,
+            id,
+            url,
+            clip_selector,
+            clip_actions,
+            dark_mode,
+            adblock,
+            bounds,
+        );
     }
 
-    create_child_panel(&window, &mut urls, id, url, bounds)
+    create_child_panel(
+        &app,
+        &window,
+        &mut entries,
+        id,
+        url,
+        clip_selector,
+        clip_actions,
+        dark_mode,
+        adblock,
+        bounds,
+    )
+}
+
+/// Toggles smart dark mode on an already open child web panel without reloading the page.
+#[tauri::command(async)]
+pub fn set_web_panel_dark_mode(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WebPanelState>,
+    id: String,
+    dark_mode: bool,
+) -> Result<(), String> {
+    {
+        let mut entries = state.lock_entries()?;
+        if let Some(entry) = entries.get_mut(&id) {
+            entry.dark_mode = dark_mode;
+        }
+    }
+
+    if let Some(wv) = app.get_webview(&id) {
+        let js = format!(
+            "if (typeof window.__slateSetDarkMode === 'function') {{ window.__slateSetDarkMode({dark_mode}, true); }}"
+        );
+        wv.eval(js).map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
 }
 
 /// Shows or hides a child web panel by its webview ID.
@@ -147,25 +1078,25 @@ pub fn hide_all_web_panels(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Reloads a child web panel by navigating back to its stored provider URL.
+/// Reloads a child web panel cleanly (preserving current SPA state/cookies while re-running init scripts).
 #[tauri::command(async)]
 pub fn reload_web_panel(
     app: tauri::AppHandle,
     state: tauri::State<'_, WebPanelState>,
     id: String,
 ) -> Result<(), String> {
-    let maybe_url = {
-        let urls = state.lock_urls()?;
-        urls.get(&id).cloned()
-    };
-
-    let Some(url) = maybe_url else {
-        return Ok(());
-    };
-
     if let Some(wv) = app.get_webview(&id) {
-        let parsed_url = parse_panel_url(&url)?;
-        wv.navigate(parsed_url).map_err(|e| e.to_string())?;
+        if wv.reload().is_ok() {
+            return Ok(());
+        }
+        let maybe_url = {
+            let entries = state.lock_entries()?;
+            entries.get(&id).map(|e| e.url.clone())
+        };
+        if let Some(url) = maybe_url {
+            let parsed_url = parse_panel_url(&url)?;
+            wv.navigate(parsed_url).map_err(|e| e.to_string())?;
+        }
     }
 
     Ok(())
@@ -179,8 +1110,8 @@ pub fn remove_web_panel(
     id: String,
 ) -> Result<(), String> {
     {
-        let mut urls = state.lock_urls()?;
-        urls.remove(&id);
+        let mut entries = state.lock_entries()?;
+        entries.remove(&id);
     }
 
     if let Some(wv) = app.get_webview(&id) {
@@ -188,4 +1119,27 @@ pub fn remove_web_panel(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_panel_init_script;
+
+    #[test]
+    fn escapes_clip_selector_in_init_script() {
+        let sel = r#"div#app > table.schedule[data-name="dtek's"]:nth-of-type(2)"#;
+        let actions = r##"[{"kind":"input","selector":"#street","value":"Хрещатик"}]"##;
+        let script = build_panel_init_script(Some(sel), Some(actions), true, true).unwrap();
+        assert!(script.contains("__SLATE_F11__:"));
+        assert!(script.contains("slate-adblock-style"));
+        assert!(script.contains("__slateSetDarkMode"));
+        assert!(script.contains("slate-replay-overlay"));
+        assert!(script.contains("__SLATE_HASH__:"));
+        assert!(script.contains(r#"\"dtek's\""#));
+
+        let ai_script = build_panel_init_script(None, None, false, false).unwrap();
+        assert!(!ai_script.contains("slate-adblock-style"));
+        assert!(!ai_script.contains("__slateClipInstalled"));
+        assert!(!ai_script.contains("slate-clip-style"));
+    }
 }

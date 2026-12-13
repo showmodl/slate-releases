@@ -28,6 +28,17 @@ document.addEventListener('DOMContentLoaded', () => {
   const islandBtn = document.getElementById('btn-island');
   const themeBtn = document.getElementById('btn-space-theme');
   const sessionsBtn = document.getElementById('btn-sessions');
+  const updateReadyBtn = document.getElementById('btn-update-ready');
+  const updateBannerEl = document.getElementById('update-banner-toast');
+  const updateBannerTitleEl = document.getElementById('update-banner-title');
+  const updateBannerNotesEl = document.getElementById('update-banner-notes');
+  const updateBannerErrorEl = document.getElementById('update-banner-error');
+  const updateBannerProgEl = document.getElementById('update-banner-progress');
+  const updateBannerProgFillEl = document.getElementById('update-banner-progress-fill');
+  const updateBannerProgTextEl = document.getElementById('update-banner-progress-text');
+  const updateBannerInstallBtn = document.getElementById('update-banner-install');
+  const updateBannerLaterBtn = document.getElementById('update-banner-later');
+  const updateBannerCloseBtn = document.getElementById('update-banner-close');
   const settingsBtn = document.getElementById('btn-settings');
   const widgetsDrawerBtn = document.getElementById('btn-widgets-drawer');
   const routineGroupEl = document.getElementById('topbar-routine-group');
@@ -665,11 +676,243 @@ document.addEventListener('DOMContentLoaded', () => {
     render(body, closeModal);
   };
 
+  // --- OTA-обновления (GitHub Releases) и Настройки ------------------------
+  const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+  let currentAppVersion = '1.4.0';
+  let pendingUpdateInfo = null;
+  let notifiedUpdateVersion = null;
+  let isUpdateBannerOpen = false;
+  let updateBannerHideTimer = null;
+  const updateState = {
+    checking: false,
+    installing: false,
+    percent: 0,
+    downloaded: 0,
+    total: null,
+    stage: '',
+    statusText: '',
+    isError: false,
+  };
+  const updateSubscribers = new Set();
+
+  const notifyUpdateSubscribers = () => {
+    for (const fn of Array.from(updateSubscribers)) {
+      if (fn() === false) updateSubscribers.delete(fn);
+    }
+  };
+
+  const syncUpdateBadges = () => {
+    const hasUpdate = Boolean(pendingUpdateInfo?.available && pendingUpdateInfo?.version);
+    if (updateReadyBtn) {
+      updateReadyBtn.hidden = !hasUpdate;
+      if (hasUpdate) {
+        updateReadyBtn.textContent = updateState.installing
+          ? `↑ ${updateState.percent}%`
+          : `↑ v${pendingUpdateInfo.version}`;
+        updateReadyBtn.title = `Доступно обновление Slate v${pendingUpdateInfo.version}`;
+      }
+    }
+    settingsBtn?.classList.toggle('has-update', hasUpdate);
+  };
+
+  const renderUpdateBanner = () => {
+    if (!updateBannerEl) return false;
+    const hasUpdate = Boolean(pendingUpdateInfo?.available && pendingUpdateInfo?.version);
+    if (!hasUpdate) {
+      updateBannerEl.classList.remove('is-visible');
+      updateBannerEl.hidden = true;
+      isUpdateBannerOpen = false;
+      return true;
+    }
+
+    if (updateBannerTitleEl) {
+      updateBannerTitleEl.textContent = `Доступно обновление Slate v${pendingUpdateInfo.version}`;
+    }
+
+    const notesText = String(pendingUpdateInfo.notes || '').trim();
+    if (updateBannerNotesEl) {
+      updateBannerNotesEl.hidden = !notesText;
+      updateBannerNotesEl.textContent = notesText;
+    }
+
+    if (updateBannerErrorEl) {
+      const showErr = Boolean(updateState.isError && updateState.statusText);
+      updateBannerErrorEl.hidden = !showErr;
+      updateBannerErrorEl.textContent = showErr ? updateState.statusText : '';
+    }
+
+    if (updateBannerProgEl) {
+      updateBannerProgEl.hidden = !updateState.installing;
+      if (updateState.installing) {
+        if (updateBannerProgFillEl) {
+          updateBannerProgFillEl.style.width = `${updateState.percent}%`;
+        }
+        if (updateBannerProgTextEl) {
+          updateBannerProgTextEl.textContent =
+            updateState.stage === 'installing'
+              ? 'Установка и перезапуск...'
+              : `Загрузка... ${updateState.percent}%`;
+        }
+      }
+    }
+
+    if (updateBannerInstallBtn) {
+      updateBannerInstallBtn.disabled = updateState.installing;
+      updateBannerInstallBtn.textContent = updateState.installing
+        ? updateState.stage === 'installing'
+          ? 'Установка...'
+          : `Загрузка ${updateState.percent}%`
+        : 'Обновить сейчас';
+    }
+
+    return true;
+  };
+
+  const showUpdateBanner = () => {
+    if (!updateBannerEl || !pendingUpdateInfo?.available) return;
+    if (updateBannerHideTimer) {
+      clearTimeout(updateBannerHideTimer);
+      updateBannerHideTimer = null;
+    }
+    isUpdateBannerOpen = true;
+    renderUpdateBanner();
+    updateBannerEl.hidden = false;
+    updateBannerEl.classList.remove('is-visible');
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (isUpdateBannerOpen) updateBannerEl.classList.add('is-visible');
+      });
+    });
+  };
+
+  const hideUpdateBanner = (immediate = false) => {
+    if (!updateBannerEl) return;
+    isUpdateBannerOpen = false;
+    if (updateBannerHideTimer) {
+      clearTimeout(updateBannerHideTimer);
+      updateBannerHideTimer = null;
+    }
+    updateBannerEl.classList.remove('is-visible');
+    if (immediate) {
+      updateBannerEl.hidden = true;
+      return;
+    }
+    updateBannerHideTimer = setTimeout(() => {
+      if (!isUpdateBannerOpen) updateBannerEl.hidden = true;
+      updateBannerHideTimer = null;
+    }, 240);
+  };
+
+  updateSubscribers.add(renderUpdateBanner);
+
+  const formatBytesMb = (bytes) => {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0 МБ';
+    if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} КБ`;
+    return `${(n / (1024 * 1024)).toFixed(1)} МБ`;
+  };
+
+  tauriInvoke('get_app_version')
+    .then((ver) => {
+      if (typeof ver === 'string' && ver.trim()) {
+        currentAppVersion = ver.trim();
+        notifyUpdateSubscribers();
+      }
+    })
+    .catch(() => {});
+
+  window.__TAURI__?.event
+    ?.listen?.('slate:update-progress', (event) => {
+      const p = event?.payload || {};
+      updateState.installing = true;
+      updateState.isError = false;
+      updateState.downloaded = Number(p.downloaded) || 0;
+      updateState.total = typeof p.total === 'number' ? p.total : null;
+      updateState.stage = String(p.stage || 'downloading');
+      if (typeof p.percent === 'number') {
+        updateState.percent = Math.max(0, Math.min(100, Math.round(p.percent)));
+      }
+      updateState.statusText =
+        updateState.stage === 'installing'
+          ? 'Запуск установщика... Slate перезапустится автоматически.'
+          : `Загрузка обновления: ${updateState.percent}%`;
+      syncUpdateBadges();
+      notifyUpdateSubscribers();
+    })
+    ?.catch?.(() => {});
+
+  const runUpdateCheck = async ({ silent = false } = {}) => {
+    if (updateState.checking || updateState.installing) return;
+    updateState.checking = true;
+    if (!silent) {
+      updateState.isError = false;
+      updateState.statusText = 'Проверка обновлений на GitHub...';
+      notifyUpdateSubscribers();
+    }
+
+    try {
+      const info = await tauriInvoke('check_for_update');
+      if (info?.currentVersion) currentAppVersion = info.currentVersion;
+      if (info?.available && info?.version) {
+        const isFirstSessionNotify = info.version !== notifiedUpdateVersion;
+        pendingUpdateInfo = info;
+        if (isFirstSessionNotify) {
+          notifiedUpdateVersion = info.version;
+        }
+        updateState.isError = false;
+        updateState.statusText = `Найдена новая версия v${info.version}`;
+        if (silent && isFirstSessionNotify) {
+          showUpdateBanner();
+        }
+      } else {
+        pendingUpdateInfo = null;
+        hideUpdateBanner();
+        if (!silent) {
+          updateState.isError = false;
+          updateState.statusText = `У вас актуальная версия Slate (v${currentAppVersion}).`;
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        updateState.isError = true;
+        updateState.statusText = String(err || 'Не удалось проверить обновления.');
+      }
+    } finally {
+      updateState.checking = false;
+      syncUpdateBadges();
+      notifyUpdateSubscribers();
+    }
+  };
+
+  const runUpdateInstall = async () => {
+    if (updateState.installing || !pendingUpdateInfo?.available) return;
+    updateState.installing = true;
+    updateState.isError = false;
+    updateState.percent = 0;
+    updateState.downloaded = 0;
+    updateState.total = null;
+    updateState.stage = 'downloading';
+    updateState.statusText = 'Подключение к GitHub Releases...';
+    syncUpdateBadges();
+    notifyUpdateSubscribers();
+
+    try {
+      await tauriInvoke('install_available_update');
+    } catch (err) {
+      updateState.installing = false;
+      updateState.stage = '';
+      updateState.isError = true;
+      updateState.statusText = String(err || 'Не удалось установить обновление.');
+      syncUpdateBadges();
+      notifyUpdateSubscribers();
+    }
+  };
+
   // --- Модальное окно «Настройки» ----------------------------------------
-  settingsBtn?.addEventListener('click', () => {
+  const openSettingsModal = ({ focusUpdates = false } = {}) => {
     openSlateModal({
       title: 'Настройки Slate',
-      maxWidth: '470px',
+      maxWidth: '490px',
       render: async (body) => {
         const sec = document.createElement('div');
         sec.className = 'slate-modal-section';
@@ -721,7 +964,114 @@ document.addEventListener('DOMContentLoaded', () => {
         statusEl.className = 'slate-modal-status';
 
         sec.append(secTitle, autoRow, greetRow, trayRow);
-        body.append(sec, statusEl);
+
+        const updSec = document.createElement('div');
+        updSec.className = 'slate-modal-section';
+        if (focusUpdates) updSec.classList.add('is-highlighted');
+
+        const updTitle = document.createElement('div');
+        updTitle.className = 'slate-section-label';
+        updTitle.textContent = 'Обновления';
+
+        const updTopRow = document.createElement('div');
+        updTopRow.className = 'slate-update-row';
+
+        const verBadge = document.createElement('span');
+        verBadge.className = 'slate-version-badge';
+
+        const checkUpdBtn = document.createElement('button');
+        checkUpdBtn.className = 'slate-btn slate-btn-sm';
+        checkUpdBtn.textContent = 'Проверить обновления';
+
+        updTopRow.append(verBadge, checkUpdBtn);
+
+        const updStatusEl = document.createElement('div');
+        updStatusEl.className = 'slate-modal-status slate-update-status';
+
+        const updCard = document.createElement('div');
+        updCard.className = 'slate-update-card';
+        updCard.hidden = true;
+
+        const updCardHead = document.createElement('div');
+        updCardHead.className = 'slate-update-card-head';
+
+        const updNotes = document.createElement('div');
+        updNotes.className = 'slate-update-notes';
+
+        const updProgWrap = document.createElement('div');
+        updProgWrap.className = 'slate-update-progress-wrap';
+        updProgWrap.hidden = true;
+
+        const updProgTrack = document.createElement('div');
+        updProgTrack.className = 'slate-update-progress-track';
+        const updProgFill = document.createElement('div');
+        updProgFill.className = 'slate-update-progress-fill';
+        updProgTrack.appendChild(updProgFill);
+
+        const updProgMeta = document.createElement('div');
+        updProgMeta.className = 'slate-update-progress-meta';
+        updProgWrap.append(updProgTrack, updProgMeta);
+
+        const installUpdBtn = document.createElement('button');
+        installUpdBtn.className = 'slate-btn slate-btn-primary';
+
+        updCard.append(updCardHead, updNotes, updProgWrap, installUpdBtn);
+        updSec.append(updTitle, updTopRow, updStatusEl, updCard);
+
+        body.append(sec, statusEl, updSec);
+
+        const renderUpdateSection = () => {
+          if (!updSec.isConnected) return false;
+          verBadge.textContent = `Slate v${currentAppVersion}`;
+          checkUpdBtn.disabled = updateState.checking || updateState.installing;
+          checkUpdBtn.textContent = updateState.checking ? 'Проверка...' : 'Проверить обновления';
+
+          updStatusEl.textContent = updateState.statusText || '';
+          updStatusEl.classList.toggle('is-error', Boolean(updateState.isError));
+
+          if (pendingUpdateInfo?.available && pendingUpdateInfo?.version) {
+            updCard.hidden = false;
+            updCardHead.textContent = `Доступна версия v${pendingUpdateInfo.version}`;
+            const notesText = String(pendingUpdateInfo.notes || '').trim();
+            updNotes.hidden = !notesText;
+            updNotes.textContent = notesText;
+
+            updProgWrap.hidden = !updateState.installing;
+            if (updateState.installing) {
+              updProgFill.style.width = `${updateState.percent}%`;
+              const totalText = updateState.total ? ` / ${formatBytesMb(updateState.total)}` : '';
+              updProgMeta.textContent =
+                updateState.stage === 'installing'
+                  ? 'Установка обновления...'
+                  : `${updateState.percent}% · ${formatBytesMb(updateState.downloaded)}${totalText}`;
+            }
+
+            installUpdBtn.disabled = updateState.installing;
+            installUpdBtn.textContent = updateState.installing
+              ? updateState.stage === 'installing'
+                ? 'Установка...'
+                : `Загрузка ${updateState.percent}%`
+              : `Скачать и установить v${pendingUpdateInfo.version}`;
+          } else {
+            updCard.hidden = true;
+          }
+          return true;
+        };
+
+        updateSubscribers.add(renderUpdateSection);
+        renderUpdateSection();
+
+        checkUpdBtn.addEventListener('click', () => {
+          runUpdateCheck({ silent: false });
+        });
+
+        installUpdBtn.addEventListener('click', () => {
+          runUpdateInstall();
+        });
+
+        if (focusUpdates) {
+          requestAnimationFrame(() => updSec.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        }
 
         const [autoEnabled, greetEnabled, trayEnabled] = await Promise.all([
           tauriInvoke('get_autostart_enabled').catch(() => false),
@@ -782,7 +1132,19 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       },
     });
+  };
+
+  settingsBtn?.addEventListener('click', () => openSettingsModal());
+  updateReadyBtn?.addEventListener('click', () => {
+    if (pendingUpdateInfo?.available && !isUpdateBannerOpen) {
+      showUpdateBanner();
+    } else {
+      openSettingsModal({ focusUpdates: true });
+    }
   });
+  updateBannerInstallBtn?.addEventListener('click', () => runUpdateInstall());
+  updateBannerLaterBtn?.addEventListener('click', () => hideUpdateBanner());
+  updateBannerCloseBtn?.addEventListener('click', () => hideUpdateBanner());
 
   // --- Модальное окно «Сессии и сохранения» ------------------------------
   const formatStamp = () => {
@@ -1589,6 +1951,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   setTimeout(checkAllWorkspaceDeadlines, 3500);
   setInterval(checkAllWorkspaceDeadlines, 20000);
+  setTimeout(() => runUpdateCheck({ silent: true }), 5000);
+  setInterval(() => runUpdateCheck({ silent: true }), UPDATE_CHECK_INTERVAL_MS);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshTopMedia();

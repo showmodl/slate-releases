@@ -67,6 +67,7 @@
           <span class="top-ai-spark">✦</span>
           <span>ИИ</span>
         </button>
+        <button id="btn-update-ready" class="top-update-btn" title="Доступно обновление Slate" hidden>↑ Обновить</button>
         <button id="btn-settings" title="Настройки">⚙</button>
         <span id="system-clock">12:00</span>
         <button id="btn-plugins" title="Плагины" hidden>🧩</button>
@@ -227,6 +228,28 @@
             <button type="submit" id="ai-local-send" class="ai-local-send" title="Отправить">➤</button>
           </form>
         </div>
+      </div>
+    </aside>
+
+    <aside id="update-banner-toast" class="update-banner-toast" role="status" aria-live="polite" hidden>
+      <div class="update-banner-head">
+        <div class="update-banner-title-wrap">
+          <span class="update-banner-badge">↑</span>
+          <span id="update-banner-title" class="update-banner-title">Доступно обновление Slate</span>
+        </div>
+        <button type="button" id="update-banner-close" class="update-banner-close" title="Скрыть" aria-label="Скрыть">✕</button>
+      </div>
+      <div id="update-banner-notes" class="update-banner-notes" hidden></div>
+      <div id="update-banner-error" class="update-banner-error" hidden></div>
+      <div id="update-banner-progress" class="update-banner-progress" hidden>
+        <div class="slate-update-progress-track">
+          <div id="update-banner-progress-fill" class="slate-update-progress-fill"></div>
+        </div>
+        <div id="update-banner-progress-text" class="update-banner-progress-text">Загрузка... 0%</div>
+      </div>
+      <div class="update-banner-actions">
+        <button type="button" id="update-banner-install" class="slate-btn slate-btn-sm slate-btn-primary">Обновить сейчас</button>
+        <button type="button" id="update-banner-later" class="slate-btn slate-btn-sm">Позже</button>
       </div>
     </aside>
 

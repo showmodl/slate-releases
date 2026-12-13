@@ -7,6 +7,7 @@ mod sessions;
 mod startup_toast;
 mod sys_monitor;
 mod system_app;
+mod updater;
 mod web_clipper;
 mod web_panels;
 
@@ -135,6 +136,7 @@ fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -253,7 +255,10 @@ pub fn run() {
             system_app::set_minimize_to_tray,
             system_app::pick_space_wallpaper,
             system_app::load_space_wallpaper,
-            system_app::clear_space_wallpaper
+            system_app::clear_space_wallpaper,
+            updater::get_app_version,
+            updater::check_for_update,
+            updater::install_available_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

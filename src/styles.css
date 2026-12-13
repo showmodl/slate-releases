@@ -150,6 +150,8 @@ body, html {
 #btn-mute:active,
 .audio-device-btn:active,
 #btn-island:active,
+#btn-sessions:active,
+#btn-settings:active,
 #btn-plugins:active {
   transform: scale(0.94);
 }
@@ -226,6 +228,8 @@ body, html {
 }
 
 #btn-island,
+#btn-sessions,
+#btn-settings,
 #btn-plugins {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-subtle);
@@ -239,6 +243,8 @@ body, html {
 }
 
 #btn-island:hover,
+#btn-sessions:hover,
+#btn-settings:hover,
 #btn-plugins:hover {
   background: rgba(255, 255, 255, 0.12);
   border-color: var(--border-hover);
@@ -685,4 +691,276 @@ body.slate-resizing * {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ---------- Fullscreen greeting reveal (opacity only: preserve WebView2 coords) ---------- */
+
+@keyframes fullscreenRevealFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.app-shell.is-fullscreen-revealing {
+  animation: fullscreenRevealFade 260ms var(--ease-out-expo) both;
+}
+
+/* ---------- Settings & Sessions Modals ---------- */
+
+@keyframes slateModalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slateModalPopIn {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.slate-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 8, 13, 0.72);
+  backdrop-filter: blur(10px);
+  animation: slateModalFadeIn 160ms ease-out both;
+}
+
+.slate-modal-overlay.is-closing {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.slate-modal-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: min(84vh, 680px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: rgba(18, 20, 29, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: var(--specular-top), 0 24px 64px rgba(0, 0, 0, 0.68);
+  animation: slateModalPopIn 200ms var(--ease-out-expo) both;
+  overflow: hidden;
+}
+
+.slate-modal-overlay.is-closing .slate-modal-card {
+  opacity: 0;
+  transform: scale(0.97) translateY(6px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.slate-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.slate-modal-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #f9fafb;
+}
+
+.slate-modal-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: #9ca3af;
+  cursor: pointer;
+  font-size: 13px;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.slate-modal-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.slate-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.slate-modal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.slate-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9ca3af;
+}
+
+.slate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slate-input {
+  flex: 1;
+  min-width: 170px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 12, 18, 0.7);
+  color: #f3f4f6;
+  font-size: 13px;
+  outline: none;
+}
+
+.slate-input:focus {
+  border-color: #6366f1;
+}
+
+.slate-btn {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, transform 110ms ease;
+}
+
+.slate-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.slate-btn:active {
+  transform: scale(0.97);
+}
+
+.slate-btn-primary {
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+  border-color: rgba(129, 140, 248, 0.55);
+  color: #fff;
+}
+
+.slate-btn-primary:hover {
+  background: linear-gradient(135deg, #7477f7 0%, #5b52ef 100%);
+}
+
+.slate-btn-sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.slate-btn-danger:hover {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.slate-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: #e5e7eb;
+}
+
+.slate-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.slate-check-label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: #6366f1;
+  cursor: pointer;
+}
+
+.slate-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 230px;
+  overflow-y: auto;
+}
+
+.slate-session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(12, 14, 21, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.slate-session-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.slate-session-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3f4f6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slate-session-meta {
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.slate-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.slate-modal-status {
+  min-height: 16px;
+  font-size: 12px;
+  color: #a5b4fc;
+}
+
+.slate-empty-note {
+  font-size: 12.5px;
+  color: #9ca3af;
+  padding: 6px 2px;
 }

@@ -2,6 +2,8 @@ import './games.js';
 import { initAllWorkspaces, initWorkspaceGrid } from './workspace-grid.js';
 
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
+const LAST_WORKSPACE_KEY = 'slate_last_workspace';
+const SETTINGS_KEY = 'slate_settings';
 
 document.addEventListener('DOMContentLoaded', () => {
   const clockEl = document.getElementById('system-clock');
@@ -15,6 +17,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const topVolSlider = document.getElementById('top-volume');
   const audioDevBtn = document.getElementById('btn-audio-device');
   const islandBtn = document.getElementById('btn-island');
+  const sessionsBtn = document.getElementById('btn-sessions');
+  const settingsBtn = document.getElementById('btn-settings');
+  const appShell = document.querySelector('.app-shell');
   const dockNav = document.getElementById('dock-nav');
   const btnAddSpace = document.getElementById('btn-add-space');
   const workspaceArea = document.querySelector('.workspace-area');
@@ -55,6 +60,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const targetView = workspaceArea.querySelector(`.workspace-view[data-space="${spaceId}"]`);
     if (targetView) targetView.classList.add('active');
+
+    if (targetBtn && targetView) {
+      localStorage.setItem(LAST_WORKSPACE_KEY, spaceId);
+    }
 
     window.dispatchEvent(new CustomEvent('slate:workspace-changed', { detail: { spaceId } }));
   };
@@ -190,6 +199,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Восстанавливаем пользовательские вкладки, созданные в прошлых сессиях
   loadCustomSpaces().forEach((space) => mountCustomSpace(space));
+
+  // Открываем последнюю активную вкладку
+  const lastSpace = localStorage.getItem(LAST_WORKSPACE_KEY);
+  if (
+    lastSpace &&
+    Array.from(workspaceArea.querySelectorAll('.workspace-view')).some(
+      (v) => v.dataset.space === lastSpace,
+    )
+  ) {
+    switchWorkspace(lastSpace);
+  }
 
   dockNav.addEventListener('click', (e) => {
     const btn = e.target.closest('.dock-btn');
@@ -369,6 +389,513 @@ document.addEventListener('DOMContentLoaded', () => {
 
   islandBtn?.addEventListener('click', () => {
     tauriInvoke('toggle_dynamic_island').catch(() => {});
+  });
+
+  // --- Плавное раскрытие окна из автозапуска (без transform) ------------
+  window.__TAURI__?.event?.listen?.('slate:fullscreen-reveal', () => {
+    if (!appShell) return;
+    appShell.classList.remove('is-fullscreen-revealing');
+    void appShell.offsetWidth;
+    appShell.classList.add('is-fullscreen-revealing');
+    setTimeout(() => {
+      appShell.classList.remove('is-fullscreen-revealing');
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+    }, 280);
+  });
+
+  // --- Синхронизация настроек (slate_settings) и модальные окна ----------
+  const loadSlateSettings = () => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const saveSlateSettings = (patch) => {
+    try {
+      const next = { ...loadSlateSettings(), ...patch };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  (async () => {
+    const settings = loadSlateSettings();
+    if (typeof settings.startupGreeting === 'boolean') {
+      await tauriInvoke('set_startup_greeting_enabled', {
+        enabled: settings.startupGreeting,
+      }).catch(() => {});
+    } else {
+      const enabled = await tauriInvoke('get_startup_greeting_enabled').catch(() => true);
+      saveSlateSettings({ startupGreeting: Boolean(enabled) });
+    }
+  })();
+
+  let activeModalClose = null;
+
+  const openSlateModal = ({ title, maxWidth = '560px', render }) => {
+    if (activeModalClose) activeModalClose(true);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'slate-modal-overlay';
+
+    const card = document.createElement('div');
+    card.className = 'slate-modal-card';
+    card.style.maxWidth = maxWidth;
+
+    const head = document.createElement('div');
+    head.className = 'slate-modal-head';
+
+    const titleEl = document.createElement('h2');
+    titleEl.className = 'slate-modal-title';
+    titleEl.textContent = title;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'slate-modal-close';
+    closeBtn.textContent = '✕';
+    closeBtn.title = 'Закрыть';
+
+    const body = document.createElement('div');
+    body.className = 'slate-modal-body';
+
+    head.append(titleEl, closeBtn);
+    card.append(head, body);
+    overlay.appendChild(card);
+
+    let closed = false;
+    const onEsc = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal(false);
+      }
+    };
+
+    const closeModal = (immediate = false) => {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener('keydown', onEsc, true);
+      if (activeModalClose === closeModal) activeModalClose = null;
+
+      const finish = () => {
+        overlay.remove();
+        window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: false } }));
+      };
+
+      if (immediate) {
+        finish();
+      } else {
+        overlay.classList.add('is-closing');
+        setTimeout(finish, 160);
+      }
+    };
+
+    activeModalClose = closeModal;
+    closeBtn.addEventListener('click', () => closeModal(false));
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeModal(false);
+    });
+    window.addEventListener('keydown', onEsc, true);
+
+    document.body.appendChild(overlay);
+    window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: true } }));
+
+    render(body, closeModal);
+  };
+
+  // --- Модальное окно «Настройки» ----------------------------------------
+  settingsBtn?.addEventListener('click', () => {
+    openSlateModal({
+      title: 'Настройки Slate',
+      maxWidth: '470px',
+      render: async (body) => {
+        const sec = document.createElement('div');
+        sec.className = 'slate-modal-section';
+
+        const secTitle = document.createElement('div');
+        secTitle.className = 'slate-section-label';
+        secTitle.textContent = 'Система';
+
+        const autoRow = document.createElement('div');
+        autoRow.className = 'slate-check-row';
+        const autoLabel = document.createElement('label');
+        autoLabel.className = 'slate-check-label';
+        const autoCheck = document.createElement('input');
+        autoCheck.type = 'checkbox';
+        const autoText = document.createElement('span');
+        autoText.textContent = 'Запускать Slate вместе с Windows';
+        autoLabel.append(autoCheck, autoText);
+        autoRow.appendChild(autoLabel);
+
+        const greetRow = document.createElement('div');
+        greetRow.className = 'slate-check-row';
+        const greetLabel = document.createElement('label');
+        greetLabel.className = 'slate-check-label';
+        const greetCheck = document.createElement('input');
+        greetCheck.type = 'checkbox';
+        const greetText = document.createElement('span');
+        greetText.textContent = 'Показывать приветствие при запуске Windows';
+        greetLabel.append(greetCheck, greetText);
+
+        const testToastBtn = document.createElement('button');
+        testToastBtn.className = 'slate-btn slate-btn-sm';
+        testToastBtn.textContent = 'Тест';
+        testToastBtn.title = 'Показать окно приветствия сейчас';
+
+        greetRow.append(greetLabel, testToastBtn);
+
+        const statusEl = document.createElement('div');
+        statusEl.className = 'slate-modal-status';
+
+        sec.append(secTitle, autoRow, greetRow);
+        body.append(sec, statusEl);
+
+        const [autoEnabled, greetEnabled] = await Promise.all([
+          tauriInvoke('get_autostart_enabled').catch(() => false),
+          tauriInvoke('get_startup_greeting_enabled').catch(() => true),
+        ]);
+        autoCheck.checked = Boolean(autoEnabled);
+        greetCheck.checked = Boolean(greetEnabled);
+
+        autoCheck.addEventListener('change', async () => {
+          statusEl.textContent = '';
+          try {
+            const next = await tauriInvoke('set_autostart_enabled', { enabled: autoCheck.checked });
+            autoCheck.checked = Boolean(next);
+            statusEl.textContent = next
+              ? 'Автозапуск с Windows включён'
+              : 'Автозапуск с Windows отключён';
+          } catch (err) {
+            autoCheck.checked = !autoCheck.checked;
+            statusEl.textContent = `Ошибка: ${err}`;
+          }
+        });
+
+        greetCheck.addEventListener('change', async () => {
+          statusEl.textContent = '';
+          try {
+            await tauriInvoke('set_startup_greeting_enabled', { enabled: greetCheck.checked });
+            saveSlateSettings({ startupGreeting: greetCheck.checked });
+            statusEl.textContent = greetCheck.checked
+              ? 'Приветствие при автозапуске включено'
+              : 'Приветствие при автозапуске отключено';
+          } catch (err) {
+            greetCheck.checked = !greetCheck.checked;
+            statusEl.textContent = `Ошибка: ${err}`;
+          }
+        });
+
+        testToastBtn.addEventListener('click', () => {
+          tauriInvoke('show_startup_toast').catch((err) => {
+            statusEl.textContent = `Ошибка показа: ${err}`;
+          });
+        });
+      },
+    });
+  });
+
+  // --- Модальное окно «Сессии и сохранения» ------------------------------
+  const formatStamp = () => {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+
+  const isSessionStorageKey = (key) =>
+    key === 'slate_custom_spaces' ||
+    key === 'slate_last_workspace' ||
+    key === 'slate_local_ai_port' ||
+    key.startsWith('slate_workspace_') ||
+    key.startsWith('slate_routine_');
+
+  const collectSessionPayload = (name) => {
+    const storage = {};
+    let widgetsCount = 0;
+
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !isSessionStorageKey(key)) continue;
+      const val = localStorage.getItem(key);
+      if (val === null) continue;
+      storage[key] = val;
+
+      if (key.startsWith('slate_workspace_')) {
+        try {
+          const parsed = JSON.parse(val);
+          if (Array.isArray(parsed)) widgetsCount += parsed.length;
+        } catch {
+          // ignore non-array
+        }
+      }
+    }
+
+    const customSpaces = loadCustomSpaces();
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const savedAt = `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+
+    return {
+      version: '1.1.0',
+      name: (name || '').trim() || `Сессия ${formatStamp()}`,
+      savedAt,
+      spacesCount: 3 + customSpaces.length,
+      widgetsCount,
+      lastSpace: localStorage.getItem(LAST_WORKSPACE_KEY) || 'games',
+      storage,
+    };
+  };
+
+  const applySessionStorage = async (rawOrObj) => {
+    const parsed = typeof rawOrObj === 'string' ? JSON.parse(rawOrObj) : rawOrObj;
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Некорректный формат сессии');
+    }
+
+    const rawStorage =
+      parsed.storage && typeof parsed.storage === 'object' && !Array.isArray(parsed.storage)
+        ? parsed.storage
+        : parsed;
+
+    await tauriInvoke('close_web_panels_except', { keepIds: [] }).catch(() => {});
+
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && isSessionStorageKey(key)) keysToRemove.push(key);
+    }
+    keysToRemove.forEach((key) => localStorage.removeItem(key));
+
+    Object.entries(rawStorage).forEach(([key, value]) => {
+      if (!isSessionStorageKey(key) || value == null) return;
+      localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+    });
+
+    window.location.reload();
+  };
+
+  sessionsBtn?.addEventListener('click', () => {
+    openSlateModal({
+      title: 'Сессии и сохранения',
+      maxWidth: '580px',
+      render: async (body) => {
+        const statusEl = document.createElement('div');
+        statusEl.className = 'slate-modal-status';
+
+        // 1. Текущая сессия
+        const curSec = document.createElement('div');
+        curSec.className = 'slate-modal-section';
+        const curLbl = document.createElement('div');
+        curLbl.className = 'slate-section-label';
+        curLbl.textContent = 'Текущая сессия';
+
+        const curRow = document.createElement('div');
+        curRow.className = 'slate-row';
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.className = 'slate-input';
+        nameInput.maxLength = 48;
+        nameInput.value = `Сессия ${formatStamp()}`;
+        nameInput.placeholder = 'Название сохранения...';
+
+        const saveBtn = document.createElement('button');
+        saveBtn.className = 'slate-btn slate-btn-primary';
+        saveBtn.textContent = 'Сохранить';
+
+        const exportBtn = document.createElement('button');
+        exportBtn.className = 'slate-btn';
+        exportBtn.textContent = 'В файл...';
+
+        curRow.append(nameInput, saveBtn, exportBtn);
+        curSec.append(curLbl, curRow);
+
+        // 2. Новая чистая сессия
+        const resetSec = document.createElement('div');
+        resetSec.className = 'slate-modal-section';
+        const resetLbl = document.createElement('div');
+        resetLbl.className = 'slate-section-label';
+        resetLbl.textContent = 'Новая чистая сессия';
+
+        const resetRow = document.createElement('div');
+        resetRow.className = 'slate-check-row';
+        const backupLabel = document.createElement('label');
+        backupLabel.className = 'slate-check-label';
+        const backupCheck = document.createElement('input');
+        backupCheck.type = 'checkbox';
+        backupCheck.checked = true;
+        const backupText = document.createElement('span');
+        backupText.textContent = 'Сохранить текущую перед сбросом';
+        backupLabel.append(backupCheck, backupText);
+
+        const newSessionBtn = document.createElement('button');
+        newSessionBtn.className = 'slate-btn slate-btn-danger';
+        newSessionBtn.textContent = 'Начать новую сессию';
+
+        resetRow.append(backupLabel, newSessionBtn);
+        resetSec.append(resetLbl, resetRow);
+
+        // 3. Сохранённые сессии
+        const listSec = document.createElement('div');
+        listSec.className = 'slate-modal-section';
+        const listLbl = document.createElement('div');
+        listLbl.className = 'slate-section-label';
+        listLbl.textContent = 'Сохранённые сессии';
+
+        const listBox = document.createElement('div');
+        listBox.className = 'slate-sessions-list';
+
+        const importBtn = document.createElement('button');
+        importBtn.className = 'slate-btn';
+        importBtn.textContent = 'Загрузить из файла (.slate / .json)';
+
+        listSec.append(listLbl, listBox, importBtn);
+        body.append(curSec, resetSec, listSec, statusEl);
+
+        const renderSessionsList = async () => {
+          listBox.innerHTML = '';
+          try {
+            const items = await tauriInvoke('list_sessions');
+            if (!Array.isArray(items) || items.length === 0) {
+              const empty = document.createElement('div');
+              empty.className = 'slate-empty-note';
+              empty.textContent = 'Пока нет сохранённых сессий';
+              listBox.appendChild(empty);
+              return;
+            }
+
+            items.forEach((item) => {
+              const row = document.createElement('div');
+              row.className = 'slate-session-item';
+
+              const info = document.createElement('div');
+              info.className = 'slate-session-info';
+
+              const title = document.createElement('div');
+              title.className = 'slate-session-name';
+              title.textContent = item.name;
+
+              const meta = document.createElement('div');
+              meta.className = 'slate-session-meta';
+              meta.textContent = `${item.savedAt || '—'} • ${item.spacesCount} простр. • ${item.widgetsCount} видж.`;
+
+              info.append(title, meta);
+
+              const actions = document.createElement('div');
+              actions.className = 'slate-session-actions';
+
+              const loadBtn = document.createElement('button');
+              loadBtn.className = 'slate-btn slate-btn-sm slate-btn-primary';
+              loadBtn.textContent = 'Загрузить';
+
+              const fileBtn = document.createElement('button');
+              fileBtn.className = 'slate-btn slate-btn-sm';
+              fileBtn.textContent = 'Файл';
+
+              const delBtn = document.createElement('button');
+              delBtn.className = 'slate-btn slate-btn-sm slate-btn-danger';
+              delBtn.textContent = '✕';
+              delBtn.title = 'Удалить сохранение';
+
+              loadBtn.addEventListener('click', async () => {
+                try {
+                  const raw = await tauriInvoke('load_session_snapshot', { id: item.id });
+                  if (raw) await applySessionStorage(raw);
+                } catch (err) {
+                  statusEl.textContent = `Ошибка загрузки: ${err}`;
+                }
+              });
+
+              fileBtn.addEventListener('click', async () => {
+                try {
+                  const raw = await tauriInvoke('load_session_snapshot', { id: item.id });
+                  if (!raw) return;
+                  const savedPath = await tauriInvoke('export_session_to_file', {
+                    defaultName: item.name,
+                    payloadJson: raw,
+                  });
+                  if (savedPath) statusEl.textContent = `Экспортировано: ${savedPath}`;
+                } catch (err) {
+                  statusEl.textContent = `Ошибка экспорта: ${err}`;
+                }
+              });
+
+              delBtn.addEventListener('click', async () => {
+                try {
+                  await tauriInvoke('delete_session_snapshot', { id: item.id });
+                  await renderSessionsList();
+                } catch (err) {
+                  statusEl.textContent = `Ошибка удаления: ${err}`;
+                }
+              });
+
+              actions.append(loadBtn, fileBtn, delBtn);
+              row.append(info, actions);
+              listBox.appendChild(row);
+            });
+          } catch (err) {
+            statusEl.textContent = `Не удалось загрузить список: ${err}`;
+          }
+        };
+
+        saveBtn.addEventListener('click', async () => {
+          const title = nameInput.value.trim() || `Сессия ${formatStamp()}`;
+          try {
+            const payload = collectSessionPayload(title);
+            await tauriInvoke('save_session_snapshot', {
+              name: title,
+              payloadJson: JSON.stringify(payload),
+            });
+            statusEl.textContent = `Сохранено: «${title}»`;
+            await renderSessionsList();
+          } catch (err) {
+            statusEl.textContent = `Ошибка сохранения: ${err}`;
+          }
+        });
+
+        exportBtn.addEventListener('click', async () => {
+          const title = nameInput.value.trim() || `Сессия ${formatStamp()}`;
+          try {
+            const payload = collectSessionPayload(title);
+            const path = await tauriInvoke('export_session_to_file', {
+              defaultName: title,
+              payloadJson: JSON.stringify(payload),
+            });
+            if (path) statusEl.textContent = `Файл сохранён: ${path}`;
+          } catch (err) {
+            statusEl.textContent = `Ошибка экспорта: ${err}`;
+          }
+        });
+
+        newSessionBtn.addEventListener('click', async () => {
+          try {
+            if (backupCheck.checked) {
+              const autoName = `Автосохранение ${formatStamp()}`;
+              const payload = collectSessionPayload(autoName);
+              await tauriInvoke('save_session_snapshot', {
+                name: autoName,
+                payloadJson: JSON.stringify(payload),
+              });
+            }
+            await applySessionStorage({ storage: {} });
+          } catch (err) {
+            statusEl.textContent = `Ошибка сброса: ${err}`;
+          }
+        });
+
+        importBtn.addEventListener('click', async () => {
+          try {
+            const raw = await tauriInvoke('import_session_from_file');
+            if (raw) await applySessionStorage(raw);
+          } catch (err) {
+            statusEl.textContent = `Ошибка импорта: ${err}`;
+          }
+        });
+
+        await renderSessionsList();
+      },
+    });
   });
 
   document.addEventListener('visibilitychange', () => {

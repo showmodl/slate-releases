@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      color: #f3f4f6;
+      font-family: "Segoe UI", Inter, sans-serif;
+      user-select: none;
+    }
+
+    .toast-stage {
+      width: 100%;
+      height: 100%;
+      padding: 6px;
+      display: flex;
+      align-items: stretch;
+    }
+
+    .toast-card {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 14px;
+      padding: 12px 14px 13px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      background: linear-gradient(160deg, rgba(24, 27, 39, 0.97) 0%, rgba(15, 17, 25, 0.97) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 26px rgba(0, 0, 0, 0.52);
+      opacity: 0;
+      transform: translateX(38px);
+      transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease;
+    }
+
+    .toast-card.is-visible {
+      opacity: 1;
+      transform: translateX(0);
+    }
+
+    .toast-card.is-hiding {
+      opacity: 0;
+      transform: translateX(38px);
+      transition: transform 220ms cubic-bezier(0.4, 0, 1, 1), opacity 200ms ease;
+    }
+
+    .toast-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .toast-brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: #e5e7eb;
+    }
+
+    .toast-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toast-time {
+      font-size: 11px;
+      color: #9ca3af;
+    }
+
+    .toast-close {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #9ca3af;
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .toast-close:hover {
+      background: rgba(255, 255, 255, 0.09);
+      color: #fff;
+    }
+
+    .toast-body {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .toast-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f9fafb;
+      line-height: 1.25;
+    }
+
+    .toast-context {
+      font-size: 11.5px;
+      color: #9ca3af;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .toast-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toast-btn {
+      flex: 1;
+      height: 30px;
+      border-radius: 9px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+    }
+
+    .toast-btn:active {
+      transform: scale(0.97);
+    }
+
+    .toast-btn-yes {
+      background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+      border-color: rgba(129, 140, 248, 0.55);
+      color: #ffffff;
+    }
+
+    .toast-btn-yes:hover {
+      background: linear-gradient(135deg, #7477f7 0%, #5b52ef 100%);
+    }
+
+    .toast-btn-no {
+      background: rgba(255, 255, 255, 0.06);
+      color: #d1d5db;
+    }
+
+    .toast-btn-no:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .toast-progress-track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    .toast-progress-bar {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #6366f1, #8b5cf6);
+      transform-origin: left center;
+      transform: scaleX(1);
+    }
+  </style>
+  <script type="module" src="toast.js" defer></script>
+</head>
+<body>
+  <div class="toast-stage">
+    <div class="toast-card" id="toast-card">
+      <div class="toast-header">
+        <div class="toast-brand">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="toast-logo-grad" x1="3" y1="3" x2="11" y2="21" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#6366f1" />
+                <stop offset="100%" stop-color="#8b5cf6" />
+              </linearGradient>
+            </defs>
+            <rect x="2.5" y="2.5" width="8.5" height="19" rx="2.5" fill="url(#toast-logo-grad)" />
+            <rect x="13" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#252a3d" stroke="rgba(255,255,255,0.22)" stroke-width="1" />
+            <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#1b1f2e" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
+          </svg>
+          <span>SLATE</span>
+        </div>
+        <div class="toast-meta">
+          <span class="toast-time">сейчас</span>
+          <button class="toast-close" id="toast-close" title="Скрыть">✕</button>
+        </div>
+      </div>
+
+      <div class="toast-body">
+        <div class="toast-title">Готов поработать, поучиться или поиграть?</div>
+        <div class="toast-context" id="toast-context">Последнее пространство: Игры</div>
+      </div>
+
+      <div class="toast-actions">
+        <button class="toast-btn toast-btn-yes" id="toast-yes">Да</button>
+        <button class="toast-btn toast-btn-no" id="toast-no">Нет</button>
+      </div>
+
+      <div class="toast-progress-track">
+        <div class="toast-progress-bar" id="toast-progress"></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -3,11 +3,14 @@ mod island;
 mod media_audio;
 mod quick_capture;
 mod routines;
+mod sessions;
+mod startup_toast;
 mod sys_monitor;
 mod web_clipper;
 mod web_panels;
 
 use std::path::Path;
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 fn clean_input_path(raw: &str) -> Result<&str, String> {
@@ -146,17 +149,39 @@ pub fn run() {
         )
         .manage(web_panels::WebPanelState::default())
         .manage(sys_monitor::MonitorState::default())
+        .manage(startup_toast::StartupGreetingState::default())
         .setup(|app| {
             quick_capture::setup_quick_capture(app)?;
             island::setup_dynamic_island(app)?;
+            startup_toast::setup_startup_toast(app)?;
+
+            let is_autostart = std::env::args().any(|a| a == "--autostart");
+            if !is_autostart {
+                if let Some(main_win) = app.get_window("main") {
+                    let _ = main_win.show();
+                    let _ = main_win.set_focus();
+                }
+            } else {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    startup_toast::trigger_autostart_greeting(&handle);
+                });
+            }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Focused(true) = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(true) => {
                 if window.label() == "main" && window.is_fullscreen().unwrap_or(false) {
                     let _ = window.set_fullscreen(true);
                 }
             }
+            tauri::WindowEvent::Destroyed => {
+                if window.label() == "main" {
+                    window.app_handle().exit(0);
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             games::scan_games,
@@ -188,7 +213,20 @@ pub fn run() {
             media_audio::set_audio_output,
             island::show_dynamic_island,
             island::hide_dynamic_island,
-            island::toggle_dynamic_island
+            island::toggle_dynamic_island,
+            startup_toast::show_startup_toast,
+            startup_toast::dismiss_startup_toast,
+            startup_toast::accept_startup_toast,
+            startup_toast::get_startup_greeting_enabled,
+            startup_toast::set_startup_greeting_enabled,
+            startup_toast::get_autostart_enabled,
+            startup_toast::set_autostart_enabled,
+            sessions::list_sessions,
+            sessions::save_session_snapshot,
+            sessions::load_session_snapshot,
+            sessions::delete_session_snapshot,
+            sessions::export_session_to_file,
+            sessions::import_session_from_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

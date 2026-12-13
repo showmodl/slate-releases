@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate — Быстрый ввод</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      color: #e5e7eb;
+      font-family: "Segoe UI", Inter, sans-serif;
+      user-select: none;
+    }
+    .capture-shell {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      background: #141720;
+      border: 1px solid rgba(99, 102, 241, 0.38);
+      border-radius: 14px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
+    }
+    .capture-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .capture-types {
+      display: inline-flex;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .capture-type-btn {
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: #9ca3af;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .capture-type-btn:hover {
+      color: #f3f4f6;
+    }
+    .capture-type-btn.active {
+      background: rgba(99, 102, 241, 0.28);
+      color: #eef2ff;
+    }
+    .capture-space-select {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: #1a1e2b;
+      color: #f3f4f6;
+      font-size: 12.5px;
+      outline: none;
+      cursor: pointer;
+    }
+    .capture-space-select:focus {
+      border-color: rgba(99, 102, 241, 0.65);
+    }
+    .capture-hint {
+      font-size: 11px;
+      color: #6b7280;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .capture-input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #f9fafb;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+      user-select: text;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .capture-input:focus {
+      border-color: #6366f1;
+      background: rgba(255, 255, 255, 0.07);
+    }
+    .capture-input::placeholder {
+      color: #6b7280;
+    }
+  </style>
+  <script type="module" src="capture.js" defer></script>
+</head>
+<body>
+  <div class="capture-shell">
+    <div class="capture-top">
+      <div class="capture-types" role="group" aria-label="Назначение">
+        <button type="button" class="capture-type-btn active" data-type="note">Блокнот</button>
+        <button type="button" class="capture-type-btn" data-type="checklist">Чек-лист</button>
+      </div>
+      <select id="capture-space" class="capture-space-select" aria-label="Пространство"></select>
+      <span class="capture-hint">Enter ↵ • Esc</span>
+    </div>
+    <input
+      id="capture-input"
+      class="capture-input"
+      type="text"
+      placeholder="Быстрая мысль или задача... Enter — сохранить, Esc — скрыть"
+      autocomplete="off"
+    />
+  </div>
+</body>
+</html>

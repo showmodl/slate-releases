@@ -1405,6 +1405,37 @@ pub fn remove_web_panel(
     Ok(())
 }
 
+/// Closes and removes from state all child web panels whose IDs are not in `keep_ids`.
+#[tauri::command(async)]
+pub fn close_web_panels_except(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WebPanelState>,
+    keep_ids: Vec<String>,
+) -> Result<usize, String> {
+    let keep: std::collections::HashSet<&str> = keep_ids.iter().map(String::as_str).collect();
+    let mut to_close = Vec::new();
+
+    for (label, wv) in app.webviews() {
+        if label.starts_with(WEBPANEL_PREFIX) && !keep.contains(label.as_str()) {
+            to_close.push(wv);
+        }
+    }
+
+    {
+        let mut entries = state.lock_entries()?;
+        entries.retain(|id, _| keep.contains(id.as_str()));
+    }
+
+    let mut closed = 0usize;
+    for wv in to_close {
+        if wv.close().is_ok() {
+            closed += 1;
+        }
+    }
+
+    Ok(closed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::build_panel_init_script;

@@ -1,4 +1,7 @@
 mod games;
+mod quick_capture;
+mod routines;
+mod sys_monitor;
 mod web_clipper;
 mod web_panels;
 
@@ -106,7 +109,19 @@ fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    quick_capture::handle_global_shortcut(app, event.state);
+                })
+                .build(),
+        )
         .manage(web_panels::WebPanelState::default())
+        .manage(sys_monitor::MonitorState::default())
+        .setup(|app| {
+            quick_capture::setup_quick_capture(app)?;
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(true) = event {
                 if window.label() == "main" && window.is_fullscreen().unwrap_or(false) {
@@ -125,12 +140,17 @@ pub fn run() {
             web_panels::remove_web_panel,
             web_panels::set_web_panel_dark_mode,
             web_panels::set_web_panel_locked,
+            web_panels::close_web_panels_except,
             web_clipper::open_clipper_picker,
             open_local_path,
             reveal_local_path,
             get_path_meta,
             pick_local_files,
-            pick_local_folder
+            pick_local_folder,
+            sys_monitor::get_system_stats,
+            routines::run_workspace_routine,
+            quick_capture::hide_quick_capture,
+            quick_capture::submit_quick_capture
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

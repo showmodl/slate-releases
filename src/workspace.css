@@ -925,3 +925,281 @@ body.slate-resizing {
   accent-color: #6366f1;
   cursor: pointer;
 }
+
+/* ---------- Сценарий запуска («▶ Сессия») ---------- */
+.grid-routine-group {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.grid-routine-run-btn {
+  padding: 7px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.22);
+  color: #e0e7ff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.grid-routine-run-btn:hover {
+  background: #6366f1;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+.grid-routine-run-btn.is-launched {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: rgba(16, 185, 129, 0.6);
+  color: #a7f3d0;
+}
+
+.grid-routine-cfg-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d1d5db;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.grid-routine-cfg-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.routine-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(8, 10, 15, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.routine-modal {
+  width: min(440px, 100%);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #141720;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.6);
+}
+
+.routine-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.routine-modal-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.routine-add-bar {
+  display: flex;
+  gap: 8px;
+}
+
+.routine-link-row {
+  display: flex;
+  gap: 6px;
+}
+
+.routine-target-list {
+  list-style: none;
+  max-height: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.routine-target-empty {
+  padding: 16px 8px;
+  text-align: center;
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.routine-target-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12.5px;
+  color: #e5e7eb;
+}
+
+.routine-target-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.routine-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #d1d5db;
+  cursor: pointer;
+}
+
+.routine-check-row input[type="checkbox"] {
+  accent-color: #6366f1;
+  cursor: pointer;
+}
+
+.routine-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.routine-done-btn {
+  padding: 7px 16px;
+  border-radius: 9px;
+  border: none;
+  background: #6366f1;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.routine-done-btn:hover {
+  background: #4f46e5;
+}
+
+/* ---------- Монитор ПК (Monitor) ---------- */
+.mon-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.mon-gpu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mon-gpu-group[hidden],
+.mon-row[hidden] {
+  display: none !important;
+}
+
+.mon-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mon-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.mon-label {
+  font-weight: 600;
+  color: #d1d5db;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.mon-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mon-val {
+  color: #9ca3af;
+  font-variant-numeric: tabular-nums;
+}
+
+.mon-temp {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mon-temp[hidden] {
+  display: none !important;
+}
+
+.mon-temp.is-cool {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+}
+
+.mon-temp.is-warm {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.mon-temp.is-hot {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.mon-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.mon-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.mon-fill.is-cpu { background: linear-gradient(90deg, #6366f1, #818cf8); }
+.mon-fill.is-ram { background: linear-gradient(90deg, #3b82f6, #60a5fa); }
+.mon-fill.is-gpu { background: linear-gradient(90deg, #10b981, #34d399); }
+.mon-fill.is-vram { background: linear-gradient(90deg, #8b5cf6, #a78bfa); }

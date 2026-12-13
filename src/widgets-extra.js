@@ -2,9 +2,11 @@ const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
 
 const shelfRegistry = new Map();
 const pomoControllers = new Map();
+const monitorControllers = new Map();
 
 let shelfDragBound = false;
 let lastHoveredShelfId = null;
+let pomoStartBound = false;
 
 const DOC_EXTS = new Set([
   'pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'odt'
@@ -70,6 +72,9 @@ function deriveUrlTitle(target) {
 }
 
 export function normalizeExtraWidgetData(type, rawData, generateId) {
+  if (type === 'monitor') {
+    return {};
+  }
   if (type === 'shelf') {
     const items = Array.isArray(rawData?.items)
       ? rawData.items
@@ -689,8 +694,23 @@ function playPomodoroChime(ctrl) {
   });
 }
 
-export function renderPomodoroBody(bodyEl, widget, _state, helpers) {
+function bindGlobalPomodoroStart() {
+  if (pomoStartBound) return;
+  pomoStartBound = true;
+  window.addEventListener('slate:start-pomodoro', (e) => {
+    const spaceId = e.detail?.spaceId;
+    if (!spaceId) return;
+    for (const ctrl of pomoControllers.values()) {
+      if (ctrl.spaceId === spaceId && typeof ctrl.startFocus === 'function') {
+        ctrl.startFocus();
+      }
+    }
+  });
+}
+
+export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   cleanupWidgetResources(widget.id);
+  bindGlobalPomodoroStart();
 
   const getModeDurationSec = (modeId) => {
     const def = POMO_MODE_MAP.get(modeId) || POMO_MODES[0];
@@ -698,6 +718,7 @@ export function renderPomodoroBody(bodyEl, widget, _state, helpers) {
   };
 
   const ctrl = {
+    spaceId: state?.spaceId || '',
     intervalId: null,
     running: false,
     endTime: 0,
@@ -710,7 +731,8 @@ export function renderPomodoroBody(bodyEl, widget, _state, helpers) {
     lfoGain: null,
     modGain: null,
     masterGain: null,
-    activeNoiseType: 'off'
+    activeNoiseType: 'off',
+    startFocus: null
   };
   pomoControllers.set(widget.id, ctrl);
 
@@ -877,16 +899,7 @@ export function renderPomodoroBody(bodyEl, widget, _state, helpers) {
     syncUi();
   });
 
-  startBtn.addEventListener('click', () => {
-    if (ctrl.running) {
-      ctrl.remainingSec = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
-      ctrl.running = false;
-      stopInterval();
-      syncUi();
-      syncPomodoroNoise(ctrl, widget.data);
-      return;
-    }
-
+  const beginTimer = () => {
     if (ctrl.remainingSec <= 0) {
       ctrl.totalSec = getModeDurationSec(widget.data.mode);
       ctrl.remainingSec = ctrl.totalSec;
@@ -908,6 +921,27 @@ export function renderPomodoroBody(bodyEl, widget, _state, helpers) {
         syncUi();
       }
     }, 250);
+  };
+
+  ctrl.startFocus = () => {
+    if (widget.data.mode !== 'focus') {
+      switchMode('focus');
+    }
+    if (!ctrl.running) {
+      beginTimer();
+    }
+  };
+
+  startBtn.addEventListener('click', () => {
+    if (ctrl.running) {
+      ctrl.remainingSec = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
+      ctrl.running = false;
+      stopInterval();
+      syncUi();
+      syncPomodoroNoise(ctrl, widget.data);
+      return;
+    }
+    beginTimer();
   });
 
   resetBtn.addEventListener('click', () => {
@@ -940,11 +974,167 @@ export function renderPomodoroBody(bodyEl, widget, _state, helpers) {
   syncUi();
 }
 
+/* ==========================================================================
+ * В) Монитор ПК (CPU, RAM, GPU, температура, VRAM)
+ * ========================================================================== */
+
+function formatShortGpuName(name) {
+  return String(name || 'GPU')
+    .replace(/^NVIDIA\s+GeForce\s+/i, '')
+    .replace(/^AMD\s+Radeon\s+/i, '')
+    .trim();
+}
+
+function setTempBadge(el, temp) {
+  if (typeof temp !== 'number' || !Number.isFinite(temp)) {
+    el.hidden = true;
+    el.textContent = '';
+    el.classList.remove('is-cool', 'is-warm', 'is-hot');
+    return;
+  }
+  const rounded = Math.round(temp);
+  el.hidden = false;
+  el.textContent = `${rounded}°C`;
+  el.classList.remove('is-cool', 'is-warm', 'is-hot');
+  if (rounded >= 80) {
+    el.classList.add('is-hot');
+  } else if (rounded >= 65) {
+    el.classList.add('is-warm');
+  } else {
+    el.classList.add('is-cool');
+  }
+}
+
+function createMonitorRow(labelText, barClass) {
+  const row = document.createElement('div');
+  row.className = 'mon-row';
+
+  const head = document.createElement('div');
+  head.className = 'mon-head';
+
+  const label = document.createElement('span');
+  label.className = 'mon-label';
+  label.textContent = labelText;
+
+  const right = document.createElement('div');
+  right.className = 'mon-right';
+
+  const temp = document.createElement('span');
+  temp.className = 'mon-temp';
+  temp.hidden = true;
+
+  const val = document.createElement('span');
+  val.className = 'mon-val';
+  val.textContent = '—';
+
+  right.append(temp, val);
+  head.append(label, right);
+
+  const bar = document.createElement('div');
+  bar.className = 'mon-bar';
+  const fill = document.createElement('div');
+  fill.className = `mon-fill ${barClass}`;
+  bar.appendChild(fill);
+
+  row.append(head, bar);
+  return { row, label, temp, val, fill };
+}
+
+export function renderMonitorBody(bodyEl, widget, _state, helpers) {
+  cleanupWidgetResources(widget.id);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'mon-wrap';
+
+  const cpu = createMonitorRow('CPU', 'is-cpu');
+  const ram = createMonitorRow('RAM', 'is-ram');
+  const gpuSection = document.createElement('div');
+  gpuSection.className = 'mon-gpu-group';
+  const gpu = createMonitorRow('GPU', 'is-gpu');
+  const vram = createMonitorRow('VRAM', 'is-vram');
+  gpuSection.append(gpu.row, vram.row);
+  gpuSection.hidden = true;
+
+  wrap.append(cpu.row, ram.row, gpuSection);
+  bodyEl.appendChild(wrap);
+
+  let inFlight = false;
+  const pollStats = async () => {
+    if (inFlight || !bodyEl.isConnected) return;
+    if (document.visibilityState !== 'visible') return;
+    const view = bodyEl.closest('.workspace-view');
+    if (view && !view.classList.contains('active')) return;
+
+    inFlight = true;
+    try {
+      const stats = await helpers.invoke('get_system_stats');
+      if (!stats || typeof stats !== 'object' || !bodyEl.isConnected) return;
+
+      const cpuPct = Math.round(clamp(Number(stats.cpuUsage) || 0, 0, 100));
+      cpu.val.textContent = `${cpuPct}%`;
+      cpu.fill.style.width = `${cpuPct}%`;
+      setTempBadge(cpu.temp, stats.cpuTemp);
+
+      const ramUsed = Number(stats.ramUsedGb) || 0;
+      const ramTotal = Number(stats.ramTotalGb) || 0;
+      const ramPct = Math.round(clamp(Number(stats.ramPercent) || 0, 0, 100));
+      ram.val.textContent = `${ramUsed.toFixed(1)} / ${ramTotal.toFixed(1)} ГБ (${ramPct}%)`;
+      ram.fill.style.width = `${ramPct}%`;
+
+      const hasGpu = Boolean(stats.gpuName) || typeof stats.gpuUsage === 'number';
+      gpuSection.hidden = !hasGpu;
+      if (hasGpu) {
+        const shortName = formatShortGpuName(stats.gpuName);
+        gpu.label.textContent = shortName || 'GPU';
+        gpu.label.title = stats.gpuName || 'GPU';
+
+        if (typeof stats.gpuUsage === 'number') {
+          const gPct = Math.round(clamp(stats.gpuUsage, 0, 100));
+          gpu.val.textContent = `${gPct}%`;
+          gpu.fill.style.width = `${gPct}%`;
+        } else {
+          gpu.val.textContent = '—';
+          gpu.fill.style.width = '0%';
+        }
+        setTempBadge(gpu.temp, stats.gpuTemp);
+
+        const hasVram = typeof stats.vramUsedGb === 'number' && typeof stats.vramTotalGb === 'number' && stats.vramTotalGb > 0;
+        vram.row.hidden = !hasVram;
+        if (hasVram) {
+          const vPct = Math.round(clamp((stats.vramUsedGb / stats.vramTotalGb) * 100, 0, 100));
+          vram.val.textContent = `${stats.vramUsedGb.toFixed(1)} / ${stats.vramTotalGb.toFixed(1)} ГБ`;
+          vram.fill.style.width = `${vPct}%`;
+        }
+      }
+    } catch {
+      // ignore transient IPC error
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  const onWake = () => { pollStats(); };
+  const intervalId = setInterval(pollStats, 2000);
+  window.addEventListener('slate:workspace-changed', onWake);
+  document.addEventListener('visibilitychange', onWake);
+
+  monitorControllers.set(widget.id, { intervalId, onWake });
+  pollStats();
+}
+
 export function cleanupWidgetResources(widgetId) {
   if (!widgetId) return;
   shelfRegistry.delete(widgetId);
   if (lastHoveredShelfId === widgetId) {
     lastHoveredShelfId = null;
+  }
+
+  const mon = monitorControllers.get(widgetId);
+  if (mon) {
+    clearInterval(mon.intervalId);
+    window.removeEventListener('slate:workspace-changed', mon.onWake);
+    document.removeEventListener('visibilitychange', mon.onWake);
+    monitorControllers.delete(widgetId);
   }
 
   const ctrl = pomoControllers.get(widgetId);

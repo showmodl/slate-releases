@@ -2,6 +2,7 @@ import {
   normalizeExtraWidgetData,
   renderShelfBody,
   renderPomodoroBody,
+  renderMonitorBody,
   cleanupWidgetResources
 } from './widgets-extra.js';
 
@@ -15,6 +16,7 @@ const DEFAULT_ROW_SPAN = 5;
 const DEFAULT_COL_SPAN = 4;
 
 const STORAGE_PREFIX = 'slate_workspace_';
+const ROUTINE_PREFIX = 'slate_routine_';
 const AI_PORT_KEY = 'slate_local_ai_port';
 const DEFAULT_AI_PORT = '1234';
 const WEBPANEL_PREFIX = 'webpanel_';
@@ -28,7 +30,8 @@ const WIDGET_META = {
   ai: { title: 'Панель ИИ', colSpan: 6, rowSpan: DEFAULT_ROW_SPAN },
   webclip: { title: 'Веб-блок', colSpan: 5, rowSpan: DEFAULT_ROW_SPAN },
   shelf: { title: 'Полка', colSpan: 4, rowSpan: 4 },
-  pomodoro: { title: 'Pomodoro', colSpan: 4, rowSpan: 4 }
+  pomodoro: { title: 'Pomodoro', colSpan: 4, rowSpan: 4 },
+  monitor: { title: 'Монитор ПК', colSpan: 4, rowSpan: 3 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -58,6 +61,7 @@ const createdPanels = new Set();
 const lastRefreshAt = new Map();
 
 let isLayoutDragging = false;
+let isRoutineModalOpen = false;
 let syncRafId = null;
 let panelIpcChain = Promise.resolve();
 let clipperEventsBound = false;
@@ -166,7 +170,7 @@ function syncAllWebPanels() {
 
   for (const state of spaces.values()) {
     const isSpaceActive = Boolean(state.container.closest('.workspace-view')?.classList.contains('active'));
-    const canShow = isSpaceActive && isPageVisible && !isLayoutDragging;
+    const canShow = isSpaceActive && isPageVisible && !isLayoutDragging && !isRoutineModalOpen;
 
     for (const widget of state.widgets) {
       let url = null;
@@ -354,7 +358,7 @@ function normalizeWidgetData(type, rawData) {
     const hasChanges = Boolean(rawData?.hasChanges);
     return { url, selector, actions, darkMode, locked, refreshMin, lastHash, hasChanges };
   }
-  if (type === 'shelf' || type === 'pomodoro') {
+  if (type === 'shelf' || type === 'pomodoro' || type === 'monitor') {
     return normalizeExtraWidgetData(type, rawData, generateId);
   }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
@@ -672,6 +676,7 @@ function renderChecklistBody(bodyEl, widget, state) {
   };
 
   widget.data.items.forEach(appendItemRow);
+  state.checklistAppendMap?.set(widget.id, appendItemRow);
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1252,6 +1257,8 @@ function createWidgetCard(widget, state) {
     renderShelfBody(bodyEl, widget, state, extraHelpers);
   } else if (widget.type === 'pomodoro') {
     renderPomodoroBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'monitor') {
+    renderMonitorBody(bodyEl, widget, state, extraHelpers);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -1329,6 +1336,7 @@ function createWidgetCard(widget, state) {
     state.webHostMap?.delete(widget.id);
     state.changeDotMap?.delete(widget.id);
     state.webClipUiMap?.delete(widget.id);
+    state.checklistAppendMap?.delete(widget.id);
     cardEl.remove();
     syncEmptyHint(state);
     saveWidgets(state.spaceId, state.widgets);
@@ -1447,6 +1455,340 @@ function addWidget(spaceId, type) {
   saveWidgets(spaceId, state.widgets);
   cardEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   dispatchLayoutEvent('slate:layout-changed', { spaceId });
+  return widget;
+}
+
+function loadRoutineConfig(spaceId) {
+  const empty = { targets: [], closeOtherWebPanels: false, startPomodoro: false };
+  try {
+    const raw = localStorage.getItem(ROUTINE_PREFIX + spaceId);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    const targets = Array.isArray(parsed?.targets)
+      ? parsed.targets
+          .filter((t) => t && typeof t.path === 'string' && t.path.trim())
+          .map((t) => ({
+            id: typeof t.id === 'string' && t.id ? t.id : generateId(),
+            path: t.path.trim(),
+            name: String(t.name || t.path).trim() || t.path.trim()
+          }))
+      : [];
+    return {
+      targets,
+      closeOtherWebPanels: Boolean(parsed?.closeOtherWebPanels),
+      startPomodoro: Boolean(parsed?.startPomodoro)
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function saveRoutineConfig(spaceId, cfg) {
+  try {
+    localStorage.setItem(ROUTINE_PREFIX + spaceId, JSON.stringify(cfg));
+  } catch (err) {
+    console.warn('Slate: не удалось сохранить сценарий запуска:', err);
+  }
+}
+
+function normalizeRoutineTargetInput(raw) {
+  const trimmed = String(raw ?? '').trim().replace(/^"+|"+$/g, '').trim();
+  if (!trimmed) return '';
+  if (
+    /^[a-zA-Z]:([\\/]|$)/.test(trimmed) ||
+    trimmed.startsWith('\\\\') ||
+    trimmed.startsWith('/') ||
+    /^\.\.?[\\/]/.test(trimmed) ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
+function deriveRoutineTargetName(target) {
+  if (/^https?:\/\//i.test(target)) {
+    try {
+      return new URL(target).hostname.replace(/^www\./i, '') || target;
+    } catch {
+      return target;
+    }
+  }
+  const parts = target.split(/[\\/]+/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : target;
+}
+
+function openRoutineModal(spaceId) {
+  document.querySelector('.routine-modal-backdrop')?.remove();
+
+  isRoutineModalOpen = true;
+  hideAllWebPanels();
+
+  const cfg = loadRoutineConfig(spaceId);
+  const invoke = (cmd, args = {}) => {
+    const fn = window.__TAURI__?.core?.invoke;
+    return typeof fn === 'function' ? Promise.resolve(fn(cmd, args)) : Promise.resolve(null);
+  };
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'routine-modal-backdrop';
+
+  const modal = document.createElement('div');
+  modal.className = 'routine-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+
+  const header = document.createElement('div');
+  header.className = 'routine-modal-header';
+  const title = document.createElement('span');
+  title.className = 'routine-modal-title';
+  title.textContent = 'Настройка сценария «▶ Сессия»';
+  const closeX = document.createElement('button');
+  closeX.type = 'button';
+  closeX.className = 'widget-ctrl-btn';
+  closeX.textContent = '✕';
+  header.append(title, closeX);
+
+  const addBar = document.createElement('div');
+  addBar.className = 'routine-add-bar';
+  const addFileBtn = document.createElement('button');
+  addFileBtn.type = 'button';
+  addFileBtn.className = 'shelf-action-btn';
+  addFileBtn.textContent = '+ Файл';
+  const addFolderBtn = document.createElement('button');
+  addFolderBtn.type = 'button';
+  addFolderBtn.className = 'shelf-action-btn';
+  addFolderBtn.textContent = '+ Папка';
+  addBar.append(addFileBtn, addFolderBtn);
+
+  const linkRow = document.createElement('form');
+  linkRow.className = 'routine-link-row';
+  const linkInput = document.createElement('input');
+  linkInput.type = 'text';
+  linkInput.className = 'shelf-link-input';
+  linkInput.placeholder = '+ Ссылка (github.com) или путь (Enter)';
+  const linkBtn = document.createElement('button');
+  linkBtn.type = 'submit';
+  linkBtn.className = 'shelf-link-submit';
+  linkBtn.textContent = 'Добавить';
+  linkRow.append(linkInput, linkBtn);
+
+  const listEl = document.createElement('ul');
+  listEl.className = 'routine-target-list';
+
+  const renderTargets = () => {
+    listEl.replaceChildren();
+    if (cfg.targets.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'routine-target-empty';
+      empty.textContent = 'Пока нет программ, папок или ссылок';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of cfg.targets) {
+      const li = document.createElement('li');
+      li.className = 'routine-target-item';
+      li.title = item.path;
+
+      const icon = document.createElement('span');
+      icon.textContent = /^https?:\/\//i.test(item.path) ? '🌐' : '📎';
+
+      const name = document.createElement('span');
+      name.className = 'routine-target-name';
+      name.textContent = item.name;
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'shelf-item-btn is-del';
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', () => {
+        cfg.targets = cfg.targets.filter((x) => x.id !== item.id);
+        saveRoutineConfig(spaceId, cfg);
+        renderTargets();
+      });
+
+      li.append(icon, name, delBtn);
+      listEl.appendChild(li);
+    }
+  };
+
+  const appendPaths = async (rawList) => {
+    const existing = new Set(cfg.targets.map((t) => t.path.toLowerCase()));
+    const existingIds = new Set(cfg.targets.map((t) => t.id));
+    let added = false;
+
+    for (const raw of rawList) {
+      const target = normalizeRoutineTargetInput(raw);
+      if (!target || existing.has(target.toLowerCase())) continue;
+      existing.add(target.toLowerCase());
+
+      let name = deriveRoutineTargetName(target);
+      if (!/^https?:\/\//i.test(target)) {
+        try {
+          const meta = await invoke('get_path_meta', { path: target });
+          if (meta && typeof meta.name === 'string' && meta.name.trim()) {
+            name = meta.name.trim();
+          }
+        } catch {
+          // keep derived name
+        }
+      }
+      const id = generateId(existingIds);
+      existingIds.add(id);
+      cfg.targets.push({ id, path: target, name });
+      added = true;
+    }
+
+    if (added) {
+      saveRoutineConfig(spaceId, cfg);
+      renderTargets();
+    }
+  };
+
+  addFileBtn.addEventListener('click', async () => {
+    try {
+      const files = await invoke('pick_local_files');
+      if (Array.isArray(files) && files.length > 0) await appendPaths(files);
+    } catch (err) {
+      console.warn('Slate routine pick_local_files:', err);
+    }
+  });
+
+  addFolderBtn.addEventListener('click', async () => {
+    try {
+      const folder = await invoke('pick_local_folder');
+      if (typeof folder === 'string' && folder.trim()) await appendPaths([folder]);
+    } catch (err) {
+      console.warn('Slate routine pick_local_folder:', err);
+    }
+  });
+
+  linkRow.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = linkInput.value.trim();
+    if (!val) return;
+    linkInput.value = '';
+    await appendPaths([val]);
+  });
+
+  const makeCheck = (checked, text, onChange) => {
+    const label = document.createElement('label');
+    label.className = 'routine-check-row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = checked;
+    cb.addEventListener('change', () => onChange(cb.checked));
+    const span = document.createElement('span');
+    span.textContent = text;
+    label.append(cb, span);
+    return label;
+  };
+
+  const optClose = makeCheck(
+    cfg.closeOtherWebPanels,
+    'Выгрузить фоновые веб-панели других вкладок (освободить ОЗУ)',
+    (val) => {
+      cfg.closeOtherWebPanels = val;
+      saveRoutineConfig(spaceId, cfg);
+    }
+  );
+
+  const optPomo = makeCheck(
+    cfg.startPomodoro,
+    'Запустить таймер Pomodoro на этой вкладке',
+    (val) => {
+      cfg.startPomodoro = val;
+      saveRoutineConfig(spaceId, cfg);
+    }
+  );
+
+  const footer = document.createElement('div');
+  footer.className = 'routine-modal-footer';
+  const doneBtn = document.createElement('button');
+  doneBtn.type = 'button';
+  doneBtn.className = 'routine-done-btn';
+  doneBtn.textContent = 'Готово';
+  footer.appendChild(doneBtn);
+
+  modal.append(header, addBar, linkRow, listEl, optClose, optPomo, footer);
+  backdrop.appendChild(modal);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => {
+    if (!backdrop.isConnected) return;
+    window.removeEventListener('keydown', onEsc, true);
+    backdrop.remove();
+    isRoutineModalOpen = false;
+    scheduleWebPanelsSync();
+  };
+
+  const onEsc = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeModal();
+    }
+  };
+
+  window.addEventListener('keydown', onEsc, true);
+  closeX.addEventListener('click', closeModal);
+  doneBtn.addEventListener('click', closeModal);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+
+  renderTargets();
+}
+
+async function executeSpaceRoutine(spaceId, runBtn) {
+  const cfg = loadRoutineConfig(spaceId);
+  if (cfg.targets.length === 0 && !cfg.closeOtherWebPanels && !cfg.startPomodoro) {
+    openRoutineModal(spaceId);
+    return;
+  }
+
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (cfg.targets.length > 0 && typeof invoke === 'function') {
+    try {
+      await invoke('run_workspace_routine', { targets: cfg.targets.map((t) => t.path) });
+    } catch (err) {
+      console.warn('Slate: ошибка запуска сценария:', err);
+    }
+  }
+
+  if (cfg.closeOtherWebPanels) {
+    const state = spaces.get(spaceId);
+    const keepIds = state
+      ? state.widgets
+          .filter((w) => w.type === 'ai' || w.type === 'webclip')
+          .map((w) => getWebPanelId(w.id))
+      : [];
+    const keepSet = new Set(keepIds);
+    for (const id of Array.from(createdPanels)) {
+      if (!keepSet.has(id)) {
+        createdPanels.delete(id);
+        panelCache.delete(id);
+      }
+    }
+    queuePanelInvoke('close_web_panels_except', { keepIds });
+  }
+
+  if (cfg.startPomodoro) {
+    window.dispatchEvent(new CustomEvent('slate:start-pomodoro', { detail: { spaceId } }));
+  }
+
+  if (runBtn) {
+    const prevText = runBtn.dataset.baseLabel || '▶ Сессия';
+    runBtn.dataset.baseLabel = prevText;
+    runBtn.textContent = '✓ Запущено';
+    runBtn.classList.add('is-launched');
+    clearTimeout(runBtn._resetTimer);
+    runBtn._resetTimer = setTimeout(() => {
+      runBtn.textContent = prevText;
+      runBtn.classList.remove('is-launched');
+    }, 1500);
+  }
 }
 
 export function initWorkspaceGrid(spaceId) {
@@ -1475,7 +1817,8 @@ export function initWorkspaceGrid(spaceId) {
     { type: 'ai', label: '+ Панель ИИ' },
     { type: 'webclip', label: '+ Веб-блок' },
     { type: 'shelf', label: '+ Полка' },
-    { type: 'pomodoro', label: '+ Pomodoro' }
+    { type: 'pomodoro', label: '+ Pomodoro' },
+    { type: 'monitor', label: '+ Монитор' }
   ];
   for (const def of defs) {
     const btn = document.createElement('button');
@@ -1485,6 +1828,27 @@ export function initWorkspaceGrid(spaceId) {
     btn.addEventListener('click', () => addWidget(spaceId, def.type));
     toolbar.appendChild(btn);
   }
+
+  const routineGroup = document.createElement('div');
+  routineGroup.className = 'grid-routine-group';
+
+  const runRoutineBtn = document.createElement('button');
+  runRoutineBtn.type = 'button';
+  runRoutineBtn.className = 'grid-routine-run-btn';
+  runRoutineBtn.title = 'Запустить рабочий сценарий вкладки';
+  runRoutineBtn.textContent = '▶ Сессия';
+  runRoutineBtn.addEventListener('click', () => executeSpaceRoutine(spaceId, runRoutineBtn));
+
+  const cfgRoutineBtn = document.createElement('button');
+  cfgRoutineBtn.type = 'button';
+  cfgRoutineBtn.className = 'grid-routine-cfg-btn';
+  cfgRoutineBtn.title = 'Настроить сценарий запуска';
+  cfgRoutineBtn.setAttribute('aria-label', 'Настроить сценарий запуска');
+  cfgRoutineBtn.textContent = '⚙';
+  cfgRoutineBtn.addEventListener('click', () => openRoutineModal(spaceId));
+
+  routineGroup.append(runRoutineBtn, cfgRoutineBtn);
+  toolbar.appendChild(routineGroup);
 
   const grid = document.createElement('div');
   grid.className = 'modular-grid';
@@ -1501,6 +1865,7 @@ export function initWorkspaceGrid(spaceId) {
     webHostMap: new Map(),
     changeDotMap: new Map(),
     webClipUiMap: new Map(),
+    checklistAppendMap: new Map(),
     resizeObserver: null
   };
   spaces.set(spaceId, state);
@@ -1590,6 +1955,40 @@ function bindClipperEvents() {
       saveWidgets(state.spaceId, state.widgets);
     }
   });
+
+  listen('slate:quick-capture', (event) => {
+    const payload = event?.payload;
+    const text = typeof payload?.text === 'string' ? payload.text.trim() : '';
+    if (!text) return;
+
+    const state = spaces.get(payload.spaceId) || spaces.get('study') || spaces.values().next().value;
+    if (!state) return;
+
+    const targetType = payload.targetType === 'checklist' ? 'checklist' : 'note';
+    let widget = state.widgets.find((w) => w.type === targetType);
+    if (!widget) {
+      widget = addWidget(state.spaceId, targetType);
+    }
+    if (!widget) return;
+
+    if (targetType === 'note') {
+      const now = new Date();
+      const stamp = `[${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}] `;
+      const prev = typeof widget.data.text === 'string' ? widget.data.text : '';
+      const nextText = prev ? `${prev.replace(/\s+$/, '')}\n${stamp}${text}` : `${stamp}${text}`;
+      widget.data.text = nextText;
+      const cardEl = state.cardMap.get(widget.id);
+      const textarea = cardEl?.querySelector('.note-textarea');
+      if (textarea) textarea.value = nextText;
+      saveWidgets(state.spaceId, state.widgets);
+    } else {
+      const existingIds = new Set(widget.data.items.map((x) => x.id));
+      const item = { id: generateId(existingIds), text, done: false };
+      widget.data.items.push(item);
+      state.checklistAppendMap?.get(widget.id)?.(item);
+      saveWidgets(state.spaceId, state.widgets);
+    }
+  });
 }
 
 function startAutoRefreshLoop() {
@@ -1627,6 +2026,13 @@ window.addEventListener('slate:workspace-changed', () => {
 
 window.addEventListener('slate:workspace-removed', (e) => {
   const spaceId = e.detail?.spaceId;
+  if (spaceId) {
+    try {
+      localStorage.removeItem(ROUTINE_PREFIX + spaceId);
+    } catch {
+      // ignore storage failure
+    }
+  }
   const state = spaceId ? spaces.get(spaceId) : null;
   if (state) {
     for (const widget of state.widgets) {

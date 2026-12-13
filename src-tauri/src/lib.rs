@@ -75,9 +75,30 @@ fn get_path_meta(path: String) -> Result<serde_json::Value, String> {
     build_path_meta(&path)
 }
 
+pub async fn run_on_sta_thread<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel::<T>();
+    std::thread::Builder::new()
+        .name("slate-sta-dialog".to_string())
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|e| format!("Не удалось создать STA-поток диалога: {e}"))?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|e| format!("Диалог завершился без ответа: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn pick_local_files() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    run_on_sta_thread(|| {
         rfd::FileDialog::new()
             .pick_files()
             .unwrap_or_default()
@@ -86,18 +107,16 @@ async fn pick_local_files() -> Result<Vec<String>, String> {
             .collect()
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn pick_local_folder() -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    run_on_sta_thread(|| {
         rfd::FileDialog::new()
             .pick_folder()
             .map(|p| p.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 // tauri::Window, not WebviewWindow: once a child web panel exists the main window

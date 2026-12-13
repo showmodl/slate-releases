@@ -39,7 +39,7 @@ function initGames() {
     const fallbackHidden = game.cover_url ? ' style="display:none"' : '';
 
     return `
-      <div class="game-card" data-launch-uri="${escapeHtml(game.launch_uri)}">
+      <div class="game-card" data-launch-uri="${escapeHtml(game.launch_uri)}" data-exe-path="${escapeHtml(game.exe_path || '')}">
         <div class="game-cover">
           ${cover}
           <div class="game-cover-fallback"${fallbackHidden}>${firstLetter}</div>
@@ -94,11 +94,12 @@ function initGames() {
     btn.textContent = 'Запуск...';
 
     try {
-      await invoke('launch_game', { uri });
+      await invoke('launch_game', { uri, exePath: card.dataset.exePath || null });
       setTimeout(() => {
         btn.textContent = originalText;
       }, 2000);
     } catch (error) {
+      console.error('Slate: ошибка запуска игры:', error);
       btn.textContent = originalText;
     }
   });

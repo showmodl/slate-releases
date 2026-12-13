@@ -38,8 +38,8 @@ mod win_impl {
     };
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
-        STGM_READ,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_MULTITHREADED, STGM_READ,
     };
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
@@ -69,12 +69,28 @@ mod win_impl {
         }
     }
 
-    pub(super) fn ensure_com() -> Result<(), String> {
-        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        if hr.is_ok() || hr == RPC_E_CHANGED_MODE {
-            Ok(())
-        } else {
-            Err(format!("CoInitializeEx failed: {hr:?}"))
+    pub(super) struct ComGuard(bool);
+
+    impl ComGuard {
+        pub(super) fn init() -> Result<Self, String> {
+            let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            if hr.is_ok() {
+                Ok(Self(true))
+            } else if hr == RPC_E_CHANGED_MODE {
+                Ok(Self(false))
+            } else {
+                Err(format!("CoInitializeEx failed: {hr:?}"))
+            }
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
         }
     }
 
@@ -167,7 +183,7 @@ mod win_impl {
     }
 
     pub fn collect_media_state() -> Result<MediaState, String> {
-        ensure_com()?;
+        let _com = ComGuard::init()?;
         let (has_session, title, artist, is_playing) = read_smtc_info();
         let (volume, muted, output_device) = read_audio_summary();
         Ok(MediaState {
@@ -182,7 +198,7 @@ mod win_impl {
     }
 
     pub fn run_media_control(action: &str) -> Result<(), String> {
-        ensure_com()?;
+        let _com = ComGuard::init()?;
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
             .map_err(|e| e.to_string())?
             .get()
@@ -204,7 +220,7 @@ mod win_impl {
     }
 
     pub fn apply_system_volume(level: u32) -> Result<u32, String> {
-        ensure_com()?;
+        let _com = ComGuard::init()?;
         let clamped = level.min(100);
         let (_device, volume) = default_endpoint_volume()?;
         let scalar = (clamped as f32) / 100.0;
@@ -221,7 +237,7 @@ mod win_impl {
     }
 
     pub fn flip_system_mute() -> Result<bool, String> {
-        ensure_com()?;
+        let _com = ComGuard::init()?;
         let (_device, volume) = default_endpoint_volume()?;
         let next = !unsafe { volume.GetMute() }
             .map(BOOL::as_bool)
@@ -232,7 +248,7 @@ mod win_impl {
     }
 
     pub fn collect_audio_outputs() -> Result<Vec<AudioOutputDevice>, String> {
-        ensure_com()?;
+        let _com = ComGuard::init()?;
         let enumerator = get_enumerator()?;
         let default_id = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
             .ok()
@@ -267,7 +283,7 @@ mod win_impl {
         if trimmed.is_empty() {
             return Err("Empty audio device id".to_string());
         }
-        ensure_com()?;
+        let _com = ComGuard::init()?;
 
         let unknown: IUnknown = unsafe { CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL) }
             .map_err(|e| format!("IPolicyConfig unavailable: {e}"))?;
@@ -385,7 +401,7 @@ pub async fn set_audio_output(device_id: String) -> Result<(), String> {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::win_impl::{ensure_com, read_audio_summary, IPolicyConfigVtbl};
+    use super::win_impl::{read_audio_summary, ComGuard, IPolicyConfigVtbl};
 
     #[test]
     fn policy_config_vtable_slot_13_matches() {
@@ -397,7 +413,7 @@ mod tests {
 
     #[test]
     fn audio_summary_does_not_panic() {
-        let _ = ensure_com();
+        let _com = ComGuard::init().expect("COM init");
         let (vol, _muted, _name) = read_audio_summary();
         assert!(vol <= 100);
     }

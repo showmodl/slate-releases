@@ -449,24 +449,32 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   };
 
   pickFileBtn.addEventListener('click', async () => {
+    if (pickFileBtn.disabled) return;
+    pickFileBtn.disabled = true;
     try {
       const picked = await helpers.invoke('pick_local_files');
       if (Array.isArray(picked) && picked.length > 0) {
         await addLocalPaths(picked);
       }
     } catch (err) {
-      console.warn('Slate: диалог выбора файлов завершился с ошибкой:', err);
+      console.error('Slate: диалог выбора файлов завершился с ошибкой:', err);
+    } finally {
+      pickFileBtn.disabled = false;
     }
   });
 
   pickFolderBtn.addEventListener('click', async () => {
+    if (pickFolderBtn.disabled) return;
+    pickFolderBtn.disabled = true;
     try {
       const folder = await helpers.invoke('pick_local_folder');
       if (typeof folder === 'string' && folder.trim()) {
         await addLocalPaths([folder]);
       }
     } catch (err) {
-      console.warn('Slate: диалог выбора папки завершился с ошибкой:', err);
+      console.error('Slate: диалог выбора папки завершился с ошибкой:', err);
+    } finally {
+      pickFolderBtn.disabled = false;
     }
   });
 

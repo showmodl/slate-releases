@@ -1647,20 +1647,28 @@ function openRoutineModal(spaceId) {
   };
 
   addFileBtn.addEventListener('click', async () => {
+    if (addFileBtn.disabled) return;
+    addFileBtn.disabled = true;
     try {
       const files = await invoke('pick_local_files');
       if (Array.isArray(files) && files.length > 0) await appendPaths(files);
     } catch (err) {
-      console.warn('Slate routine pick_local_files:', err);
+      console.error('Slate routine pick_local_files:', err);
+    } finally {
+      addFileBtn.disabled = false;
     }
   });
 
   addFolderBtn.addEventListener('click', async () => {
+    if (addFolderBtn.disabled) return;
+    addFolderBtn.disabled = true;
     try {
       const folder = await invoke('pick_local_folder');
       if (typeof folder === 'string' && folder.trim()) await appendPaths([folder]);
     } catch (err) {
-      console.warn('Slate routine pick_local_folder:', err);
+      console.error('Slate routine pick_local_folder:', err);
+    } finally {
+      addFolderBtn.disabled = false;
     }
   });
 

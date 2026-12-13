@@ -27,16 +27,27 @@
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.05);
+  box-shadow: var(--specular-top, inset 0 1px 0 rgba(255, 255, 255, 0.06));
   color: #e5e7eb;
   font-size: 13px;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background 150ms var(--ease-out-expo, ease), border-color 150ms var(--ease-out-expo, ease), color 150ms var(--ease-out-expo, ease), transform 150ms var(--ease-out-expo, ease);
 }
 
 .grid-add-btn:hover {
   background: rgba(99, 102, 241, 0.25);
   border-color: rgba(99, 102, 241, 0.5);
   color: #fff;
+}
+
+.grid-add-btn:active,
+.widget-ctrl-btn:active,
+.grid-routine-run-btn:active,
+.grid-routine-cfg-btn:active,
+.shelf-action-btn:active,
+.pomo-btn:active,
+.routine-done-btn:active {
+  transform: scale(0.95);
 }
 
 .modular-grid {
@@ -75,17 +86,34 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
-  background: rgba(22, 25, 34, 0.9);
+  background: var(--surface-card, rgba(20, 23, 32, 0.88));
+  backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--specular-top, inset 0 1px 0 rgba(255, 255, 255, 0.06)), 0 8px 24px rgba(0, 0, 0, 0.35);
   position: relative;
   min-width: 0;
   min-height: 0;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 220ms var(--ease-out-expo, ease), box-shadow 220ms var(--ease-out-expo, ease);
 }
 
 .widget-card:hover {
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow: var(--specular-top, inset 0 1px 0 rgba(255, 255, 255, 0.08)), 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+
+.widget-card.is-entering {
+  animation: widgetEnter 260ms var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes widgetEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .widget-card.is-dragging,
@@ -240,10 +268,17 @@
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.05);
   font-size: 13px;
+  animation: itemSlideIn 180ms var(--ease-out-expo, ease) both;
 }
 .todo-item input[type="checkbox"] { accent-color: #6366f1; cursor: pointer; flex-shrink: 0; }
-.todo-text { flex: 1; color: #e5e7eb; word-break: break-word; user-select: text; }
-.todo-item.done .todo-text { text-decoration: line-through; color: #6b7280; }
+.todo-text {
+  flex: 1;
+  color: #e5e7eb;
+  word-break: break-word;
+  user-select: text;
+  transition: color 200ms var(--ease-out-expo, ease), opacity 200ms var(--ease-out-expo, ease);
+}
+.todo-item.done .todo-text { text-decoration: line-through; color: #6b7280; opacity: 0.78; }
 .todo-del-btn { background: transparent; border: none; color: #6b7280; font-size: 16px; cursor: pointer; padding: 0 4px; transition: color 0.15s ease; }
 .todo-del-btn:hover { color: #f87171; }
 
@@ -369,6 +404,29 @@
   border-radius: 14px;
   pointer-events: none;
   z-index: 5;
+  animation: dropPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes dropPulse {
+  0%, 100% {
+    border-color: rgba(99, 102, 241, 0.65);
+    background: rgba(99, 102, 241, 0.1);
+  }
+  50% {
+    border-color: rgba(129, 140, 248, 0.95);
+    background: rgba(99, 102, 241, 0.17);
+  }
+}
+
+@keyframes itemSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* Грани и углы изменения размера внутри карточки */
@@ -697,7 +755,8 @@ body.slate-resizing {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.06);
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  animation: itemSlideIn 180ms var(--ease-out-expo, ease) both;
+  transition: background 150ms var(--ease-out-expo, ease), border-color 150ms var(--ease-out-expo, ease);
 }
 
 .shelf-item:hover {
@@ -841,7 +900,7 @@ body.slate-resizing {
   height: 100%;
   width: 0%;
   background: linear-gradient(90deg, #6366f1, #818cf8);
-  transition: width 0.25s linear;
+  transition: width 450ms var(--ease-out-expo, ease);
 }
 
 .pomo-controls {
@@ -983,11 +1042,12 @@ body.slate-resizing {
   inset: 0;
   z-index: 300;
   background: rgba(8, 10, 15, 0.72);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
+  animation: modalBackdropIn 200ms var(--ease-out-expo, ease) both;
 }
 
 .routine-modal {
@@ -998,9 +1058,52 @@ body.slate-resizing {
   gap: 12px;
   padding: 16px;
   border-radius: 16px;
-  background: #141720;
+  background: rgba(20, 23, 32, 0.94);
+  backdrop-filter: blur(18px);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--specular-top, inset 0 1px 0 rgba(255, 255, 255, 0.08)), 0 22px 48px rgba(0, 0, 0, 0.62);
+  animation: modalCardIn 220ms var(--ease-out-expo, ease) both;
+}
+
+.routine-modal-backdrop.is-closing {
+  animation: modalBackdropOut 160ms var(--ease-out-expo, ease) forwards;
+  pointer-events: none;
+}
+
+.routine-modal-backdrop.is-closing .routine-modal {
+  animation: modalCardOut 160ms var(--ease-out-expo, ease) forwards;
+}
+
+@keyframes modalBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalBackdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes modalCardOut {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
 }
 
 .routine-modal-header {
@@ -1196,7 +1299,7 @@ body.slate-resizing {
   height: 100%;
   width: 0%;
   border-radius: 999px;
-  transition: width 0.35s ease;
+  transition: width 450ms var(--ease-out-expo, ease);
 }
 
 .mon-fill.is-cpu { background: linear-gradient(90deg, #6366f1, #818cf8); }

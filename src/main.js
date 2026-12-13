@@ -222,10 +222,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const input = document.createElement('input');
     input.type = 'text';
     input.id = 'new-space-input';
+    input.className = 'dock-new-space-input';
     input.placeholder = 'Название...';
     input.maxLength = 16;
-    input.style.cssText =
-      'width: 110px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.25); background: rgba(255,255,255,0.08); color: #fff; font-size: 13px; outline: none;';
 
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {

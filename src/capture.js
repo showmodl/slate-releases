@@ -7,6 +7,7 @@ const BASE_SPACES = [
 ];
 
 document.addEventListener('DOMContentLoaded', () => {
+  const shell = document.querySelector('.capture-shell');
   const typeBtns = Array.from(document.querySelectorAll('.capture-type-btn'));
   const spaceSelect = document.getElementById('capture-space');
   const input = document.getElementById('capture-input');
@@ -76,11 +77,16 @@ document.addEventListener('DOMContentLoaded', () => {
     spaceSelect.value = exists ? prevValue : 'study';
   };
 
-  const prepareForInput = (clearText) => {
+  const prepareForInput = (clearText, replayAnim = false) => {
     const prefs = loadPrefs();
     setActiveType(prefs.targetType);
     populateSpaces(prefs.spaceId);
     if (clearText) input.value = '';
+    if (replayAnim && shell) {
+      shell.classList.remove('is-entering');
+      void shell.offsetWidth;
+      shell.classList.add('is-entering');
+    }
     requestAnimationFrame(() => input.focus());
   };
 
@@ -142,7 +148,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen === 'function') {
     listen('slate:capture-open', () => {
-      prepareForInput(true);
+      prepareForInput(true, true);
     });
   }
 });

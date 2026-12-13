@@ -1,5 +1,20 @@
 @import "./workspace.css";
 
+:root {
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --dur-fast: 150ms;
+  --dur-mid: 240ms;
+  --dur-slow: 340ms;
+  --surface-card: rgba(20, 23, 32, 0.88);
+  --surface-elevated: rgba(26, 30, 42, 0.9);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.16);
+  --accent: #6366f1;
+  --accent-soft: rgba(99, 102, 241, 0.22);
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -9,7 +24,7 @@
 body, html {
   height: 100vh;
   overflow: hidden;
-  background: #0c0d10;
+  background: #0b0d12;
   color: #e5e7eb;
   font-family: "Segoe UI", Inter, sans-serif;
   user-select: none;
@@ -20,7 +35,10 @@ body, html {
   flex-direction: column;
   height: 100vh;
   width: 100vw;
-  background: radial-gradient(circle at top center, #151821 0%, #0c0d10 65%);
+  background:
+    radial-gradient(ellipse 80% 48% at 50% -10%, rgba(99, 102, 241, 0.1) 0%, transparent 65%),
+    radial-gradient(circle at 20% 85%, rgba(59, 130, 246, 0.05) 0%, transparent 48%),
+    linear-gradient(180deg, #10131c 0%, #0b0d12 100%);
 }
 
 /* ---------- Top bar ---------- */
@@ -32,16 +50,25 @@ body, html {
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(15, 17, 23, 0.8);
+  background: rgba(15, 17, 24, 0.78);
   backdrop-filter: blur(16px);
+  box-shadow: var(--specular-top);
   flex-shrink: 0;
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
   font-weight: 700;
   letter-spacing: 0.14em;
   font-size: 13px;
   color: #f3f4f6;
+}
+
+.brand-logo {
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 8px rgba(99, 102, 241, 0.35));
 }
 
 .music-bar {
@@ -51,12 +78,14 @@ body, html {
   padding: 5px 14px 5px 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: border-color 0.2s;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--specular-top);
+  transition: border-color var(--dur-mid) var(--ease-out-expo), background var(--dur-mid) var(--ease-out-expo);
 }
 
 .music-bar:hover {
-  border-color: rgba(255, 255, 255, 0.16);
+  border-color: var(--border-hover);
+  background: rgba(255, 255, 255, 0.055);
 }
 
 .track-cover {
@@ -109,12 +138,20 @@ body, html {
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  transition: background 0.15s, color 0.15s;
+  transition: background var(--dur-fast) var(--ease-out-expo), color var(--dur-fast) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo);
 }
 
 .track-controls button:hover {
   background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
+}
+
+.track-controls button:active,
+#btn-mute:active,
+.audio-device-btn:active,
+#btn-island:active,
+#btn-plugins:active {
+  transform: scale(0.94);
 }
 
 .track-cover.is-playing {
@@ -144,7 +181,7 @@ body, html {
   justify-content: center;
   gap: 4px;
   font-size: 12px;
-  transition: background 0.15s, color 0.15s;
+  transition: background var(--dur-fast) var(--ease-out-expo), color var(--dur-fast) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo);
 }
 
 #btn-mute:hover,
@@ -164,8 +201,15 @@ body, html {
 
 #top-volume {
   width: 68px;
-  accent-color: #6366f1;
+  accent-color: var(--accent);
   cursor: pointer;
+  opacity: 0.86;
+  transition: opacity var(--dur-fast) ease, filter var(--dur-fast) ease;
+}
+
+#top-volume:hover {
+  opacity: 1;
+  filter: drop-shadow(0 0 6px rgba(99, 102, 241, 0.45));
 }
 
 .top-actions {
@@ -184,18 +228,20 @@ body, html {
 #btn-island,
 #btn-plugins {
   background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--specular-top);
   color: #e5e7eb;
   width: 34px;
   height: 34px;
   border-radius: 10px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background var(--dur-fast) var(--ease-out-expo), border-color var(--dur-fast) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo);
 }
 
 #btn-island:hover,
 #btn-plugins:hover {
   background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-hover);
 }
 
 /* ---------- Workspace area ---------- */
@@ -215,7 +261,7 @@ body, html {
 
 .workspace-view.active {
   display: flex;
-  animation: fadeIn 0.22s ease-out;
+  animation: workspaceFadeIn 200ms var(--ease-out-expo);
 }
 
 .empty-grid {
@@ -247,13 +293,14 @@ body, html {
   gap: 6px;
   padding: 6px;
   border-radius: 16px;
-  background: rgba(22, 25, 34, 0.85);
-  backdrop-filter: blur(20px);
+  background: rgba(20, 23, 32, 0.84);
+  backdrop-filter: blur(18px);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--specular-top), 0 14px 34px rgba(0, 0, 0, 0.52);
 }
 
 .dock-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -265,7 +312,7 @@ body, html {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: color var(--dur-mid) var(--ease-out-expo), background var(--dur-mid) var(--ease-out-expo), box-shadow var(--dur-mid) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo);
 }
 
 .dock-btn:hover {
@@ -273,10 +320,61 @@ body, html {
   background: rgba(255, 255, 255, 0.06);
 }
 
+.dock-btn:active,
+.dock-add:active {
+  transform: scale(0.95);
+}
+
 .dock-btn.active {
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 18px rgba(99, 102, 241, 0.16);
+}
+
+.dock-btn::after {
+  content: "";
+  position: absolute;
+  left: 24%;
+  right: 24%;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6366f1, #8b5cf6);
+  opacity: 0;
+  transform: scaleX(0.4);
+  transition: opacity var(--dur-mid) var(--ease-out-expo), transform var(--dur-mid) var(--ease-out-expo);
+  pointer-events: none;
+}
+
+.dock-btn.active::after {
+  opacity: 0.95;
+  transform: scaleX(1);
+}
+
+.dock-new-space-input {
+  width: 112px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 102, 241, 0.55);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  user-select: text;
+  transform-origin: left center;
+  animation: dockInputExpand 180ms var(--ease-out-expo);
+}
+
+@keyframes dockInputExpand {
+  from {
+    opacity: 0;
+    width: 36px;
+  }
+  to {
+    opacity: 1;
+    width: 112px;
+  }
 }
 
 .dock-space-input {
@@ -328,7 +426,7 @@ body, html {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.18s;
+  transition: border-color var(--dur-fast) var(--ease-out-expo), color var(--dur-fast) var(--ease-out-expo), background var(--dur-fast) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo);
 }
 
 .dock-add:hover {
@@ -337,7 +435,7 @@ body, html {
   background: rgba(255, 255, 255, 0.06);
 }
 
-@keyframes fadeIn {
+@keyframes workspaceFadeIn {
   from {
     opacity: 0;
   }
@@ -388,17 +486,23 @@ body, html {
 #btn-refresh-games {
   padding: 7px 14px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--border-subtle);
   background: rgba(255, 255, 255, 0.05);
+  box-shadow: var(--specular-top);
   color: #e5e7eb;
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background var(--dur-fast) var(--ease-out-expo), border-color var(--dur-fast) var(--ease-out-expo), color var(--dur-fast) var(--ease-out-expo), transform var(--dur-fast) var(--ease-out-expo);
 }
 
 #btn-refresh-games:hover {
   background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-hover);
   color: #ffffff;
+}
+
+#btn-refresh-games:active {
+  transform: scale(0.95);
 }
 
 .games-grid {
@@ -424,18 +528,23 @@ body, html {
   position: relative;
   border-radius: 14px;
   overflow: hidden;
-  background: rgba(22, 25, 34, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--specular-top), 0 8px 22px rgba(0, 0, 0, 0.32);
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: transform 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo), box-shadow 220ms var(--ease-out-expo);
 }
 
 .game-card:hover {
-  transform: translateY(-4px);
-  border-color: rgba(99, 102, 241, 0.5);
-  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.45);
+  transform: translateY(-3px);
+  border-color: rgba(99, 102, 241, 0.52);
+  box-shadow: var(--specular-top), 0 14px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(99, 102, 241, 0.14);
+}
+
+.game-card:active {
+  transform: translateY(-1px) scale(0.985);
 }
 
 .game-cover {
@@ -569,3 +678,11 @@ body.slate-resizing * {
 .widget-resize-handle.resize-ne { top: -4px; right: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
 .widget-resize-handle.resize-sw { bottom: -4px; left: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
 .widget-resize-handle.resize-se { bottom: -4px; right: -4px; width: 10px; height: 10px; cursor: nwse-resize; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

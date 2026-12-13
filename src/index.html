@@ -11,7 +11,20 @@
   <div class="app-shell">
 
     <header class="top-bar">
-      <div class="brand">SLATE</div>
+      <div class="brand">
+        <svg class="brand-logo" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="slate-logo-grad" x1="3" y1="3" x2="11" y2="21" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6366f1" />
+              <stop offset="100%" stop-color="#8b5cf6" />
+            </linearGradient>
+          </defs>
+          <rect x="2.5" y="2.5" width="8.5" height="19" rx="2.5" fill="url(#slate-logo-grad)" />
+          <rect x="13" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#252a3d" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
+          <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#1e2232" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
+        </svg>
+        <span>SLATE</span>
+      </div>
       <div class="music-bar" id="music-player">
         <div class="track-cover" id="track-cover"></div>
         <div class="track-text">

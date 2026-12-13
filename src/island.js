@@ -17,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let pollTimer = null;
   let hideTimer = null;
+  let leaveTimer = null;
   let isVisible = false;
   let isHovered = false;
   let isDraggingVol = false;
@@ -37,6 +38,26 @@ document.addEventListener('DOMContentLoaded', () => {
       clearTimeout(hideTimer);
       hideTimer = null;
     }
+    if (leaveTimer !== null) {
+      clearTimeout(leaveTimer);
+      leaveTimer = null;
+    }
+  };
+
+  const smoothHideIsland = () => {
+    if (leaveTimer !== null) return;
+    isHovered = false;
+    isDraggingVol = false;
+    isSelectFocused = false;
+    clearTimers();
+    capsule.classList.remove('is-visible');
+    capsule.classList.add('is-leaving');
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
+    leaveTimer = setTimeout(() => {
+      leaveTimer = null;
+      capsule.classList.remove('is-leaving');
+      invoke('hide_dynamic_island').catch(() => {});
+    }, delay);
   };
 
   const scheduleAutoHide = () => {
@@ -45,9 +66,7 @@ document.addEventListener('DOMContentLoaded', () => {
       hideTimer = null;
     }
     if (!isVisible || isHovered || isDraggingVol || isSelectFocused) return;
-    hideTimer = setTimeout(() => {
-      invoke('hide_dynamic_island').catch(() => {});
-    }, AUTO_HIDE_MS);
+    hideTimer = setTimeout(smoothHideIsland, AUTO_HIDE_MS);
   };
 
   const renderMediaState = (state) => {
@@ -113,7 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const setIslandVisible = (visible) => {
     isVisible = Boolean(visible);
     if (!isVisible) {
-      capsule.classList.remove('is-visible');
+      capsule.classList.remove('is-visible', 'is-leaving');
       isHovered = false;
       isDraggingVol = false;
       isSelectFocused = false;
@@ -122,6 +141,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     clearTimers();
+    capsule.classList.remove('is-leaving', 'is-visible');
+    void capsule.offsetWidth;
     requestAnimationFrame(() => capsule.classList.add('is-visible'));
     refreshMedia();
     refreshOutputs();
@@ -157,9 +178,7 @@ document.addEventListener('DOMContentLoaded', () => {
   prevBtn.addEventListener('click', () => sendMediaAction('prev'));
   playBtn.addEventListener('click', () => sendMediaAction('play_pause'));
   nextBtn.addEventListener('click', () => sendMediaAction('next'));
-  closeBtn.addEventListener('click', () => {
-    invoke('hide_dynamic_island').catch(() => {});
-  });
+  closeBtn.addEventListener('click', smoothHideIsland);
 
   muteBtn.addEventListener('click', async () => {
     scheduleAutoHide();

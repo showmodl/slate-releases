@@ -62,6 +62,7 @@ const lastRefreshAt = new Map();
 
 let isLayoutDragging = false;
 let isRoutineModalOpen = false;
+let isExternalModalOpen = false;
 let syncRafId = null;
 let panelIpcChain = Promise.resolve();
 let clipperEventsBound = false;
@@ -170,7 +171,8 @@ function syncAllWebPanels() {
 
   for (const state of spaces.values()) {
     const isSpaceActive = Boolean(state.container.closest('.workspace-view')?.classList.contains('active'));
-    const canShow = isSpaceActive && isPageVisible && !isLayoutDragging && !isRoutineModalOpen;
+    const canShow =
+      isSpaceActive && isPageVisible && !isLayoutDragging && !isRoutineModalOpen && !isExternalModalOpen;
 
     for (const widget of state.widgets) {
       let url = null;
@@ -1450,6 +1452,14 @@ function addWidget(spaceId, type) {
   state.widgets.push(widget);
   syncEmptyHint(state);
   const cardEl = createWidgetCard(widget, state);
+  cardEl.classList.add('is-entering');
+  const finishEnter = () => {
+    if (!cardEl.classList.contains('is-entering')) return;
+    cardEl.classList.remove('is-entering');
+    scheduleWebPanelsSync();
+  };
+  cardEl.addEventListener('animationend', finishEnter, { once: true });
+  setTimeout(finishEnter, 320);
   state.cardMap.set(widget.id, cardEl);
   state.grid.appendChild(cardEl);
   saveWidgets(spaceId, state.widgets);
@@ -1723,12 +1733,18 @@ function openRoutineModal(spaceId) {
   backdrop.appendChild(modal);
   document.body.appendChild(backdrop);
 
+  let closing = false;
   const closeModal = () => {
-    if (!backdrop.isConnected) return;
+    if (closing || !backdrop.isConnected) return;
+    closing = true;
     window.removeEventListener('keydown', onEsc, true);
-    backdrop.remove();
-    isRoutineModalOpen = false;
-    scheduleWebPanelsSync();
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160;
+    backdrop.classList.add('is-closing');
+    setTimeout(() => {
+      backdrop.remove();
+      isRoutineModalOpen = false;
+      scheduleWebPanelsSync();
+    }, delay);
   };
 
   const onEsc = (e) => {
@@ -2030,6 +2046,16 @@ function startAutoRefreshLoop() {
 window.addEventListener('slate:workspace-changed', () => {
   hideAllWebPanels();
   scheduleWebPanelsSync();
+  setTimeout(scheduleWebPanelsSync, 220);
+});
+
+window.addEventListener('slate:modal-open', (e) => {
+  isExternalModalOpen = Boolean(e.detail?.open);
+  if (isExternalModalOpen) {
+    hideAllWebPanels();
+  } else {
+    scheduleWebPanelsSync();
+  }
 });
 
 window.addEventListener('slate:workspace-removed', (e) => {

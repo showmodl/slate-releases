@@ -29,18 +29,24 @@
       padding: 12px 15px;
       border-radius: 24px;
       background: rgba(16, 18, 26, 0.94);
+      backdrop-filter: blur(18px);
       border: 1px solid rgba(255, 255, 255, 0.12);
-      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       display: flex;
       flex-direction: column;
       gap: 10px;
       opacity: 0;
-      transform: translateY(-14px) scale(0.96);
-      transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+      transform: translateY(-18px) scale(0.92);
+      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 320ms cubic-bezier(0.22, 1.15, 0.36, 1);
     }
     .island-capsule.is-visible {
       opacity: 1;
       transform: translateY(0) scale(1);
+    }
+    .island-capsule.is-leaving {
+      opacity: 0;
+      transform: translateY(-16px) scale(0.94);
+      transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     .island-top {
       display: flex;
@@ -48,22 +54,36 @@
       gap: 10px;
       min-width: 0;
     }
-    .island-dot {
-      width: 10px;
-      height: 10px;
+    .island-eq {
+      width: 14px;
+      height: 14px;
       flex-shrink: 0;
-      border-radius: 50%;
+      display: inline-flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 2px;
+      padding: 1px 0;
+    }
+    .island-eq span {
+      width: 3px;
+      height: 4px;
+      border-radius: 999px;
       background: #4b5563;
-      transition: background 0.2s ease, box-shadow 0.2s ease;
+      transition: background 0.2s ease, height 0.2s ease;
     }
-    .island-dot.is-playing {
-      background: #6366f1;
-      box-shadow: 0 0 10px rgba(99, 102, 241, 0.9);
-      animation: islandPulse 1.6s ease-in-out infinite;
+    .island-eq.is-playing span {
+      background: linear-gradient(180deg, #818cf8, #6366f1);
+      animation: eqBar 950ms ease-in-out infinite;
     }
-    @keyframes islandPulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.25); opacity: 0.75; }
+    .island-eq.is-playing span:nth-child(2) {
+      animation-delay: 180ms;
+    }
+    .island-eq.is-playing span:nth-child(3) {
+      animation-delay: 360ms;
+    }
+    @keyframes eqBar {
+      0%, 100% { height: 4px; }
+      50% { height: 13px; }
     }
     .island-track {
       flex: 1;
@@ -149,8 +169,18 @@
       cursor: pointer;
       text-overflow: ellipsis;
     }
+    .island-btn:active {
+      transform: scale(0.92);
+    }
     .island-output-select:focus {
       border-color: rgba(99, 102, 241, 0.65);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
   <script type="module" src="island.js" defer></script>
@@ -159,7 +189,7 @@
   <div class="island-stage">
     <div class="island-capsule" id="island-capsule">
       <div class="island-top">
-        <span class="island-dot" id="island-dot"></span>
+        <div class="island-eq" id="island-dot" aria-hidden="true"><span></span><span></span><span></span></div>
         <div class="island-track">
           <span class="island-title" id="island-title">Ничего не играет</span>
           <span class="island-artist" id="island-artist">Windows Media</span>

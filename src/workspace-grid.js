@@ -1,3 +1,10 @@
+import {
+  normalizeExtraWidgetData,
+  renderShelfBody,
+  renderPomodoroBody,
+  cleanupWidgetResources
+} from './widgets-extra.js';
+
 const GRID_COLS = 12;
 const ROW_HEIGHT = 72;
 const GRID_GAP = 12;
@@ -19,7 +26,9 @@ const WIDGET_META = {
   note: { title: 'Блокнот', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
   checklist: { title: 'Чек-лист', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
   ai: { title: 'Панель ИИ', colSpan: 6, rowSpan: DEFAULT_ROW_SPAN },
-  webclip: { title: 'Веб-блок', colSpan: 5, rowSpan: DEFAULT_ROW_SPAN }
+  webclip: { title: 'Веб-блок', colSpan: 5, rowSpan: DEFAULT_ROW_SPAN },
+  shelf: { title: 'Полка', colSpan: 4, rowSpan: 4 },
+  pomodoro: { title: 'Pomodoro', colSpan: 4, rowSpan: 4 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -113,10 +122,13 @@ function syncPanelVisibility(panelId, payload) {
         prev.clipActions === payload.clipActions &&
         prev.darkMode === payload.darkMode &&
         prev.adblock === payload.adblock &&
+        prev.locked === payload.locked &&
         prev.x === payload.x &&
         prev.y === payload.y &&
         prev.width === payload.width &&
-        prev.height === payload.height));
+        prev.height === payload.height &&
+        prev.fullHeight === payload.fullHeight &&
+        prev.cropTop === payload.cropTop));
 
   if (unchanged) return;
 
@@ -141,7 +153,9 @@ function computeClippedPanelRect(webHostEl, gridEl, dockLimit) {
     x: Math.round(left),
     y: Math.round(top),
     width: Math.round(right - left),
-    height: Math.round(bottom - top)
+    height: Math.round(bottom - top),
+    fullHeight: Math.round(hostRect.height),
+    cropTop: Math.max(0, Math.round(top - hostRect.top))
   };
 }
 
@@ -160,6 +174,7 @@ function syncAllWebPanels() {
       let clipActions = null;
       let darkMode = false;
       let adblock = false;
+      let locked = false;
 
       if (widget.type === 'ai') {
         url = getProviderUrl(widget.data?.provider);
@@ -170,6 +185,7 @@ function syncAllWebPanels() {
         clipActions = JSON.stringify(Array.isArray(widget.data?.actions) ? widget.data.actions : []);
         darkMode = widget.data?.darkMode !== undefined ? Boolean(widget.data.darkMode) : true;
         adblock = true;
+        locked = widget.data?.locked !== undefined ? Boolean(widget.data.locked) : true;
       } else {
         continue;
       }
@@ -192,6 +208,7 @@ function syncAllWebPanels() {
             clipActions,
             darkMode,
             adblock,
+            locked,
             ...rect,
             visible: true
           });
@@ -206,10 +223,13 @@ function syncAllWebPanels() {
           clipActions,
           darkMode,
           adblock,
+          locked,
           x: 0,
           y: 0,
           width: 0,
           height: 0,
+          fullHeight: 0,
+          cropTop: 0,
           visible: false
         });
       }
@@ -327,11 +347,15 @@ function normalizeWidgetData(type, rawData) {
     const selector = typeof rawData?.selector === 'string' ? rawData.selector.trim() : '';
     const actions = Array.isArray(rawData?.actions) ? rawData.actions.slice(0, 20) : [];
     const darkMode = rawData?.darkMode !== undefined ? Boolean(rawData.darkMode) : true;
+    const locked = rawData?.locked !== undefined ? Boolean(rawData.locked) : true;
     const rawMin = Number(rawData?.refreshMin);
     const refreshMin = VALID_REFRESH_INTERVALS.has(rawMin) ? rawMin : 0;
     const lastHash = typeof rawData?.lastHash === 'string' ? rawData.lastHash.trim() : '';
     const hasChanges = Boolean(rawData?.hasChanges);
-    return { url, selector, actions, darkMode, refreshMin, lastHash, hasChanges };
+    return { url, selector, actions, darkMode, locked, refreshMin, lastHash, hasChanges };
+  }
+  if (type === 'shelf' || type === 'pomodoro') {
+    return normalizeExtraWidgetData(type, rawData, generateId);
   }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
   const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
@@ -421,26 +445,55 @@ function loadAndMigrateWidgets(spaceId) {
       continue;
     }
 
-    const type = WIDGET_META[item.type] ? item.type : 'note';
-    let id = typeof item.id === 'string' ? item.id.trim() : '';
+    let rawItem = item;
+    if (item.type === 'bookmarks') {
+      changed = true;
+      const oldTitle = typeof item.title === 'string' ? item.title.trim() : '';
+      const migratedItems = Array.isArray(item.data?.items)
+        ? item.data.items
+            .map((b) => {
+              const url = String(b?.url ?? b?.target ?? b?.path ?? '').trim();
+              if (!url) return null;
+              const isUrl = /^https?:\/\//i.test(url);
+              return {
+                id: typeof b?.id === 'string' && b.id ? b.id : generateId(),
+                path: url,
+                name: String(b?.title ?? b?.name ?? '').trim() || url,
+                kind: isUrl ? 'url' : 'file',
+                isDir: false,
+                ext: ''
+              };
+            })
+            .filter(Boolean)
+        : [];
+      rawItem = {
+        ...item,
+        type: 'shelf',
+        title: !oldTitle || oldTitle === 'Закладки' ? WIDGET_META.shelf.title : oldTitle,
+        data: { items: migratedItems }
+      };
+    }
+
+    const type = WIDGET_META[rawItem.type] ? rawItem.type : 'note';
+    let id = typeof rawItem.id === 'string' ? rawItem.id.trim() : '';
     if (!id || seenIds.has(id)) {
       id = generateId(seenIds);
       changed = true;
     }
     seenIds.add(id);
 
-    const title = typeof item.title === 'string' && item.title.trim() ? item.title : WIDGET_META[type].title;
-    const colSpan = clamp(Math.round(Number(item.colSpan)) || WIDGET_META[type].colSpan, MIN_COL_SPAN, GRID_COLS);
+    const title = typeof rawItem.title === 'string' && rawItem.title.trim() ? rawItem.title : WIDGET_META[type].title;
+    const colSpan = clamp(Math.round(Number(rawItem.colSpan)) || WIDGET_META[type].colSpan, MIN_COL_SPAN, GRID_COLS);
     const hasCoords =
-      item.colStart !== undefined &&
-      item.colStart !== null &&
-      item.rowStart !== undefined &&
-      item.rowStart !== null &&
-      Number.isFinite(Number(item.colStart)) &&
-      Number.isFinite(Number(item.rowStart));
+      rawItem.colStart !== undefined &&
+      rawItem.colStart !== null &&
+      rawItem.rowStart !== undefined &&
+      rawItem.rowStart !== null &&
+      Number.isFinite(Number(rawItem.colStart)) &&
+      Number.isFinite(Number(rawItem.rowStart));
 
     if (!hasCoords) {
-      const rawRow = Math.round(Number(item.rowSpan));
+      const rawRow = Math.round(Number(rawItem.rowSpan));
       const rowSpan = LEGACY_ROW_MAP[rawRow] ?? Math.max(MIN_ROW_SPAN, rawRow || DEFAULT_ROW_SPAN);
       changed = true;
       legacy.push({
@@ -451,13 +504,21 @@ function loadAndMigrateWidgets(spaceId) {
         rowStart: 1,
         colSpan,
         rowSpan,
-        data: normalizeWidgetData(type, item.data)
+        data: normalizeWidgetData(type, rawItem.data)
       });
     } else {
-      const colStart = clamp(Math.round(Number(item.colStart)), 1, GRID_COLS - colSpan + 1);
-      const rowStart = Math.max(1, Math.round(Number(item.rowStart)));
-      const rowSpan = Math.max(MIN_ROW_SPAN, Math.round(Number(item.rowSpan)) || DEFAULT_ROW_SPAN);
-      if (colStart !== item.colStart || rowStart !== item.rowStart || colSpan !== item.colSpan || rowSpan !== item.rowSpan) {
+      const colStart = clamp(Math.round(Number(rawItem.colStart)), 1, GRID_COLS - colSpan + 1);
+      const rowStart = Math.max(1, Math.round(Number(rawItem.rowStart)));
+      const rowSpan = Math.max(
+        MIN_ROW_SPAN,
+        Math.round(Number(rawItem.rowSpan)) || WIDGET_META[type].rowSpan || DEFAULT_ROW_SPAN
+      );
+      if (
+        colStart !== rawItem.colStart ||
+        rowStart !== rawItem.rowStart ||
+        colSpan !== rawItem.colSpan ||
+        rowSpan !== rawItem.rowSpan
+      ) {
         changed = true;
       }
       positioned.push({
@@ -468,7 +529,7 @@ function loadAndMigrateWidgets(spaceId) {
         rowStart,
         colSpan,
         rowSpan,
-        data: normalizeWidgetData(type, item.data)
+        data: normalizeWidgetData(type, rawItem.data)
       });
     }
   }
@@ -858,6 +919,18 @@ function renderWebClipBody(bodyEl, widget, state) {
   pickBtn.title = 'Выбрать блок на сайте';
   pickBtn.textContent = '✂';
 
+  const lockBtn = document.createElement('button');
+  lockBtn.type = 'button';
+  lockBtn.className = 'webclip-lock-btn';
+  lockBtn.title = 'Блокировка кликов внутри блока';
+  lockBtn.setAttribute('aria-label', 'Блокировка кликов внутри блока');
+  const syncLockUi = () => {
+    const isLocked = Boolean(widget.data.locked);
+    lockBtn.classList.toggle('active', isLocked);
+    lockBtn.textContent = isLocked ? '🔒' : '🔓';
+  };
+  syncLockUi();
+
   const darkBtn = document.createElement('button');
   darkBtn.type = 'button';
   darkBtn.className = 'webclip-dark-btn';
@@ -884,7 +957,7 @@ function renderWebClipBody(bodyEl, widget, state) {
   reloadBtn.setAttribute('aria-label', 'Обновить блок');
   reloadBtn.textContent = '↻';
 
-  toolbar.append(urlInput, pickBtn, darkBtn, intervalSelect, reloadBtn);
+  toolbar.append(urlInput, pickBtn, lockBtn, darkBtn, intervalSelect, reloadBtn);
 
   const webHostEl = document.createElement('div');
   webHostEl.className = 'ai-web-host';
@@ -969,6 +1042,20 @@ function renderWebClipBody(bodyEl, widget, state) {
     updatePlaceholder();
     saveWidgets(state.spaceId, state.widgets);
     queuePanelInvoke('open_clipper_picker', { widgetId: widget.id, url: normalized });
+  });
+
+  lockBtn.addEventListener('click', () => {
+    const nextLocked = !widget.data.locked;
+    widget.data.locked = nextLocked;
+    syncLockUi();
+    saveWidgets(state.spaceId, state.widgets);
+
+    const panelId = getWebPanelId(widget.id);
+    const cached = panelCache.get(panelId);
+    if (cached) {
+      cached.locked = nextLocked;
+    }
+    queuePanelInvoke('set_web_panel_locked', { id: panelId, locked: nextLocked });
   });
 
   darkBtn.addEventListener('click', () => {
@@ -1146,12 +1233,25 @@ function createWidgetCard(widget, state) {
   const bodyEl = document.createElement('div');
   bodyEl.className = 'widget-body';
 
+  const extraHelpers = {
+    save: () => saveWidgets(state.spaceId, state.widgets),
+    generateId,
+    invoke: (cmd, args = {}) => {
+      const fn = window.__TAURI__?.core?.invoke;
+      return typeof fn === 'function' ? Promise.resolve(fn(cmd, args)) : Promise.resolve(null);
+    }
+  };
+
   if (widget.type === 'note') {
     renderNoteBody(bodyEl, widget, state);
   } else if (widget.type === 'checklist') {
     renderChecklistBody(bodyEl, widget, state);
   } else if (widget.type === 'webclip') {
     renderWebClipBody(bodyEl, widget, state);
+  } else if (widget.type === 'shelf') {
+    renderShelfBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'pomodoro') {
+    renderPomodoroBody(bodyEl, widget, state, extraHelpers);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -1373,7 +1473,9 @@ export function initWorkspaceGrid(spaceId) {
     { type: 'note', label: '+ Блокнот' },
     { type: 'checklist', label: '+ Чек-лист' },
     { type: 'ai', label: '+ Панель ИИ' },
-    { type: 'webclip', label: '+ Веб-блок' }
+    { type: 'webclip', label: '+ Веб-блок' },
+    { type: 'shelf', label: '+ Полка' },
+    { type: 'pomodoro', label: '+ Pomodoro' }
   ];
   for (const def of defs) {
     const btn = document.createElement('button');
@@ -1528,6 +1630,7 @@ window.addEventListener('slate:workspace-removed', (e) => {
   const state = spaceId ? spaces.get(spaceId) : null;
   if (state) {
     for (const widget of state.widgets) {
+      cleanupWidgetResources(widget.id);
       if (
         widget.type === 'ai' ||
         widget.type === 'webclip' ||
@@ -1558,6 +1661,7 @@ window.addEventListener('slate:layout-changed', scheduleWebPanelsSync);
 window.addEventListener('slate:widget-removed', (e) => {
   const widgetId = e.detail?.widgetId;
   if (widgetId) {
+    cleanupWidgetResources(widgetId);
     removeWebPanel(widgetId);
   }
 });

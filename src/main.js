@@ -59,7 +59,67 @@ document.addEventListener('DOMContentLoaded', () => {
     const labelSpan = document.createElement('span');
     labelSpan.className = 'dock-space-name';
     labelSpan.textContent = space.name;
+    labelSpan.title = 'Двойной клик — переименовать';
     newBtn.appendChild(labelSpan);
+
+    labelSpan.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (newBtn.querySelector('.dock-space-input')) return;
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'dock-space-input';
+      input.maxLength = 16;
+      input.value = space.name;
+
+      labelSpan.style.display = 'none';
+      newBtn.insertBefore(input, labelSpan);
+      input.focus();
+      input.select();
+
+      let finished = false;
+      const finish = (save) => {
+        if (finished) return;
+        finished = true;
+        const nextName = input.value.trim().slice(0, 16);
+        if (save && nextName && nextName !== space.name) {
+          space.name = nextName;
+          labelSpan.textContent = nextName;
+          const spaces = loadCustomSpaces().map((s) =>
+            s.id === space.id ? { ...s, name: nextName } : s
+          );
+          saveCustomSpaces(spaces);
+        }
+        input.remove();
+        labelSpan.style.display = '';
+      };
+
+      ['click', 'dblclick', 'mousedown', 'pointerdown'].forEach((evtName) => {
+        input.addEventListener(evtName, (ev) => ev.stopPropagation());
+      });
+
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'F11' || ev.code === 'F11') return;
+        ev.stopPropagation();
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          finish(true);
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          finish(false);
+        }
+      });
+
+      input.addEventListener('keyup', (ev) => {
+        if (ev.key === ' ') {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+      });
+
+      input.addEventListener('blur', () => finish(true));
+    });
 
     const closeSpan = document.createElement('span');
     closeSpan.className = 'dock-space-close';

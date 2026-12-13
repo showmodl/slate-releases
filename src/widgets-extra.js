@@ -1,0 +1,963 @@
+const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
+const shelfRegistry = new Map();
+const pomoControllers = new Map();
+
+let shelfDragBound = false;
+let lastHoveredShelfId = null;
+
+const DOC_EXTS = new Set([
+  'pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'odt'
+]);
+const CODE_EXTS = new Set([
+  'js', 'ts', 'jsx', 'tsx', 'rs', 'py', 'html', 'css', 'json', 'toml',
+  'yaml', 'yml', 'c', 'cpp', 'h', 'cs', 'go', 'java', 'ps1', 'bat', 'cmd', 'sh', 'sql', 'xml'
+]);
+const EXE_EXTS = new Set(['exe', 'lnk', 'msi', 'url', 'appref-ms']);
+const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
+
+const POMO_MODES = [
+  { id: 'focus', label: 'Фокус', key: 'focusMin', min: 1, max: 180, def: 25 },
+  { id: 'short', label: 'Перерыв', key: 'shortMin', min: 1, max: 60, def: 5 },
+  { id: 'long', label: 'Длинный', key: 'longMin', min: 1, max: 90, def: 15 }
+];
+const POMO_MODE_MAP = new Map(POMO_MODES.map((m) => [m.id, m]));
+
+const NOISE_OPTIONS = [
+  { value: 'off', label: 'Шум: Выкл' },
+  { value: 'brown', label: 'Коричневый шум' },
+  { value: 'pink', label: 'Розовый шум' },
+  { value: 'rain', label: 'Дождь' }
+];
+const VALID_NOISE = new Set(NOISE_OPTIONS.map((o) => o.value));
+
+function cleanPathString(raw) {
+  return String(raw ?? '').trim().replace(/^"+|"+$/g, '').trim();
+}
+
+function isHttpUrl(str) {
+  return /^https?:\/\//i.test(str);
+}
+
+function isLocalWindowsOrRelPath(str) {
+  if (/^[a-zA-Z]:([\\/]|$)/.test(str)) return true;
+  if (str.startsWith('\\\\') || str.startsWith('/') || /^\.\.?[\\/]/.test(str)) return true;
+  return false;
+}
+
+function clampInt(val, min, max, fallback) {
+  const n = Math.round(Number(val));
+  return Number.isFinite(n) && n >= min ? clamp(n, min, max) : fallback;
+}
+
+function inferPathMeta(path) {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  const name = parts.length > 0 ? parts[parts.length - 1] : path;
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : '';
+  return { name, isDir: false, ext };
+}
+
+function deriveUrlTitle(target) {
+  if (isHttpUrl(target)) {
+    try {
+      return new URL(target).hostname.replace(/^www\./i, '') || target;
+    } catch {
+      return target;
+    }
+  }
+  return inferPathMeta(target).name;
+}
+
+export function normalizeExtraWidgetData(type, rawData, generateId) {
+  if (type === 'shelf') {
+    const items = Array.isArray(rawData?.items)
+      ? rawData.items
+          .map((x) => {
+            if (!x || typeof x !== 'object') return null;
+            const path = cleanPathString(x.path ?? x.url ?? x.target);
+            if (!path) return null;
+            const isUrl = x.kind === 'url' || isHttpUrl(path);
+            const fallbackName = isUrl ? deriveUrlTitle(path) : inferPathMeta(path).name;
+            return {
+              id: typeof x.id === 'string' && x.id ? x.id : generateId(),
+              path,
+              name: String(x.name ?? x.title ?? '').trim() || fallbackName || path,
+              kind: isUrl ? 'url' : 'file',
+              isDir: urlFlag(isUrl, x.isDir),
+              ext: isUrl ? '' : String(x.ext || '').toLowerCase()
+            };
+          })
+          .filter(Boolean)
+      : [];
+    return { items };
+  }
+
+  const mode = POMO_MODE_MAP.has(rawData?.mode) ? rawData.mode : 'focus';
+  const rawVol = Number(rawData?.volume);
+  return {
+    mode,
+    focusMin: clampInt(rawData?.focusMin, 1, 180, 25),
+    shortMin: clampInt(rawData?.shortMin, 1, 60, 5),
+    longMin: clampInt(rawData?.longMin, 1, 90, 15),
+    completedSessions: Math.max(0, Math.floor(Number(rawData?.completedSessions) || 0)),
+    noiseType: VALID_NOISE.has(rawData?.noiseType) ? rawData.noiseType : 'off',
+    volume: Number.isFinite(rawVol) ? clamp(rawVol, 0, 1) : 0.4,
+    noiseOnlyInFocus: rawData?.noiseOnlyInFocus !== undefined ? Boolean(rawData.noiseOnlyInFocus) : true
+  };
+}
+
+function urlFlag(isUrl, isDir) {
+  return isUrl ? false : Boolean(isDir);
+}
+
+/* ==========================================================================
+ * А) Полка (файлы, папки, программы и веб-ссылки в одном списке)
+ * ========================================================================== */
+
+function getShelfIcon(item) {
+  if (item.kind === 'url' || isHttpUrl(item.path)) return '🌐';
+  if (item.isDir) return '📁';
+  const ext = String(item.ext || '').toLowerCase();
+  if (DOC_EXTS.has(ext)) return '📄';
+  if (CODE_EXTS.has(ext)) return '💻';
+  if (EXE_EXTS.has(ext)) return '⚙';
+  if (IMG_EXTS.has(ext)) return '🖼';
+  return '📎';
+}
+
+function normalizeLinkOrPathInput(raw) {
+  const trimmed = cleanPathString(raw);
+  if (!trimmed) return { value: '', isUrl: false };
+  if (isLocalWindowsOrRelPath(trimmed)) {
+    return { value: trimmed, isUrl: false };
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(trimmed)) {
+    return { value: trimmed, isUrl: isHttpUrl(trimmed) };
+  }
+  return { value: `https://${trimmed}`, isUrl: true };
+}
+
+function itemDedupeKey(path, isUrl) {
+  return isUrl ? path : path.toLowerCase();
+}
+
+function findShelfAtPosition(pos) {
+  if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number') return null;
+
+  const activeEntries = [];
+  for (const entry of shelfRegistry.values()) {
+    if (!entry.dropzoneEl.isConnected) continue;
+    const view = entry.dropzoneEl.closest('.workspace-view');
+    if (view && !view.classList.contains('active')) continue;
+    activeEntries.push(entry);
+  }
+  if (activeEntries.length === 0) return null;
+
+  const hitAt = (x, y) => {
+    for (const entry of activeEntries) {
+      const rect = entry.dropzoneEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+        return entry;
+      }
+    }
+    return null;
+  };
+
+  const dpr = window.devicePixelRatio || 1;
+  const scaledHit = hitAt(pos.x / dpr, pos.y / dpr);
+  if (scaledHit) return scaledHit;
+  return dpr !== 1 ? hitAt(pos.x, pos.y) : null;
+}
+
+function clearShelfDragHighlights(exceptId = null) {
+  for (const [id, entry] of shelfRegistry.entries()) {
+    if (id !== exceptId) {
+      entry.dropzoneEl.classList.remove('is-drag-over');
+    }
+  }
+}
+
+function handleDragPayload(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  const type = payload.type;
+
+  if (type === 'enter' || type === 'over') {
+    const matched = findShelfAtPosition(payload.position);
+    clearShelfDragHighlights(matched ? matched.widget.id : null);
+    if (matched) {
+      matched.dropzoneEl.classList.add('is-drag-over');
+      lastHoveredShelfId = matched.widget.id;
+    } else {
+      lastHoveredShelfId = null;
+    }
+    return;
+  }
+
+  if (type === 'leave') {
+    clearShelfDragHighlights();
+    lastHoveredShelfId = null;
+    return;
+  }
+
+  if (type === 'drop') {
+    const target =
+      findShelfAtPosition(payload.position) ||
+      (lastHoveredShelfId ? shelfRegistry.get(lastHoveredShelfId) : null);
+    clearShelfDragHighlights();
+    lastHoveredShelfId = null;
+    if (target && Array.isArray(payload.paths) && payload.paths.length > 0) {
+      target.addPaths(payload.paths);
+    }
+  }
+}
+
+function bindGlobalShelfDragDrop() {
+  if (shelfDragBound) return;
+
+  // onDragDropEvent internally subscribes to tauri://drag-*; never attach both.
+  const currentWebview = window.__TAURI__?.webview?.getCurrentWebview?.();
+  if (typeof currentWebview?.onDragDropEvent === 'function') {
+    shelfDragBound = true;
+    currentWebview.onDragDropEvent((event) => {
+      handleDragPayload(event?.payload);
+    });
+    return;
+  }
+
+  const listen = window.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return;
+  shelfDragBound = true;
+
+  listen('tauri://drag-enter', (event) => {
+    handleDragPayload({ type: 'enter', ...(event?.payload || {}) });
+  });
+  listen('tauri://drag-over', (event) => {
+    handleDragPayload({ type: 'over', ...(event?.payload || {}) });
+  });
+  listen('tauri://drag-drop', (event) => {
+    handleDragPayload({ type: 'drop', ...(event?.payload || {}) });
+  });
+  listen('tauri://drag-leave', () => {
+    handleDragPayload({ type: 'leave' });
+  });
+}
+
+export function renderShelfBody(bodyEl, widget, _state, helpers) {
+  bindGlobalShelfDragDrop();
+
+  const toolbarEl = document.createElement('div');
+  toolbarEl.className = 'shelf-toolbar';
+
+  const pickFileBtn = document.createElement('button');
+  pickFileBtn.type = 'button';
+  pickFileBtn.className = 'shelf-action-btn';
+  pickFileBtn.title = 'Выбрать файлы с ПК';
+  pickFileBtn.textContent = '+ Файл';
+
+  const pickFolderBtn = document.createElement('button');
+  pickFolderBtn.type = 'button';
+  pickFolderBtn.className = 'shelf-action-btn';
+  pickFolderBtn.title = 'Выбрать папку с ПК';
+  pickFolderBtn.textContent = '+ Папка';
+
+  const toggleLinkBtn = document.createElement('button');
+  toggleLinkBtn.type = 'button';
+  toggleLinkBtn.className = 'shelf-action-btn';
+  toggleLinkBtn.title = 'Добавить веб-ссылку или путь вручную';
+  toggleLinkBtn.textContent = '+ Ссылка';
+
+  toolbarEl.append(pickFileBtn, pickFolderBtn, toggleLinkBtn);
+
+  const linkForm = document.createElement('form');
+  linkForm.className = 'shelf-link-form';
+  linkForm.hidden = true;
+
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.className = 'shelf-link-input';
+  titleInput.placeholder = 'Название (необязательно)';
+  titleInput.maxLength = 48;
+
+  const urlRow = document.createElement('div');
+  urlRow.className = 'shelf-link-row';
+
+  const targetInput = document.createElement('input');
+  targetInput.type = 'text';
+  targetInput.className = 'shelf-link-input';
+  targetInput.placeholder = 'URL (github.com) или путь';
+
+  const submitBtn = document.createElement('button');
+  submitBtn.type = 'submit';
+  submitBtn.className = 'shelf-link-submit';
+  submitBtn.textContent = 'Ок';
+
+  urlRow.append(targetInput, submitBtn);
+  linkForm.append(titleInput, urlRow);
+
+  const dropzoneEl = document.createElement('div');
+  dropzoneEl.className = 'shelf-dropzone';
+  dropzoneEl.dataset.widgetId = widget.id;
+
+  dropzoneEl.addEventListener('dragover', (e) => e.preventDefault());
+  dropzoneEl.addEventListener('drop', (e) => e.preventDefault());
+
+  const listEl = document.createElement('ul');
+  listEl.className = 'shelf-list';
+
+  const emptyEl = document.createElement('div');
+  emptyEl.className = 'shelf-empty-hint';
+  emptyEl.textContent = 'Перетащите файлы или папки сюда';
+
+  dropzoneEl.append(listEl, emptyEl);
+  bodyEl.append(toolbarEl, linkForm, dropzoneEl);
+
+  const renderList = () => {
+    const items = widget.data.items;
+    const isEmpty = items.length === 0;
+    listEl.replaceChildren();
+
+    listEl.hidden = isEmpty;
+    listEl.style.display = isEmpty ? 'none' : 'flex';
+    emptyEl.hidden = !isEmpty;
+    emptyEl.style.display = isEmpty ? 'flex' : 'none';
+
+    if (isEmpty) return;
+
+    for (const item of items) {
+      const isUrl = item.kind === 'url' || isHttpUrl(item.path);
+      const li = document.createElement('li');
+      li.className = 'shelf-item';
+      li.title = item.path;
+
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'shelf-item-icon';
+      iconSpan.textContent = getShelfIcon(item);
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'shelf-item-name';
+      nameSpan.textContent = item.name;
+
+      li.append(iconSpan, nameSpan);
+
+      if (!isUrl) {
+        const revealBtn = document.createElement('button');
+        revealBtn.type = 'button';
+        revealBtn.className = 'shelf-item-btn';
+        revealBtn.title = 'Показать в Проводнике';
+        revealBtn.textContent = '📂';
+        revealBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          helpers.invoke('reveal_local_path', { path: item.path }).catch((err) => {
+            console.warn('Slate: не удалось показать путь:', err);
+          });
+        });
+        li.appendChild(revealBtn);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'shelf-item-btn is-del';
+      delBtn.title = 'Убрать с полки';
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
+        helpers.save();
+        renderList();
+      });
+      li.appendChild(delBtn);
+
+      li.addEventListener('click', () => {
+        helpers.invoke('open_local_path', { path: item.path }).catch((err) => {
+          console.warn('Slate: не удалось открыть элемент полки:', err);
+        });
+      });
+
+      listEl.appendChild(li);
+    }
+  };
+
+  const addLocalPaths = async (rawPaths, customTitle = '') => {
+    const existingKeys = new Set(
+      widget.data.items.map((x) => itemDedupeKey(x.path, x.kind === 'url' || isHttpUrl(x.path)))
+    );
+    const candidates = [];
+    for (const raw of rawPaths) {
+      const cleaned = cleanPathString(raw);
+      if (!cleaned) continue;
+      const key = itemDedupeKey(cleaned, false);
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      candidates.push(cleaned);
+    }
+    if (candidates.length === 0) return;
+
+    const existingIds = new Set(widget.data.items.map((x) => x.id));
+    for (const path of candidates) {
+      let meta = null;
+      try {
+        meta = await helpers.invoke('get_path_meta', { path });
+      } catch {
+        meta = null;
+      }
+      const info = meta && typeof meta === 'object' ? meta : inferPathMeta(path);
+      const id = helpers.generateId(existingIds);
+      existingIds.add(id);
+      const name =
+        (candidates.length === 1 && customTitle.trim()) ||
+        String(info.name || path).trim() ||
+        path;
+      widget.data.items.push({
+        id,
+        path,
+        name,
+        kind: 'file',
+        isDir: Boolean(info.isDir),
+        ext: String(info.ext || '').toLowerCase()
+      });
+    }
+
+    helpers.save();
+    renderList();
+  };
+
+  const addUrlItem = (url, customTitle = '') => {
+    const existingKeys = new Set(
+      widget.data.items.map((x) => itemDedupeKey(x.path, x.kind === 'url' || isHttpUrl(x.path)))
+    );
+    if (existingKeys.has(itemDedupeKey(url, true))) return;
+
+    const existingIds = new Set(widget.data.items.map((x) => x.id));
+    const name = customTitle.trim() || deriveUrlTitle(url);
+    widget.data.items.push({
+      id: helpers.generateId(existingIds),
+      path: url,
+      name,
+      kind: 'url',
+      isDir: false,
+      ext: ''
+    });
+    helpers.save();
+    renderList();
+  };
+
+  pickFileBtn.addEventListener('click', async () => {
+    try {
+      const picked = await helpers.invoke('pick_local_files');
+      if (Array.isArray(picked) && picked.length > 0) {
+        await addLocalPaths(picked);
+      }
+    } catch (err) {
+      console.warn('Slate: диалог выбора файлов завершился с ошибкой:', err);
+    }
+  });
+
+  pickFolderBtn.addEventListener('click', async () => {
+    try {
+      const folder = await helpers.invoke('pick_local_folder');
+      if (typeof folder === 'string' && folder.trim()) {
+        await addLocalPaths([folder]);
+      }
+    } catch (err) {
+      console.warn('Slate: диалог выбора папки завершился с ошибкой:', err);
+    }
+  });
+
+  toggleLinkBtn.addEventListener('click', () => {
+    const nextHidden = !linkForm.hidden;
+    linkForm.hidden = nextHidden;
+    toggleLinkBtn.classList.toggle('active', !nextHidden);
+    if (!nextHidden) {
+      targetInput.focus();
+    }
+  });
+
+  linkForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const { value, isUrl } = normalizeLinkOrPathInput(targetInput.value);
+    if (!value) {
+      targetInput.focus();
+      return;
+    }
+    const customName = titleInput.value.trim();
+    titleInput.value = '';
+    targetInput.value = '';
+    linkForm.hidden = true;
+    toggleLinkBtn.classList.remove('active');
+
+    if (isUrl) {
+      addUrlItem(value, customName);
+    } else {
+      await addLocalPaths([value], customName);
+    }
+  });
+
+  linkForm.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      linkForm.hidden = true;
+      toggleLinkBtn.classList.remove('active');
+    }
+  });
+
+  shelfRegistry.set(widget.id, { widget, dropzoneEl, addPaths: (paths) => addLocalPaths(paths) });
+  renderList();
+}
+
+/* ==========================================================================
+ * Б) Pomodoro + офлайн-генератор шума (Web Audio API)
+ * ========================================================================== */
+
+function formatSeconds(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function ensureAudioContext(ctrl) {
+  if (!ctrl.audioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    ctrl.audioCtx = new AudioCtx();
+  }
+  if (ctrl.audioCtx.state === 'suspended') {
+    ctrl.audioCtx.resume().catch(() => {});
+  }
+  return ctrl.audioCtx;
+}
+
+function buildNoiseBuffer(ctx, type) {
+  const seconds = 3;
+  const sampleRate = ctx.sampleRate;
+  const length = Math.floor(sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+
+  if (type === 'brown') {
+    let last = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.02 * white) / 1.02;
+      data[i] = clamp(last * 3.2, -1, 1);
+    }
+  } else {
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+      b6 = white * 0.115926;
+      const sample = type === 'rain' ? pink * 0.09 + white * 0.12 : pink * 0.11;
+      data[i] = clamp(sample, -1, 1);
+    }
+  }
+
+  // Short crossfade at loop seam so repeating never clicks.
+  const fade = Math.min(Math.floor(sampleRate * 0.15), Math.floor(length / 4));
+  for (let i = 0; i < fade; i++) {
+    const t = i / fade;
+    data[i] = data[i] * t + data[length - fade + i] * (1 - t);
+  }
+  return buffer;
+}
+
+function stopNoiseNodes(ctrl) {
+  try {
+    ctrl.sourceNode?.stop();
+  } catch {
+    // ignore already stopped
+  }
+  try {
+    ctrl.lfoNode?.stop();
+  } catch {
+    // ignore already stopped
+  }
+  ctrl.sourceNode?.disconnect();
+  ctrl.lfoNode?.disconnect();
+  ctrl.filterNode?.disconnect();
+  ctrl.lfoGain?.disconnect();
+  ctrl.modGain?.disconnect();
+  ctrl.masterGain?.disconnect();
+
+  ctrl.sourceNode = null;
+  ctrl.lfoNode = null;
+  ctrl.filterNode = null;
+  ctrl.lfoGain = null;
+  ctrl.modGain = null;
+  ctrl.masterGain = null;
+  ctrl.activeNoiseType = 'off';
+}
+
+function syncPomodoroNoise(ctrl, data) {
+  const shouldPlay =
+    data.noiseType !== 'off' &&
+    (!data.noiseOnlyInFocus || (ctrl.running && data.mode === 'focus'));
+
+  if (!shouldPlay) {
+    stopNoiseNodes(ctrl);
+    return;
+  }
+
+  if (ctrl.activeNoiseType === data.noiseType && ctrl.masterGain) {
+    ctrl.masterGain.gain.setTargetAtTime(data.volume, ctrl.audioCtx.currentTime, 0.04);
+    return;
+  }
+
+  stopNoiseNodes(ctrl);
+  const ctx = ensureAudioContext(ctrl);
+  if (!ctx) return;
+
+  const source = ctx.createBufferSource();
+  source.buffer = buildNoiseBuffer(ctx, data.noiseType);
+  source.loop = true;
+
+  const filter = ctx.createBiquadFilter();
+  const masterGain = ctx.createGain();
+  masterGain.gain.value = data.volume;
+
+  if (data.noiseType === 'brown') {
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    source.connect(filter);
+    filter.connect(masterGain);
+  } else if (data.noiseType === 'pink') {
+    filter.type = 'lowpass';
+    filter.frequency.value = 1900;
+    source.connect(filter);
+    filter.connect(masterGain);
+  } else {
+    filter.type = 'bandpass';
+    filter.frequency.value = 1150;
+    filter.Q.value = 0.55;
+
+    const modGain = ctx.createGain();
+    modGain.gain.value = 0.78;
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.17;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 0.22;
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(modGain.gain);
+    source.connect(filter);
+    filter.connect(modGain);
+    modGain.connect(masterGain);
+    lfo.start();
+
+    ctrl.lfoNode = lfo;
+    ctrl.lfoGain = lfoGain;
+    ctrl.modGain = modGain;
+  }
+
+  masterGain.connect(ctx.destination);
+  source.start();
+
+  ctrl.sourceNode = source;
+  ctrl.filterNode = filter;
+  ctrl.masterGain = masterGain;
+  ctrl.activeNoiseType = data.noiseType;
+}
+
+function playPomodoroChime(ctrl) {
+  const ctx = ensureAudioContext(ctrl);
+  if (!ctx) return;
+
+  const notes = [523.25, 659.25];
+  const baseTime = ctx.currentTime;
+  notes.forEach((freq, idx) => {
+    const start = baseTime + idx * 0.16;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.48);
+  });
+}
+
+export function renderPomodoroBody(bodyEl, widget, _state, helpers) {
+  cleanupWidgetResources(widget.id);
+
+  const getModeDurationSec = (modeId) => {
+    const def = POMO_MODE_MAP.get(modeId) || POMO_MODES[0];
+    return clampInt(widget.data[def.key], def.min, def.max, def.def) * 60;
+  };
+
+  const ctrl = {
+    intervalId: null,
+    running: false,
+    endTime: 0,
+    totalSec: getModeDurationSec(widget.data.mode),
+    remainingSec: getModeDurationSec(widget.data.mode),
+    audioCtx: null,
+    sourceNode: null,
+    lfoNode: null,
+    filterNode: null,
+    lfoGain: null,
+    modGain: null,
+    masterGain: null,
+    activeNoiseType: 'off'
+  };
+  pomoControllers.set(widget.id, ctrl);
+
+  const modesRow = document.createElement('div');
+  modesRow.className = 'pomo-modes';
+
+  const modeBtns = new Map();
+  for (const modeDef of POMO_MODES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pomo-mode-btn';
+    btn.textContent = modeDef.label;
+    modeBtns.set(modeDef.id, btn);
+    modesRow.appendChild(btn);
+  }
+
+  const minWrap = document.createElement('label');
+  minWrap.className = 'pomo-min-wrap';
+  minWrap.title = 'Длительность активного режима (мин)';
+  const minInput = document.createElement('input');
+  minInput.type = 'number';
+  minInput.className = 'pomo-min-input';
+  const minUnit = document.createElement('span');
+  minUnit.textContent = 'м';
+  minWrap.append(minInput, minUnit);
+  modesRow.appendChild(minWrap);
+
+  const centerEl = document.createElement('div');
+  centerEl.className = 'pomo-center';
+
+  const clockEl = document.createElement('div');
+  clockEl.className = 'pomo-clock';
+
+  const metaEl = document.createElement('div');
+  metaEl.className = 'pomo-meta';
+
+  const progressBar = document.createElement('div');
+  progressBar.className = 'pomo-progress-bar';
+  const progressFill = document.createElement('div');
+  progressFill.className = 'pomo-progress-fill';
+  progressBar.appendChild(progressFill);
+
+  const controlsEl = document.createElement('div');
+  controlsEl.className = 'pomo-controls';
+
+  const startBtn = document.createElement('button');
+  startBtn.type = 'button';
+  startBtn.className = 'pomo-btn pomo-btn-primary';
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'pomo-btn';
+  resetBtn.textContent = 'Сброс';
+
+  controlsEl.append(startBtn, resetBtn);
+  centerEl.append(clockEl, metaEl, progressBar, controlsEl);
+
+  const noiseBox = document.createElement('div');
+  noiseBox.className = 'pomo-noise-box';
+
+  const noiseRow = document.createElement('div');
+  noiseRow.className = 'pomo-noise-row';
+
+  const noiseSelect = document.createElement('select');
+  noiseSelect.className = 'pomo-noise-select';
+  for (const optDef of NOISE_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = optDef.value;
+    opt.textContent = optDef.label;
+    noiseSelect.appendChild(opt);
+  }
+  noiseSelect.value = widget.data.noiseType;
+
+  const volInput = document.createElement('input');
+  volInput.type = 'range';
+  volInput.className = 'pomo-volume';
+  volInput.min = '0';
+  volInput.max = '1';
+  volInput.step = '0.02';
+  volInput.title = 'Громкость шума';
+  volInput.value = String(widget.data.volume);
+
+  noiseRow.append(noiseSelect, volInput);
+
+  const onlyFocusLabel = document.createElement('label');
+  onlyFocusLabel.className = 'pomo-only-focus';
+  const onlyFocusCb = document.createElement('input');
+  onlyFocusCb.type = 'checkbox';
+  onlyFocusCb.checked = Boolean(widget.data.noiseOnlyInFocus);
+  const onlyFocusText = document.createElement('span');
+  onlyFocusText.textContent = 'Только в фокусе';
+  onlyFocusLabel.append(onlyFocusCb, onlyFocusText);
+
+  noiseBox.append(noiseRow, onlyFocusLabel);
+  bodyEl.append(modesRow, centerEl, noiseBox);
+
+  const syncUi = () => {
+    const activeDef = POMO_MODE_MAP.get(widget.data.mode) || POMO_MODES[0];
+    for (const [id, btn] of modeBtns.entries()) {
+      btn.classList.toggle('active', id === widget.data.mode);
+    }
+    minInput.min = String(activeDef.min);
+    minInput.max = String(activeDef.max);
+    minInput.value = String(widget.data[activeDef.key]);
+
+    clockEl.textContent = formatSeconds(ctrl.remainingSec);
+    metaEl.textContent = `Сессий: ${widget.data.completedSessions}`;
+    const doneRatio =
+      ctrl.totalSec > 0 ? clamp((ctrl.totalSec - ctrl.remainingSec) / ctrl.totalSec, 0, 1) : 0;
+    progressFill.style.width = `${Math.round(doneRatio * 100)}%`;
+    startBtn.textContent = ctrl.running ? 'Пауза' : 'Старт';
+  };
+
+  const stopInterval = () => {
+    if (ctrl.intervalId !== null) {
+      clearInterval(ctrl.intervalId);
+      ctrl.intervalId = null;
+    }
+  };
+
+  const switchMode = (nextMode) => {
+    stopInterval();
+    ctrl.running = false;
+    widget.data.mode = nextMode;
+    ctrl.totalSec = getModeDurationSec(nextMode);
+    ctrl.remainingSec = ctrl.totalSec;
+    helpers.save();
+    syncUi();
+    syncPomodoroNoise(ctrl, widget.data);
+  };
+
+  const onIntervalComplete = () => {
+    stopInterval();
+    ctrl.running = false;
+    playPomodoroChime(ctrl);
+
+    if (widget.data.mode === 'focus') {
+      widget.data.completedSessions += 1;
+      const nextMode = widget.data.completedSessions % 4 === 0 ? 'long' : 'short';
+      switchMode(nextMode);
+    } else {
+      switchMode('focus');
+    }
+  };
+
+  for (const [modeId, btn] of modeBtns.entries()) {
+    btn.addEventListener('click', () => {
+      if (modeId !== widget.data.mode) {
+        switchMode(modeId);
+      }
+    });
+  }
+
+  minInput.addEventListener('change', () => {
+    const def = POMO_MODE_MAP.get(widget.data.mode) || POMO_MODES[0];
+    const nextMin = clampInt(minInput.value, def.min, def.max, def.def);
+    widget.data[def.key] = nextMin;
+    minInput.value = String(nextMin);
+    if (!ctrl.running) {
+      ctrl.totalSec = nextMin * 60;
+      ctrl.remainingSec = ctrl.totalSec;
+    }
+    helpers.save();
+    syncUi();
+  });
+
+  startBtn.addEventListener('click', () => {
+    if (ctrl.running) {
+      ctrl.remainingSec = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
+      ctrl.running = false;
+      stopInterval();
+      syncUi();
+      syncPomodoroNoise(ctrl, widget.data);
+      return;
+    }
+
+    if (ctrl.remainingSec <= 0) {
+      ctrl.totalSec = getModeDurationSec(widget.data.mode);
+      ctrl.remainingSec = ctrl.totalSec;
+    }
+    ctrl.running = true;
+    ctrl.endTime = Date.now() + ctrl.remainingSec * 1000;
+    syncUi();
+    syncPomodoroNoise(ctrl, widget.data);
+
+    stopInterval();
+    ctrl.intervalId = setInterval(() => {
+      const left = Math.ceil((ctrl.endTime - Date.now()) / 1000);
+      if (left <= 0) {
+        ctrl.remainingSec = 0;
+        syncUi();
+        onIntervalComplete();
+      } else if (left !== ctrl.remainingSec) {
+        ctrl.remainingSec = left;
+        syncUi();
+      }
+    }, 250);
+  });
+
+  resetBtn.addEventListener('click', () => {
+    stopInterval();
+    ctrl.running = false;
+    ctrl.totalSec = getModeDurationSec(widget.data.mode);
+    ctrl.remainingSec = ctrl.totalSec;
+    syncUi();
+    syncPomodoroNoise(ctrl, widget.data);
+  });
+
+  noiseSelect.addEventListener('change', () => {
+    widget.data.noiseType = VALID_NOISE.has(noiseSelect.value) ? noiseSelect.value : 'off';
+    helpers.save();
+    syncPomodoroNoise(ctrl, widget.data);
+  });
+
+  volInput.addEventListener('input', () => {
+    widget.data.volume = clamp(Number(volInput.value) || 0, 0, 1);
+    helpers.save();
+    syncPomodoroNoise(ctrl, widget.data);
+  });
+
+  onlyFocusCb.addEventListener('change', () => {
+    widget.data.noiseOnlyInFocus = onlyFocusCb.checked;
+    helpers.save();
+    syncPomodoroNoise(ctrl, widget.data);
+  });
+
+  syncUi();
+}
+
+export function cleanupWidgetResources(widgetId) {
+  if (!widgetId) return;
+  shelfRegistry.delete(widgetId);
+  if (lastHoveredShelfId === widgetId) {
+    lastHoveredShelfId = null;
+  }
+
+  const ctrl = pomoControllers.get(widgetId);
+  if (!ctrl) return;
+  if (ctrl.intervalId !== null) {
+    clearInterval(ctrl.intervalId);
+    ctrl.intervalId = null;
+  }
+  ctrl.running = false;
+  stopNoiseNodes(ctrl);
+  if (ctrl.audioCtx) {
+    ctrl.audioCtx.close().catch(() => {});
+    ctrl.audioCtx = null;
+  }
+  pomoControllers.delete(widgetId);
+}

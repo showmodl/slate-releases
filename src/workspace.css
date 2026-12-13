@@ -17,6 +17,7 @@
 .grid-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   flex-shrink: 0;
 }
@@ -486,7 +487,8 @@ body.slate-resizing {
   color: #ffffff;
 }
 
-.webclip-dark-btn {
+.webclip-dark-btn,
+.webclip-lock-btn {
   width: 30px;
   height: 28px;
   flex-shrink: 0;
@@ -502,19 +504,22 @@ body.slate-resizing {
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.webclip-dark-btn:hover {
+.webclip-dark-btn:hover,
+.webclip-lock-btn:hover {
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.16);
   color: #e5e7eb;
 }
 
-.webclip-dark-btn.active {
+.webclip-dark-btn.active,
+.webclip-lock-btn.active {
   background: rgba(99, 102, 241, 0.24);
   border-color: rgba(99, 102, 241, 0.65);
   color: #e0e7ff;
 }
 
-.webclip-dark-btn.active:hover {
+.webclip-dark-btn.active:hover,
+.webclip-lock-btn.active:hover {
   background: #6366f1;
   border-color: #6366f1;
   color: #ffffff;
@@ -535,4 +540,388 @@ body.slate-resizing {
 
 .webclip-interval-select:focus {
   border-color: rgba(99, 102, 241, 0.6);
+}
+
+/* ---------- Полка (файлы, папки и ссылки) ---------- */
+.shelf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.shelf-action-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d1d5db;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.shelf-action-btn:hover {
+  background: rgba(99, 102, 241, 0.2);
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #ffffff;
+}
+
+.shelf-action-btn.active {
+  background: rgba(99, 102, 241, 0.28);
+  border-color: rgba(99, 102, 241, 0.65);
+  color: #eef2ff;
+}
+
+.shelf-link-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.shelf-link-form[hidden] {
+  display: none !important;
+}
+
+.shelf-link-row {
+  display: flex;
+  gap: 6px;
+}
+
+.shelf-link-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f9fafb;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+}
+
+.shelf-link-input:focus {
+  border-color: rgba(99, 102, 241, 0.6);
+}
+
+.shelf-link-submit {
+  padding: 5px 12px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: none;
+  background: #6366f1;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.shelf-link-submit:hover {
+  background: #4f46e5;
+}
+
+.shelf-dropzone {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.02);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.shelf-dropzone.is-drag-over {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.14);
+}
+
+.shelf-empty-hint {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #6b7280;
+  font-size: 12.5px;
+  padding: 12px;
+  pointer-events: none;
+}
+
+.shelf-empty-hint[hidden] {
+  display: none !important;
+}
+
+.shelf-list {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 3px;
+}
+
+.shelf-list[hidden] {
+  display: none !important;
+}
+
+.shelf-list::-webkit-scrollbar { width: 5px; }
+.shelf-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+}
+
+.shelf-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.shelf-item:hover {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.35);
+}
+
+.shelf-item-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.shelf-item-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: #e5e7eb;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf-item-btn {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.shelf-item-btn:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.shelf-item-btn.is-del:hover {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+/* ---------- Pomodoro + офлайн-шум ---------- */
+.pomo-modes {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.pomo-mode-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: #9ca3af;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.pomo-mode-btn:hover {
+  color: #f3f4f6;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.pomo-mode-btn.active {
+  background: rgba(99, 102, 241, 0.25);
+  border-color: rgba(99, 102, 241, 0.6);
+  color: #eef2ff;
+}
+
+.pomo-min-wrap {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  color: #9ca3af;
+}
+
+.pomo-min-input {
+  width: 44px;
+  padding: 3px 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #161922;
+  color: #f9fafb;
+  font-size: 11.5px;
+  text-align: center;
+  outline: none;
+  user-select: text;
+}
+
+.pomo-min-input:focus {
+  border-color: rgba(99, 102, 241, 0.6);
+}
+
+.pomo-center {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.pomo-clock {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f9fafb;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.pomo-meta {
+  font-size: 11.5px;
+  color: #9ca3af;
+}
+
+.pomo-progress-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.pomo-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #6366f1, #818cf8);
+  transition: width 0.25s linear;
+}
+
+.pomo-controls {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.pomo-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e5e7eb;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.pomo-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.pomo-btn-primary {
+  border-color: #6366f1;
+  background: #6366f1;
+  color: #ffffff;
+}
+
+.pomo-btn-primary:hover {
+  background: #4f46e5;
+}
+
+.pomo-noise-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+}
+
+.pomo-noise-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pomo-noise-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #161922;
+  color: #e5e7eb;
+  font-size: 11.5px;
+  outline: none;
+  cursor: pointer;
+}
+
+.pomo-volume {
+  width: 76px;
+  flex-shrink: 0;
+  accent-color: #6366f1;
+  cursor: pointer;
+}
+
+.pomo-only-focus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #9ca3af;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pomo-only-focus input[type="checkbox"] {
+  accent-color: #6366f1;
+  cursor: pointer;
 }

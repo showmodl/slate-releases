@@ -1,0 +1,1190 @@
+const GRID_COLS = 12;
+const ROW_HEIGHT = 72;
+const GRID_GAP = 12;
+const ROW_STEP = 84;
+const MIN_COL_SPAN = 3;
+const MIN_ROW_SPAN = 2;
+const DEFAULT_ROW_SPAN = 5;
+const DEFAULT_COL_SPAN = 4;
+
+const STORAGE_PREFIX = 'slate_workspace_';
+const AI_PORT_KEY = 'slate_local_ai_port';
+const DEFAULT_AI_PORT = '1234';
+const WEBPANEL_PREFIX = 'webpanel_';
+const MIN_PANEL_VISIBLE_PX = 20;
+
+const RESIZE_DIRS = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
+
+const WIDGET_META = {
+  note: { title: 'Блокнот', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
+  checklist: { title: 'Чек-лист', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
+  ai: { title: 'Панель ИИ', colSpan: 6, rowSpan: DEFAULT_ROW_SPAN }
+};
+
+const AI_PROVIDERS = [
+  { value: 'lmstudio', label: 'LM Studio (Локально)', url: null },
+  { value: 'gemini', label: 'Gemini', url: 'https://gemini.google.com/app' },
+  { value: 'chatgpt', label: 'ChatGPT', url: 'https://chatgpt.com/' },
+  { value: 'claude', label: 'Claude', url: 'https://claude.ai/' }
+];
+
+const AI_PROVIDER_MAP = new Map(AI_PROVIDERS.map((p) => [p.value, p]));
+const VALID_PROVIDERS = new Set(AI_PROVIDERS.map((p) => p.value));
+const LEGACY_ROW_MAP = { 1: 3, 2: 5, 3: 7 };
+
+const spaces = new Map();
+const panelCache = new Map();
+const createdPanels = new Set();
+
+let isLayoutDragging = false;
+let syncRafId = null;
+
+const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
+function getWebPanelId(widgetId) {
+  return `${WEBPANEL_PREFIX}${widgetId}`;
+}
+
+function getProviderUrl(provider) {
+  return AI_PROVIDER_MAP.get(provider)?.url || null;
+}
+
+function tauriInvoke(cmd, args = {}) {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke !== 'function') return Promise.resolve();
+  try {
+    return Promise.resolve(invoke(cmd, args)).catch((err) => {
+      console.warn(`Slate: ошибка команды ${cmd}:`, err);
+    });
+  } catch (err) {
+    console.warn(`Slate: ошибка вызова ${cmd}:`, err);
+    return Promise.resolve();
+  }
+}
+
+function hideAllWebPanels() {
+  panelCache.clear();
+  tauriInvoke('hide_all_web_panels', {});
+}
+
+function removeWebPanel(widgetId) {
+  if (!widgetId) return;
+  const panelId = getWebPanelId(widgetId);
+  panelCache.delete(panelId);
+  createdPanels.delete(panelId);
+  tauriInvoke('remove_web_panel', { id: panelId });
+}
+
+function syncPanelVisibility(panelId, payload) {
+  const prev = panelCache.get(panelId);
+  const unchanged =
+    prev &&
+    prev.visible === payload.visible &&
+    (!payload.visible ||
+      (prev.url === payload.url &&
+        prev.x === payload.x &&
+        prev.y === payload.y &&
+        prev.width === payload.width &&
+        prev.height === payload.height));
+
+  if (unchanged) return;
+
+  panelCache.set(panelId, payload);
+  if (payload.visible) {
+    createdPanels.add(panelId);
+  }
+  tauriInvoke('upsert_web_panel', { id: panelId, ...payload });
+}
+
+function computeClippedPanelRect(webHostEl, gridEl, dockLimit) {
+  const hostRect = webHostEl.getBoundingClientRect();
+  const gridRect = gridEl.getBoundingClientRect();
+
+  const left = Math.max(0, hostRect.left, gridRect.left);
+  const top = Math.max(0, hostRect.top, gridRect.top);
+  const right = Math.min(window.innerWidth, hostRect.right, gridRect.right);
+  const bottom = Math.min(window.innerHeight, hostRect.bottom, gridRect.bottom, dockLimit);
+
+  return {
+    x: Math.round(left),
+    y: Math.round(top),
+    width: Math.round(right - left),
+    height: Math.round(bottom - top)
+  };
+}
+
+function syncAllWebPanels() {
+  const isPageVisible = document.visibilityState === 'visible';
+  const dockRect = document.querySelector('.bottom-dock')?.getBoundingClientRect();
+  const dockLimit = dockRect && dockRect.height > 0 ? dockRect.top - 8 : window.innerHeight;
+
+  for (const state of spaces.values()) {
+    const isSpaceActive = Boolean(state.container.closest('.workspace-view')?.classList.contains('active'));
+    const canShow = isSpaceActive && isPageVisible && !isLayoutDragging;
+
+    for (const widget of state.widgets) {
+      if (widget.type !== 'ai') continue;
+      const url = getProviderUrl(widget.data?.provider);
+      if (!url) continue;
+
+      const panelId = getWebPanelId(widget.id);
+      const webHostEl = state.webHostMap?.get(widget.id);
+
+      if (canShow && webHostEl) {
+        const rect = computeClippedPanelRect(webHostEl, state.grid, dockLimit);
+        if (rect.width > MIN_PANEL_VISIBLE_PX && rect.height > MIN_PANEL_VISIBLE_PX) {
+          syncPanelVisibility(panelId, { url, ...rect, visible: true });
+          continue;
+        }
+      }
+
+      if (createdPanels.has(panelId)) {
+        syncPanelVisibility(panelId, { url, x: 0, y: 0, width: 0, height: 0, visible: false });
+      }
+    }
+  }
+}
+
+function scheduleWebPanelsSync() {
+  if (syncRafId !== null) return;
+  syncRafId = requestAnimationFrame(() => {
+    syncRafId = null;
+    syncAllWebPanels();
+  });
+}
+
+function generateId(existingIds) {
+  let id = '';
+  do {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      id = crypto.randomUUID().slice(0, 8);
+    } else {
+      id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+  } while (!id || (existingIds && existingIds.has(id)));
+  return id;
+}
+
+function dispatchLayoutEvent(name, detail) {
+  window.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+function getAiPort() {
+  const saved = localStorage.getItem(AI_PORT_KEY);
+  const port = saved ? saved.replace(/\D/g, '') : '';
+  return port !== '' ? port : DEFAULT_AI_PORT;
+}
+
+function setAiPort(port) {
+  const clean = String(port || '').replace(/\D/g, '') || DEFAULT_AI_PORT;
+  localStorage.setItem(AI_PORT_KEY, clean);
+  document.querySelectorAll('.ai-port-input').forEach((input) => {
+    if (input.value !== clean) input.value = clean;
+  });
+}
+
+function rectsOverlap(a, b) {
+  return (
+    a.colStart < b.colStart + b.colSpan &&
+    a.colStart + a.colSpan > b.colStart &&
+    a.rowStart < b.rowStart + b.rowSpan &&
+    a.rowStart + a.rowSpan > b.rowStart
+  );
+}
+
+function findFreePosition(widgets, colSpan, rowSpan) {
+  const maxExistingRow = widgets.reduce((max, w) => Math.max(max, w.rowStart + w.rowSpan - 1), 0);
+  for (let row = 1; row <= maxExistingRow + 1; row++) {
+    for (let col = 1; col <= GRID_COLS - colSpan + 1; col++) {
+      const candidate = { colStart: col, rowStart: row, colSpan, rowSpan };
+      if (!widgets.some((w) => rectsOverlap(candidate, w))) {
+        return { colStart: col, rowStart: row };
+      }
+    }
+  }
+  return { colStart: 1, rowStart: maxExistingRow + 1 };
+}
+
+function resolveCollisions(widgets, anchorId) {
+  const anchor = anchorId ? widgets.find((w) => w.id === anchorId) : null;
+  const others = widgets
+    .filter((w) => w.id !== anchorId)
+    .sort((a, b) => a.rowStart - b.rowStart || a.colStart - b.colStart);
+
+  const placed = anchor ? [anchor] : [];
+  for (const w of others) {
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const p of placed) {
+        if (rectsOverlap(w, p)) {
+          w.rowStart = p.rowStart + p.rowSpan;
+          moved = true;
+          break;
+        }
+      }
+    }
+    placed.push(w);
+  }
+}
+
+function normalizeWidgetData(type, rawData) {
+  if (type === 'note') {
+    const text =
+      typeof rawData === 'string'
+        ? rawData
+        : typeof rawData?.text === 'string'
+          ? rawData.text
+          : typeof rawData?.content === 'string'
+            ? rawData.content
+            : '';
+    return { text };
+  }
+  if (type === 'checklist') {
+    const items = Array.isArray(rawData?.items)
+      ? rawData.items.map((item) => ({
+          id: typeof item?.id === 'string' && item.id ? item.id : generateId(),
+          text: String(item?.text ?? ''),
+          done: Boolean(item?.done)
+        }))
+      : [];
+    return { items };
+  }
+  const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
+  const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
+  const messages = Array.isArray(rawData?.messages)
+    ? rawData.messages
+        .filter((m) => m && (m.content != null || m.text != null))
+        .map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user',
+          content: String(m.content ?? m.text ?? '')
+        }))
+    : [];
+  return { provider, port, messages };
+}
+
+function createStarterWidgets(spaceId) {
+  const usedIds = new Set();
+  const make = (type, title, colStart, colSpan, rowStart = 1, rowSpan = DEFAULT_ROW_SPAN) => {
+    const id = generateId(usedIds);
+    usedIds.add(id);
+    return {
+      id,
+      type,
+      title,
+      colStart,
+      rowStart,
+      colSpan,
+      rowSpan,
+      data: normalizeWidgetData(type, null)
+    };
+  };
+
+  if (spaceId === 'study') {
+    return [
+      make('note', 'Конспекты', 1, 4),
+      make('checklist', 'Задачи по учёбе', 5, 4),
+      make('ai', 'Ассистент ИИ', 9, 4)
+    ];
+  }
+  if (spaceId === 'work') {
+    return [
+      make('checklist', 'Рабочие задачи', 1, 6),
+      make('ai', 'Ассистент ИИ', 7, 6)
+    ];
+  }
+  return [];
+}
+
+function saveWidgets(spaceId, widgets) {
+  try {
+    localStorage.setItem(STORAGE_PREFIX + spaceId, JSON.stringify(widgets));
+  } catch (err) {
+    console.error('Не удалось сохранить раскладку:', err);
+  }
+}
+
+function loadAndMigrateWidgets(spaceId) {
+  const raw = localStorage.getItem(STORAGE_PREFIX + spaceId);
+  if (raw === null || raw === '') {
+    const starter = createStarterWidgets(spaceId);
+    saveWidgets(spaceId, starter);
+    return starter;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    const starter = createStarterWidgets(spaceId);
+    saveWidgets(spaceId, starter);
+    return starter;
+  }
+
+  if (!Array.isArray(parsed)) {
+    const starter = createStarterWidgets(spaceId);
+    saveWidgets(spaceId, starter);
+    return starter;
+  }
+
+  const seenIds = new Set();
+  const positioned = [];
+  const legacy = [];
+  let changed = false;
+
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') {
+      changed = true;
+      continue;
+    }
+
+    const type = WIDGET_META[item.type] ? item.type : 'note';
+    let id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id || seenIds.has(id)) {
+      id = generateId(seenIds);
+      changed = true;
+    }
+    seenIds.add(id);
+
+    const title = typeof item.title === 'string' && item.title.trim() ? item.title : WIDGET_META[type].title;
+    const colSpan = clamp(Math.round(Number(item.colSpan)) || WIDGET_META[type].colSpan, MIN_COL_SPAN, GRID_COLS);
+    const hasCoords =
+      item.colStart !== undefined &&
+      item.colStart !== null &&
+      item.rowStart !== undefined &&
+      item.rowStart !== null &&
+      Number.isFinite(Number(item.colStart)) &&
+      Number.isFinite(Number(item.rowStart));
+
+    if (!hasCoords) {
+      const rawRow = Math.round(Number(item.rowSpan));
+      const rowSpan = LEGACY_ROW_MAP[rawRow] ?? Math.max(MIN_ROW_SPAN, rawRow || DEFAULT_ROW_SPAN);
+      changed = true;
+      legacy.push({
+        id,
+        type,
+        title,
+        colStart: 1,
+        rowStart: 1,
+        colSpan,
+        rowSpan,
+        data: normalizeWidgetData(type, item.data)
+      });
+    } else {
+      const colStart = clamp(Math.round(Number(item.colStart)), 1, GRID_COLS - colSpan + 1);
+      const rowStart = Math.max(1, Math.round(Number(item.rowStart)));
+      const rowSpan = Math.max(MIN_ROW_SPAN, Math.round(Number(item.rowSpan)) || DEFAULT_ROW_SPAN);
+      if (colStart !== item.colStart || rowStart !== item.rowStart || colSpan !== item.colSpan || rowSpan !== item.rowSpan) {
+        changed = true;
+      }
+      positioned.push({
+        id,
+        type,
+        title,
+        colStart,
+        rowStart,
+        colSpan,
+        rowSpan,
+        data: normalizeWidgetData(type, item.data)
+      });
+    }
+  }
+
+  const placed = [];
+  for (const w of positioned) {
+    if (placed.some((p) => rectsOverlap(w, p))) {
+      const prevRow = w.rowStart;
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const p of placed) {
+          if (rectsOverlap(w, p)) {
+            w.rowStart = p.rowStart + p.rowSpan;
+            moved = true;
+            break;
+          }
+        }
+      }
+      if (w.rowStart !== prevRow) changed = true;
+    }
+    placed.push(w);
+  }
+
+  for (const w of legacy) {
+    const pos = findFreePosition(placed, w.colSpan, w.rowSpan);
+    w.colStart = pos.colStart;
+    w.rowStart = pos.rowStart;
+    placed.push(w);
+  }
+
+  if (changed) saveWidgets(spaceId, placed);
+  return placed;
+}
+
+function getGridMetrics(grid) {
+  const style = getComputedStyle(grid);
+  const padLeft = parseFloat(style.paddingLeft) || 0;
+  const padRight = parseFloat(style.paddingRight) || 0;
+  const parsedColGap = parseFloat(style.columnGap);
+  const parsedRowGap = parseFloat(style.rowGap);
+  const colGap = Number.isFinite(parsedColGap) ? parsedColGap : GRID_GAP;
+  const rowGap = Number.isFinite(parsedRowGap) ? parsedRowGap : GRID_GAP;
+  const contentWidth = Math.max(GRID_COLS * 40, grid.clientWidth - padLeft - padRight);
+  const colWidth = (contentWidth - (GRID_COLS - 1) * colGap) / GRID_COLS;
+  return {
+    colStep: colWidth + colGap,
+    rowStep: ROW_HEIGHT + rowGap || ROW_STEP
+  };
+}
+
+function updateCardPosition(cardEl, widget) {
+  cardEl.style.gridColumn = `${widget.colStart} / span ${widget.colSpan}`;
+  cardEl.style.gridRow = `${widget.rowStart} / span ${widget.rowSpan}`;
+}
+
+function applyAllPositions(state) {
+  for (const widget of state.widgets) {
+    const cardEl = state.cardMap.get(widget.id);
+    if (cardEl) updateCardPosition(cardEl, widget);
+  }
+}
+
+function syncEmptyHint(state) {
+  let hint = state.grid.querySelector('.grid-empty-hint');
+  if (state.widgets.length === 0) {
+    if (!hint) {
+      hint = document.createElement('div');
+      hint.className = 'grid-empty-hint';
+      hint.textContent = 'Добавьте виджеты с помощью панели сверху';
+      state.grid.appendChild(hint);
+    }
+  } else if (hint) {
+    hint.remove();
+  }
+}
+
+function renderNoteBody(bodyEl, widget, state) {
+  const textarea = document.createElement('textarea');
+  textarea.className = 'note-textarea';
+  textarea.placeholder = 'Пишите заметки здесь...';
+  textarea.value = widget.data.text || '';
+  textarea.addEventListener('input', () => {
+    widget.data.text = textarea.value;
+    saveWidgets(state.spaceId, state.widgets);
+  });
+  bodyEl.appendChild(textarea);
+}
+
+function renderChecklistBody(bodyEl, widget, state) {
+  const form = document.createElement('form');
+  form.className = 'todo-add-row';
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'todo-input';
+  input.placeholder = 'Новая задача...';
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'submit';
+  addBtn.className = 'todo-add-btn';
+  addBtn.textContent = '+';
+
+  form.append(input, addBtn);
+
+  const list = document.createElement('ul');
+  list.className = 'todo-list';
+
+  const appendItemRow = (item) => {
+    const li = document.createElement('li');
+    li.className = 'todo-item';
+    li.classList.toggle('done', item.done);
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = item.done;
+    checkbox.addEventListener('change', () => {
+      item.done = checkbox.checked;
+      li.classList.toggle('done', item.done);
+      saveWidgets(state.spaceId, state.widgets);
+    });
+
+    const textSpan = document.createElement('span');
+    textSpan.className = 'todo-text';
+    textSpan.textContent = item.text;
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'todo-del-btn';
+    delBtn.setAttribute('aria-label', 'Удалить задачу');
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', () => {
+      widget.data.items = widget.data.items.filter((x) => x !== item);
+      li.remove();
+      saveWidgets(state.spaceId, state.widgets);
+    });
+
+    li.append(checkbox, textSpan, delBtn);
+    list.appendChild(li);
+  };
+
+  widget.data.items.forEach(appendItemRow);
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    const item = { id: generateId(), text, done: false };
+    widget.data.items.push(item);
+    appendItemRow(item);
+    input.value = '';
+    saveWidgets(state.spaceId, state.widgets);
+  });
+
+  bodyEl.append(form, list);
+}
+
+function renderAiBody(bodyEl, widget, state) {
+  const toolbar = document.createElement('div');
+  toolbar.className = 'ai-toolbar';
+
+  const providerSelect = document.createElement('select');
+  providerSelect.className = 'ai-provider-select';
+  for (const p of AI_PROVIDERS) {
+    const opt = document.createElement('option');
+    opt.value = p.value;
+    opt.textContent = p.label;
+    providerSelect.appendChild(opt);
+  }
+  providerSelect.value = VALID_PROVIDERS.has(widget.data.provider) ? widget.data.provider : 'lmstudio';
+
+  const portInput = document.createElement('input');
+  portInput.type = 'text';
+  portInput.inputMode = 'numeric';
+  portInput.maxLength = 5;
+  portInput.className = 'ai-port-input';
+  portInput.placeholder = DEFAULT_AI_PORT;
+  portInput.title = 'Порт локального сервера (например, 1234 или 1235)';
+  portInput.value = widget.data.port || getAiPort();
+
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.className = 'ai-reload-btn';
+  reloadBtn.title = 'Перезагрузить панель';
+  reloadBtn.setAttribute('aria-label', 'Перезагрузить панель');
+  reloadBtn.textContent = '↻';
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'ai-clear-btn';
+  clearBtn.textContent = 'Очистить';
+
+  toolbar.append(providerSelect, portInput, reloadBtn, clearBtn);
+
+  const messagesEl = document.createElement('div');
+  messagesEl.className = 'ai-messages';
+
+  const form = document.createElement('form');
+  form.className = 'ai-input-row';
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'ai-input';
+  input.placeholder = 'Спросить нейросеть...';
+
+  const sendBtn = document.createElement('button');
+  sendBtn.type = 'submit';
+  sendBtn.className = 'ai-send-btn';
+  sendBtn.textContent = 'Отправить';
+
+  form.append(input, sendBtn);
+
+  const webHostEl = document.createElement('div');
+  webHostEl.className = 'ai-web-host';
+  const placeholderEl = document.createElement('span');
+  placeholderEl.className = 'ai-web-placeholder';
+  placeholderEl.textContent = 'Веб-панель ИИ';
+  webHostEl.appendChild(placeholderEl);
+  state.webHostMap.set(widget.id, webHostEl);
+  state.resizeObserver?.observe(webHostEl);
+
+  bodyEl.append(toolbar, messagesEl, form, webHostEl);
+
+  const appendMessageEl = (role, text) => {
+    const msgEl = document.createElement('div');
+    msgEl.className = `ai-msg ai-msg-${role}`;
+    msgEl.textContent = text;
+    messagesEl.appendChild(msgEl);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return msgEl;
+  };
+
+  const syncProviderMode = () => {
+    const isLmStudio = providerSelect.value === 'lmstudio';
+    portInput.style.display = isLmStudio ? '' : 'none';
+    clearBtn.style.display = isLmStudio ? '' : 'none';
+    messagesEl.style.display = isLmStudio ? '' : 'none';
+    form.style.display = isLmStudio ? '' : 'none';
+    reloadBtn.style.display = isLmStudio ? 'none' : '';
+    webHostEl.style.display = isLmStudio ? 'none' : '';
+  };
+
+  widget.data.messages.forEach((m) => appendMessageEl(m.role, m.content));
+  syncProviderMode();
+
+  portInput.addEventListener('input', () => {
+    portInput.value = portInput.value.replace(/\D/g, '');
+    const valid = portInput.value || DEFAULT_AI_PORT;
+    widget.data.port = valid;
+    setAiPort(valid);
+    saveWidgets(state.spaceId, state.widgets);
+  });
+
+  portInput.addEventListener('blur', () => {
+    const num = Number(portInput.value);
+    const valid = portInput.value && num >= 1 && num <= 65535 ? portInput.value : DEFAULT_AI_PORT;
+    portInput.value = valid;
+    widget.data.port = valid;
+    setAiPort(valid);
+    saveWidgets(state.spaceId, state.widgets);
+  });
+
+  providerSelect.addEventListener('change', () => {
+    const provider = providerSelect.value;
+    widget.data.provider = provider;
+    syncProviderMode();
+    saveWidgets(state.spaceId, state.widgets);
+    dispatchLayoutEvent('slate:ai-provider-changed', {
+      spaceId: state.spaceId,
+      widgetId: widget.id,
+      provider
+    });
+    if (provider === 'lmstudio') {
+      removeWebPanel(widget.id);
+    } else {
+      scheduleWebPanelsSync();
+    }
+  });
+
+  reloadBtn.addEventListener('click', () => {
+    tauriInvoke('reload_web_panel', { id: getWebPanelId(widget.id) });
+  });
+
+  clearBtn.addEventListener('click', () => {
+    widget.data.messages = [];
+    messagesEl.replaceChildren();
+    saveWidgets(state.spaceId, state.widgets);
+  });
+
+  let isSending = false;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (isSending) return;
+    if (providerSelect.value !== 'lmstudio') return;
+
+    const text = input.value.trim();
+    if (!text) return;
+
+    const rawPort = (portInput.value || getAiPort()).replace(/\D/g, '');
+    const portNum = Number(rawPort);
+    if (!rawPort || portNum < 1 || portNum > 65535) {
+      appendMessageEl('system', 'Укажите корректный порт (1–65535).');
+      return;
+    }
+    setAiPort(rawPort);
+
+    widget.data.messages.push({ role: 'user', content: text });
+    appendMessageEl('user', text);
+    input.value = '';
+    saveWidgets(state.spaceId, state.widgets);
+
+    const apiMessages = widget.data.messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    isSending = true;
+    sendBtn.disabled = true;
+    const pendingEl = appendMessageEl('system', 'Думаю...');
+
+    try {
+      const res = await fetch(`http://localhost:${rawPort}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'local-model', messages: apiMessages, temperature: 0.7 })
+      });
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
+
+      const content = data?.choices?.[0]?.message?.content;
+      if (!res.ok || typeof content !== 'string' || !content.trim()) {
+        const errText = data?.error?.message || (!res.ok ? `Ошибка HTTP ${res.status}` : 'Модель не вернула ответ');
+        appendMessageEl('system', errText);
+        return;
+      }
+
+      widget.data.messages.push({ role: 'assistant', content });
+      appendMessageEl('assistant', content);
+      saveWidgets(state.spaceId, state.widgets);
+    } catch {
+      appendMessageEl(
+        'system',
+        `Ошибка подключения к локальному серверу (порт ${rawPort}). Убедитесь, что сервер запущен и включён CORS.`
+      );
+    } finally {
+      pendingEl.remove();
+      isSending = false;
+      sendBtn.disabled = false;
+    }
+  });
+}
+
+function attachGridPointerSession({
+  triggerEvent,
+  grid,
+  cardEl,
+  state,
+  threshold,
+  activeClass,
+  bodyClass,
+  computeTarget,
+  onCommit
+}) {
+  const pointerId = triggerEvent.pointerId;
+  const startX = triggerEvent.clientX;
+  const startY = triggerEvent.clientY;
+  const startRect = grid.getBoundingClientRect();
+  const startContentX = startX - startRect.left + grid.scrollLeft;
+  const startContentY = startY - startRect.top + grid.scrollTop;
+
+  let lastX = startX;
+  let lastY = startY;
+  let active = false;
+  let previewEl = null;
+  let target = null;
+
+  const updatePreview = () => {
+    const metrics = getGridMetrics(grid);
+    const curRect = grid.getBoundingClientRect();
+    const dx = lastX - curRect.left + grid.scrollLeft - startContentX;
+    const dy = lastY - curRect.top + grid.scrollTop - startContentY;
+    target = computeTarget(Math.round(dx / metrics.colStep), Math.round(dy / metrics.rowStep));
+    if (previewEl) {
+      previewEl.style.gridColumn = `${target.colStart} / span ${target.colSpan}`;
+      previewEl.style.gridRow = `${target.rowStart} / span ${target.rowSpan}`;
+    }
+  };
+
+  const activate = () => {
+    active = true;
+    window.getSelection()?.removeAllRanges();
+    cardEl.classList.add(activeClass);
+    document.body.classList.add(bodyClass);
+    previewEl = document.createElement('div');
+    previewEl.className = 'grid-drop-preview';
+    grid.appendChild(previewEl);
+    grid.addEventListener('scroll', updatePreview);
+    dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: true });
+    updatePreview();
+  };
+
+  const cleanup = (commit) => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('blur', onCancel);
+    grid.removeEventListener('scroll', updatePreview);
+    if (!active) return;
+
+    cardEl.classList.remove(activeClass);
+    document.body.classList.remove(bodyClass);
+    previewEl?.remove();
+    dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
+    if (commit && target) onCommit(target);
+  };
+
+  const onMove = (ev) => {
+    if (ev.pointerId !== pointerId) return;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    if (!active) {
+      if (Math.hypot(lastX - startX, lastY - startY) <= threshold) return;
+      activate();
+      return;
+    }
+    updatePreview();
+  };
+
+  const onUp = (ev) => {
+    if (ev.pointerId !== pointerId) return;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    if (active) updatePreview();
+    cleanup(true);
+  };
+
+  const onCancel = (ev) => {
+    if (ev.type !== 'blur' && ev.pointerId !== pointerId) return;
+    cleanup(false);
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
+  window.addEventListener('blur', onCancel);
+
+  if (threshold === 0) activate();
+}
+
+function createWidgetCard(widget, state) {
+  const cardEl = document.createElement('div');
+  cardEl.className = `widget-card widget-type-${widget.type}`;
+  cardEl.dataset.widgetId = widget.id;
+  updateCardPosition(cardEl, widget);
+
+  const headerEl = document.createElement('div');
+  headerEl.className = 'widget-header';
+
+  const titleEl = document.createElement('span');
+  titleEl.className = 'widget-title';
+  titleEl.title = 'Двойной клик — переименовать';
+  titleEl.textContent = widget.title;
+
+  const controlsEl = document.createElement('div');
+  controlsEl.className = 'widget-controls';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'widget-ctrl-btn';
+  closeBtn.title = 'Удалить виджет';
+  closeBtn.setAttribute('aria-label', 'Удалить виджет');
+  closeBtn.textContent = '✕';
+
+  controlsEl.appendChild(closeBtn);
+  headerEl.append(titleEl, controlsEl);
+
+  const bodyEl = document.createElement('div');
+  bodyEl.className = 'widget-body';
+
+  if (widget.type === 'note') {
+    renderNoteBody(bodyEl, widget, state);
+  } else if (widget.type === 'checklist') {
+    renderChecklistBody(bodyEl, widget, state);
+  } else {
+    renderAiBody(bodyEl, widget, state);
+  }
+
+  cardEl.append(headerEl, bodyEl);
+
+  for (const dir of RESIZE_DIRS) {
+    const handle = document.createElement('div');
+    handle.className = `widget-resize-handle resize-${dir}`;
+    handle.dataset.resizeDir = dir;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+
+      const orig = {
+        colStart: widget.colStart,
+        rowStart: widget.rowStart,
+        colSpan: widget.colSpan,
+        rowSpan: widget.rowSpan
+      };
+      const rightEdge = orig.colStart + orig.colSpan;
+      const bottomEdge = orig.rowStart + orig.rowSpan;
+
+      attachGridPointerSession({
+        triggerEvent: e,
+        grid: state.grid,
+        cardEl,
+        state,
+        threshold: 0,
+        activeClass: 'is-resizing',
+        bodyClass: 'slate-resizing',
+        computeTarget: (colDelta, rowDelta) => {
+          let { colStart, rowStart, colSpan, rowSpan } = orig;
+          if (dir.includes('e')) {
+            colSpan = clamp(orig.colSpan + colDelta, MIN_COL_SPAN, GRID_COLS - orig.colStart + 1);
+          } else if (dir.includes('w')) {
+            colStart = clamp(orig.colStart + colDelta, 1, rightEdge - MIN_COL_SPAN);
+            colSpan = rightEdge - colStart;
+          }
+          if (dir.includes('s')) {
+            rowSpan = Math.max(MIN_ROW_SPAN, orig.rowSpan + rowDelta);
+          } else if (dir.includes('n')) {
+            rowStart = clamp(orig.rowStart + rowDelta, 1, bottomEdge - MIN_ROW_SPAN);
+            rowSpan = bottomEdge - rowStart;
+          }
+          return { colStart, rowStart, colSpan, rowSpan };
+        },
+        onCommit: (next) => {
+          if (
+            next.colStart === widget.colStart &&
+            next.rowStart === widget.rowStart &&
+            next.colSpan === widget.colSpan &&
+            next.rowSpan === widget.rowSpan
+          ) {
+            return;
+          }
+          Object.assign(widget, next);
+          resolveCollisions(state.widgets, widget.id);
+          applyAllPositions(state);
+          saveWidgets(state.spaceId, state.widgets);
+          dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+        }
+      });
+    });
+    cardEl.appendChild(handle);
+  }
+
+  closeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const webHostEl = state.webHostMap?.get(widget.id);
+    if (webHostEl) state.resizeObserver?.unobserve(webHostEl);
+    state.widgets = state.widgets.filter((w) => w.id !== widget.id);
+    state.cardMap.delete(widget.id);
+    state.webHostMap?.delete(widget.id);
+    cardEl.remove();
+    syncEmptyHint(state);
+    saveWidgets(state.spaceId, state.widgets);
+    dispatchLayoutEvent('slate:widget-removed', { spaceId: state.spaceId, widgetId: widget.id });
+    dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+  });
+
+  titleEl.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    if (headerEl.dataset.editing === 'true') return;
+    headerEl.dataset.editing = 'true';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'widget-title-input';
+    input.value = widget.title;
+
+    titleEl.style.display = 'none';
+    headerEl.insertBefore(input, titleEl);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return;
+      finished = true;
+      delete headerEl.dataset.editing;
+      const nextTitle = input.value.trim();
+      const changed = save && nextTitle && nextTitle !== widget.title;
+      if (changed) {
+        widget.title = nextTitle;
+        saveWidgets(state.spaceId, state.widgets);
+      }
+      titleEl.textContent = widget.title;
+      input.remove();
+      titleEl.style.display = '';
+      if (changed) dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+    };
+
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        finish(true);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+  });
+
+  headerEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (headerEl.dataset.editing === 'true') return;
+    if (e.target.closest('.widget-controls, button, input')) return;
+
+    const origCol = widget.colStart;
+    const origRow = widget.rowStart;
+
+    attachGridPointerSession({
+      triggerEvent: e,
+      grid: state.grid,
+      cardEl,
+      state,
+      threshold: 4,
+      activeClass: 'is-dragging',
+      bodyClass: 'slate-dragging',
+      computeTarget: (colDelta, rowDelta) => ({
+        colStart: clamp(origCol + colDelta, 1, GRID_COLS - widget.colSpan + 1),
+        rowStart: Math.max(1, origRow + rowDelta),
+        colSpan: widget.colSpan,
+        rowSpan: widget.rowSpan
+      }),
+      onCommit: (next) => {
+        if (next.colStart === widget.colStart && next.rowStart === widget.rowStart) return;
+        widget.colStart = next.colStart;
+        widget.rowStart = next.rowStart;
+        resolveCollisions(state.widgets, widget.id);
+        applyAllPositions(state);
+        saveWidgets(state.spaceId, state.widgets);
+        dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+      }
+    });
+  });
+
+  return cardEl;
+}
+
+function addWidget(spaceId, type) {
+  const state = spaces.get(spaceId);
+  if (!state || !WIDGET_META[type]) return;
+
+  const meta = WIDGET_META[type];
+  const existingIds = new Set(state.widgets.map((w) => w.id));
+  const pos = findFreePosition(state.widgets, meta.colSpan, meta.rowSpan);
+  const widget = {
+    id: generateId(existingIds),
+    type,
+    title: meta.title,
+    colStart: pos.colStart,
+    rowStart: pos.rowStart,
+    colSpan: meta.colSpan,
+    rowSpan: meta.rowSpan,
+    data: normalizeWidgetData(type, null)
+  };
+
+  state.widgets.push(widget);
+  syncEmptyHint(state);
+  const cardEl = createWidgetCard(widget, state);
+  state.cardMap.set(widget.id, cardEl);
+  state.grid.appendChild(cardEl);
+  saveWidgets(spaceId, state.widgets);
+  cardEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  dispatchLayoutEvent('slate:layout-changed', { spaceId });
+}
+
+export function initWorkspaceGrid(spaceId) {
+  const container = document.getElementById(`grid-${spaceId}`);
+  if (!container) return;
+
+  container.classList.remove('empty-grid');
+  container.classList.add('modular-workspace');
+
+  const existingState = spaces.get(spaceId);
+  if (existingState && existingState.container === container) {
+    applyAllPositions(existingState);
+    scheduleWebPanelsSync();
+    return;
+  }
+  existingState?.resizeObserver?.disconnect();
+
+  container.innerHTML = '';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'grid-toolbar';
+
+  const defs = [
+    { type: 'note', label: '+ Блокнот' },
+    { type: 'checklist', label: '+ Чек-лист' },
+    { type: 'ai', label: '+ Панель ИИ' }
+  ];
+  for (const def of defs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'grid-add-btn';
+    btn.textContent = def.label;
+    btn.addEventListener('click', () => addWidget(spaceId, def.type));
+    toolbar.appendChild(btn);
+  }
+
+  const grid = document.createElement('div');
+  grid.className = 'modular-grid';
+
+  container.append(toolbar, grid);
+
+  const widgets = loadAndMigrateWidgets(spaceId);
+  const state = {
+    spaceId,
+    container,
+    grid,
+    widgets,
+    cardMap: new Map(),
+    webHostMap: new Map(),
+    resizeObserver: null
+  };
+  spaces.set(spaceId, state);
+
+  if (typeof ResizeObserver === 'function') {
+    state.resizeObserver = new ResizeObserver(() => {
+      scheduleWebPanelsSync();
+    });
+    state.resizeObserver.observe(grid);
+  }
+
+  for (const widget of widgets) {
+    const cardEl = createWidgetCard(widget, state);
+    state.cardMap.set(widget.id, cardEl);
+    grid.appendChild(cardEl);
+  }
+  syncEmptyHint(state);
+
+  grid.addEventListener('scroll', scheduleWebPanelsSync, { passive: true });
+
+  scheduleWebPanelsSync();
+}
+
+export function initAllWorkspaces() {
+  initWorkspaceGrid('study');
+  initWorkspaceGrid('work');
+}
+
+window.addEventListener('slate:workspace-changed', () => {
+  hideAllWebPanels();
+  scheduleWebPanelsSync();
+});
+
+window.addEventListener('slate:workspace-removed', (e) => {
+  const spaceId = e.detail?.spaceId;
+  const state = spaceId ? spaces.get(spaceId) : null;
+  if (state) {
+    for (const widget of state.widgets) {
+      if (widget.type === 'ai' && (getProviderUrl(widget.data?.provider) || createdPanels.has(getWebPanelId(widget.id)))) {
+        removeWebPanel(widget.id);
+      }
+    }
+    state.resizeObserver?.disconnect();
+    spaces.delete(spaceId);
+  }
+  scheduleWebPanelsSync();
+});
+
+window.addEventListener('slate:layout-drag', (e) => {
+  if (e.detail?.dragging === true) {
+    isLayoutDragging = true;
+    hideAllWebPanels();
+  } else {
+    isLayoutDragging = false;
+    scheduleWebPanelsSync();
+  }
+});
+
+window.addEventListener('slate:layout-changed', () => {
+  scheduleWebPanelsSync();
+});
+
+window.addEventListener('slate:widget-removed', (e) => {
+  const widgetId = e.detail?.widgetId;
+  if (widgetId) {
+    removeWebPanel(widgetId);
+  }
+});
+
+window.addEventListener('resize', () => {
+  scheduleWebPanelsSync();
+  // Re-sync after the Windows maximize/restore animation finishes (~150ms),
+  // so panel coordinates are recalculated against the final window size.
+  setTimeout(() => scheduleWebPanelsSync(), 150);
+});
+document.addEventListener('visibilitychange', scheduleWebPanelsSync);

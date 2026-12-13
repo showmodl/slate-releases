@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script type="module" src="main.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+
+    <header class="top-bar">
+      <div class="brand">SLATE</div>
+      <div class="music-bar" id="music-player">
+        <div class="track-cover" id="track-cover"></div>
+        <div class="track-text">
+          <span id="track-title">Нет активного трека</span>
+          <span id="track-artist">Windows Media</span>
+        </div>
+        <div class="track-controls">
+          <button id="btn-prev">⏮</button>
+          <button id="btn-play">▶</button>
+          <button id="btn-next">⏭</button>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="system-clock">12:00</span>
+        <button id="btn-plugins" title="Плагины">🧩</button>
+      </div>
+    </header>
+
+    <main class="workspace-area">
+      <section class="workspace-view active" data-space="games">
+        <div class="empty-grid" id="grid-games">Пространство «Игры» — здесь появится библиотека</div>
+      </section>
+      <section class="workspace-view" data-space="study">
+        <div class="empty-grid" id="grid-study">Пространство «Учёба» — модульная сетка</div>
+      </section>
+      <section class="workspace-view" data-space="work">
+        <div class="empty-grid" id="grid-work">Пространство «Работа» — рабочие виджеты</div>
+      </section>
+    </main>
+
+    <footer class="bottom-dock">
+      <nav class="dock-nav" id="dock-nav">
+        <button class="dock-btn active" data-target="games">Игры</button>
+        <button class="dock-btn" data-target="study">Учёба</button>
+        <button class="dock-btn" data-target="work">Работа</button>
+        <button class="dock-add" id="btn-add-space" title="Добавить пространство">+</button>
+      </nav>
+    </footer>
+
+  </div>
+</body>
+</html>

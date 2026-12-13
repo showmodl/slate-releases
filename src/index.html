@@ -19,12 +19,18 @@
           <span id="track-artist">Windows Media</span>
         </div>
         <div class="track-controls">
-          <button id="btn-prev">⏮</button>
-          <button id="btn-play">▶</button>
-          <button id="btn-next">⏭</button>
+          <button id="btn-prev" title="Предыдущий трек">⏮</button>
+          <button id="btn-play" title="Воспроизведение / Пауза">▶</button>
+          <button id="btn-next" title="Следующий трек">⏭</button>
+        </div>
+        <div class="audio-controls">
+          <button id="btn-mute" title="Без звука">🔊</button>
+          <input type="range" id="top-volume" min="0" max="100" value="50" title="Системная громкость" />
+          <button id="btn-audio-device" class="audio-device-btn" title="Переключить устройство вывода">🎧</button>
         </div>
       </div>
       <div class="top-actions">
+        <button id="btn-island" title="Динамический остров (Alt+M)">🏝</button>
         <span id="system-clock">12:00</span>
         <button id="btn-plugins" title="Плагины">🧩</button>
       </div>

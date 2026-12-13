@@ -1,4 +1,6 @@
 mod games;
+mod island;
+mod media_audio;
 mod quick_capture;
 mod routines;
 mod sys_monitor;
@@ -111,8 +113,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    quick_capture::handle_global_shortcut(app, event.state);
+                .with_handler(|app, shortcut, event| {
+                    if event.state != tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        return;
+                    }
+                    if quick_capture::is_quick_capture_shortcut(shortcut) {
+                        quick_capture::handle_global_shortcut(app, event.state);
+                    } else if island::is_island_shortcut(shortcut) {
+                        island::toggle_island_shortcut(app);
+                    }
                 })
                 .build(),
         )
@@ -120,6 +129,7 @@ pub fn run() {
         .manage(sys_monitor::MonitorState::default())
         .setup(|app| {
             quick_capture::setup_quick_capture(app)?;
+            island::setup_dynamic_island(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -150,7 +160,16 @@ pub fn run() {
             sys_monitor::get_system_stats,
             routines::run_workspace_routine,
             quick_capture::hide_quick_capture,
-            quick_capture::submit_quick_capture
+            quick_capture::submit_quick_capture,
+            media_audio::get_media_state,
+            media_audio::media_control,
+            media_audio::set_system_volume,
+            media_audio::toggle_system_mute,
+            media_audio::list_audio_outputs,
+            media_audio::set_audio_output,
+            island::show_dynamic_island,
+            island::hide_dynamic_island,
+            island::toggle_dynamic_island
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate — Dynamic Island</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100vh;
+      margin: 0;
+      overflow: hidden;
+      background: transparent;
+      color: #f3f4f6;
+      font-family: "Segoe UI", Inter, sans-serif;
+      user-select: none;
+    }
+    .island-stage {
+      width: 100%;
+      height: 100%;
+      padding: 4px 10px 16px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+    }
+    .island-capsule {
+      width: 100%;
+      padding: 12px 15px;
+      border-radius: 24px;
+      background: rgba(16, 18, 26, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      opacity: 0;
+      transform: translateY(-14px) scale(0.96);
+      transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .island-capsule.is-visible {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    .island-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .island-dot {
+      width: 10px;
+      height: 10px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: #4b5563;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .island-dot.is-playing {
+      background: #6366f1;
+      box-shadow: 0 0 10px rgba(99, 102, 241, 0.9);
+      animation: islandPulse 1.6s ease-in-out infinite;
+    }
+    @keyframes islandPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.25); opacity: 0.75; }
+    }
+    .island-track {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .island-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f9fafb;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .island-artist {
+      font-size: 11px;
+      color: #9ca3af;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .island-controls {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .island-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.05);
+      color: #e5e7eb;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .island-btn:hover {
+      background: rgba(99, 102, 241, 0.35);
+      color: #ffffff;
+    }
+    .island-btn.is-close:hover {
+      background: rgba(239, 68, 68, 0.28);
+      color: #fca5a5;
+    }
+    .island-bottom {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .island-vol-slider {
+      width: 108px;
+      flex-shrink: 0;
+      accent-color: #6366f1;
+      cursor: pointer;
+    }
+    .island-vol-pct {
+      width: 34px;
+      flex-shrink: 0;
+      font-size: 11.5px;
+      color: #cbd5e1;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+    .island-output-select {
+      flex: 1;
+      min-width: 0;
+      padding: 5px 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: #1a1e2b;
+      color: #e5e7eb;
+      font-size: 11.5px;
+      outline: none;
+      cursor: pointer;
+      text-overflow: ellipsis;
+    }
+    .island-output-select:focus {
+      border-color: rgba(99, 102, 241, 0.65);
+    }
+  </style>
+  <script type="module" src="island.js" defer></script>
+</head>
+<body>
+  <div class="island-stage">
+    <div class="island-capsule" id="island-capsule">
+      <div class="island-top">
+        <span class="island-dot" id="island-dot"></span>
+        <div class="island-track">
+          <span class="island-title" id="island-title">Ничего не играет</span>
+          <span class="island-artist" id="island-artist">Windows Media</span>
+        </div>
+        <div class="island-controls">
+          <button type="button" class="island-btn" id="island-prev" title="Предыдущий">⏮</button>
+          <button type="button" class="island-btn" id="island-play" title="Воспроизведение / Пауза">▶</button>
+          <button type="button" class="island-btn" id="island-next" title="Следующий">⏭</button>
+          <button type="button" class="island-btn is-close" id="island-close" title="Скрыть">×</button>
+        </div>
+      </div>
+      <div class="island-bottom">
+        <button type="button" class="island-btn" id="island-mute" title="Без звука">🔊</button>
+        <input type="range" class="island-vol-slider" id="island-vol" min="0" max="100" value="50" />
+        <span class="island-vol-pct" id="island-vol-pct">50%</span>
+        <select id="island-output" class="island-output-select" title="Устройство вывода"></select>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

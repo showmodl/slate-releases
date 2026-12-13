@@ -185,6 +185,60 @@
       transform-origin: left center;
       transform: scaleX(1);
     }
+
+    .toast-card.is-deadline::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 10px;
+      bottom: 10px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: #6366f1;
+    }
+
+    .toast-card.is-deadline.urgency-warn {
+      border-color: rgba(245, 158, 11, 0.42);
+    }
+
+    .toast-card.is-deadline.urgency-warn::before {
+      background: #f59e0b;
+    }
+
+    .toast-card.is-deadline.urgency-warn .toast-btn-yes {
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      border-color: rgba(251, 191, 36, 0.55);
+    }
+
+    .toast-card.is-deadline.urgency-warn .toast-progress-bar {
+      background: linear-gradient(90deg, #f59e0b, #fbbf24);
+    }
+
+    .toast-card.is-deadline.urgency-critical {
+      border-color: rgba(239, 68, 68, 0.52);
+    }
+
+    .toast-card.is-deadline.urgency-critical::before {
+      background: #ef4444;
+    }
+
+    .toast-card.is-deadline.urgency-critical .toast-btn-yes {
+      background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+      border-color: rgba(248, 113, 113, 0.6);
+    }
+
+    .toast-card.is-deadline.urgency-critical .toast-progress-bar {
+      background: linear-gradient(90deg, #ef4444, #f87171);
+    }
+
+    .toast-urgency-icon {
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
   </style>
   <script type="module" src="toast.js" defer></script>
 </head>
@@ -193,7 +247,7 @@
     <div class="toast-card" id="toast-card">
       <div class="toast-header">
         <div class="toast-brand">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <svg id="toast-logo-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <defs>
               <linearGradient id="toast-logo-grad" x1="3" y1="3" x2="11" y2="21" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#6366f1" />
@@ -204,16 +258,17 @@
             <rect x="13" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#252a3d" stroke="rgba(255,255,255,0.22)" stroke-width="1" />
             <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#1b1f2e" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
           </svg>
-          <span>SLATE</span>
+          <span id="toast-urgency-icon" class="toast-urgency-icon" hidden>⏳</span>
+          <span id="toast-badge-text">SLATE</span>
         </div>
         <div class="toast-meta">
-          <span class="toast-time">сейчас</span>
+          <span class="toast-time" id="toast-time-label">сейчас</span>
           <button class="toast-close" id="toast-close" title="Скрыть">✕</button>
         </div>
       </div>
 
       <div class="toast-body">
-        <div class="toast-title">Готов поработать, поучиться или поиграть?</div>
+        <div class="toast-title" id="toast-title">Готов поработать, поучиться или поиграть?</div>
         <div class="toast-context" id="toast-context">Последнее пространство: Игры</div>
       </div>
 

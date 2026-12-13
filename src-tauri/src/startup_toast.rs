@@ -336,6 +336,48 @@ pub fn accept_startup_toast(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeadlineToastPayload {
+    title: String,
+    subtitle: String,
+    urgency: String,
+}
+
+#[tauri::command]
+pub fn show_deadline_toast(
+    app: tauri::AppHandle,
+    title: String,
+    subtitle: String,
+    urgency: String,
+) -> Result<(), String> {
+    let win = app
+        .get_webview_window(TOAST_LABEL)
+        .ok_or_else(|| "Окно startup_toast не найдено".to_string())?;
+    let pos = compute_bottom_right_physical(&win);
+    apply_no_activate_styles(&win);
+    show_window_noactivate(&win, pos);
+    let _ = app.emit_to(
+        TOAST_LABEL,
+        "slate:deadline-toast",
+        DeadlineToastPayload {
+            title,
+            subtitle,
+            urgency,
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_main_from_toast(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(TOAST_LABEL) {
+        hide_window_native(&win);
+    }
+    crate::system_app::show_main_window(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_startup_greeting_enabled(state: tauri::State<'_, StartupGreetingState>) -> bool {
     state.enabled.load(Ordering::Relaxed)

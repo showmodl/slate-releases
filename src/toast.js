@@ -1,4 +1,5 @@
-const DURATION_MS = 10000;
+const GREETING_DURATION_MS = 10000;
+const DEADLINE_DURATION_MS = 12000;
 const BASE_SPACES = {
   games: 'Игры',
   study: 'Учёба',
@@ -32,13 +33,19 @@ function resolveLastSpaceName() {
 
 document.addEventListener('DOMContentLoaded', () => {
   const cardEl = document.getElementById('toast-card');
+  const logoSvgEl = document.getElementById('toast-logo-svg');
+  const urgencyIconEl = document.getElementById('toast-urgency-icon');
+  const badgeTextEl = document.getElementById('toast-badge-text');
+  const titleEl = document.getElementById('toast-title');
   const contextEl = document.getElementById('toast-context');
   const progressEl = document.getElementById('toast-progress');
   const yesBtn = document.getElementById('toast-yes');
   const noBtn = document.getElementById('toast-no');
   const closeBtn = document.getElementById('toast-close');
 
-  let remainingMs = DURATION_MS;
+  let currentMode = 'greeting';
+  let activeDurationMs = GREETING_DURATION_MS;
+  let remainingMs = GREETING_DURATION_MS;
   let lastTick = 0;
   let rafId = null;
   let isHovered = false;
@@ -70,7 +77,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!isHovered) {
       remainingMs = Math.max(0, remainingMs - dt);
-      const ratio = remainingMs / DURATION_MS;
+      const ratio = remainingMs / activeDurationMs;
       progressEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
       if (remainingMs <= 0) {
         finishWith('dismiss_startup_toast');
@@ -81,13 +88,13 @@ document.addEventListener('DOMContentLoaded', () => {
     rafId = requestAnimationFrame(tick);
   };
 
-  const startToast = () => {
+  const startCountdown = (durationMs) => {
     stopTimer();
     isClosing = false;
     isHovered = false;
-    remainingMs = DURATION_MS;
+    activeDurationMs = durationMs;
+    remainingMs = durationMs;
     lastTick = 0;
-    contextEl.textContent = `Последнее пространство: ${resolveLastSpaceName()}`;
     progressEl.style.transform = 'scaleX(1)';
     cardEl.classList.remove('is-hiding', 'is-visible');
     requestAnimationFrame(() => {
@@ -96,6 +103,40 @@ document.addEventListener('DOMContentLoaded', () => {
         rafId = requestAnimationFrame(tick);
       });
     });
+  };
+
+  const showGreetingToast = () => {
+    currentMode = 'greeting';
+    cardEl.classList.remove('is-deadline', 'urgency-calm', 'urgency-warn', 'urgency-critical');
+    if (logoSvgEl) logoSvgEl.hidden = false;
+    if (urgencyIconEl) urgencyIconEl.hidden = true;
+    if (badgeTextEl) badgeTextEl.textContent = 'SLATE';
+    if (titleEl) titleEl.textContent = 'Готов поработать, поучиться или поиграть?';
+    if (contextEl) contextEl.textContent = `Последнее пространство: ${resolveLastSpaceName()}`;
+    yesBtn.textContent = 'Да';
+    noBtn.textContent = 'Нет';
+    startCountdown(GREETING_DURATION_MS);
+  };
+
+  const showDeadlineToast = (payload = {}) => {
+    currentMode = 'deadline';
+    const urgency =
+      payload.urgency === 'critical' || payload.urgency === 'warn' ? payload.urgency : 'calm';
+
+    cardEl.classList.remove('urgency-calm', 'urgency-warn', 'urgency-critical');
+    cardEl.classList.add('is-deadline', `urgency-${urgency}`);
+
+    if (logoSvgEl) logoSvgEl.hidden = true;
+    if (urgencyIconEl) {
+      urgencyIconEl.hidden = false;
+      urgencyIconEl.textContent = urgency === 'critical' ? '🔥' : urgency === 'warn' ? '⏰' : '⏳';
+    }
+    if (badgeTextEl) badgeTextEl.textContent = 'ДЕДЛАЙН';
+    if (titleEl) titleEl.textContent = String(payload.title || 'Приближается срок');
+    if (contextEl) contextEl.textContent = String(payload.subtitle || 'Проверьте расписание в Slate');
+    yesBtn.textContent = 'Открыть Slate';
+    noBtn.textContent = 'Понятно';
+    startCountdown(DEADLINE_DURATION_MS);
   };
 
   cardEl.addEventListener('mouseenter', () => {
@@ -107,7 +148,9 @@ document.addEventListener('DOMContentLoaded', () => {
     lastTick = performance.now();
   });
 
-  yesBtn.addEventListener('click', () => finishWith('accept_startup_toast'));
+  yesBtn.addEventListener('click', () => {
+    finishWith(currentMode === 'deadline' ? 'focus_main_from_toast' : 'accept_startup_toast');
+  });
   noBtn.addEventListener('click', () => finishWith('dismiss_startup_toast'));
   closeBtn.addEventListener('click', () => finishWith('dismiss_startup_toast'));
 
@@ -118,11 +161,14 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   window.__TAURI__?.event?.listen?.('slate:toast-show', () => {
-    startToast();
+    showGreetingToast();
   });
 
-  // Fallback when opened before listener is attached
+  window.__TAURI__?.event?.listen?.('slate:deadline-toast', (event) => {
+    showDeadlineToast(event?.payload || {});
+  });
+
   if (document.visibilityState === 'visible') {
-    startToast();
+    showGreetingToast();
   }
 });

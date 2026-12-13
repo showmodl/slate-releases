@@ -1,6 +1,7 @@
 import './games.js';
 import { initAiDrawer } from './ai-drawer.js';
 import { initWidgetsDrawer } from './widgets-drawer.js';
+import { formatDeadlineCountdown } from './widgets-extra.js';
 import {
   initAllWorkspaces,
   initWorkspaceGrid,
@@ -11,6 +12,7 @@ import {
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const LAST_WORKSPACE_KEY = 'slate_last_workspace';
 const SETTINGS_KEY = 'slate_settings';
+const SPACE_THEMES_KEY = 'slate_space_themes';
 
 document.addEventListener('DOMContentLoaded', () => {
   const clockEl = document.getElementById('system-clock');
@@ -24,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const topVolSlider = document.getElementById('top-volume');
   const audioDevBtn = document.getElementById('btn-audio-device');
   const islandBtn = document.getElementById('btn-island');
+  const themeBtn = document.getElementById('btn-space-theme');
   const sessionsBtn = document.getElementById('btn-sessions');
   const settingsBtn = document.getElementById('btn-settings');
   const widgetsDrawerBtn = document.getElementById('btn-widgets-drawer');
@@ -32,15 +35,43 @@ document.addEventListener('DOMContentLoaded', () => {
   const topRoutineCfgBtn = document.getElementById('btn-topbar-routine-config');
   const appShell = document.querySelector('.app-shell');
   const dockNav = document.getElementById('dock-nav');
+  const dockPillEl = document.getElementById('dock-active-pill');
   const btnAddSpace = document.getElementById('btn-add-space');
   const workspaceArea = document.querySelector('.workspace-area');
 
   let activeSpaceId = 'games';
+  let wsTransitionTimer = null;
+  const WS_TRANSITION_CLASSES = [
+    'is-leaving-left',
+    'is-leaving-right',
+    'is-entering-from-right',
+    'is-entering-from-left',
+  ];
 
   const syncTopbarForSpace = (spaceId) => {
     const isGames = !spaceId || spaceId === 'games';
     if (routineGroupEl) routineGroupEl.hidden = isGames;
     if (widgetsDrawerBtn) widgetsDrawerBtn.hidden = isGames;
+  };
+
+  const syncDockPill = (immediate = false) => {
+    if (!dockPillEl || !dockNav) return;
+    const activeBtn = dockNav.querySelector('.dock-btn.active');
+    if (!activeBtn || activeBtn.offsetWidth <= 0) {
+      dockPillEl.style.opacity = '0';
+      return;
+    }
+
+    if (immediate) {
+      dockPillEl.style.transition = 'none';
+    }
+    dockPillEl.style.width = `${activeBtn.offsetWidth}px`;
+    dockPillEl.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+    dockPillEl.style.opacity = '1';
+    if (immediate) {
+      void dockPillEl.offsetWidth;
+      dockPillEl.style.transition = '';
+    }
   };
 
   // --- Хранение пользовательских вкладок (localStorage) -------------------
@@ -70,23 +101,84 @@ document.addEventListener('DOMContentLoaded', () => {
     if (input) input.remove();
   };
 
-  const switchWorkspace = (spaceId) => {
-    document.querySelectorAll('.dock-btn').forEach((btn) => btn.classList.remove('active'));
-    document.querySelectorAll('.workspace-view').forEach((view) => view.classList.remove('active'));
-
+  const switchWorkspace = (spaceId, options = { animate: true }) => {
     const targetBtn = dockNav.querySelector(`.dock-btn[data-target="${spaceId}"]`);
-    if (targetBtn) targetBtn.classList.add('active');
-
     const targetView = workspaceArea.querySelector(`.workspace-view[data-space="${spaceId}"]`);
-    if (targetView) targetView.classList.add('active');
+    if (!targetBtn || !targetView) return;
 
-    if (targetBtn && targetView) {
-      activeSpaceId = spaceId;
-      localStorage.setItem(LAST_WORKSPACE_KEY, spaceId);
+    const prevSpaceId = activeSpaceId;
+    const prevView = workspaceArea.querySelector(`.workspace-view[data-space="${prevSpaceId}"]`);
+
+    if (prevSpaceId === spaceId && targetView.classList.contains('active')) {
+      document.querySelectorAll('.dock-btn').forEach((btn) => btn.classList.toggle('active', btn === targetBtn));
+      syncDockPill(true);
       syncTopbarForSpace(spaceId);
+      applySpaceTheme(spaceId);
+      return;
     }
 
-    window.dispatchEvent(new CustomEvent('slate:workspace-changed', { detail: { spaceId } }));
+    const dockButtons = Array.from(dockNav.querySelectorAll('.dock-btn'));
+    const prevIndex = dockButtons.findIndex((b) => b.dataset.target === prevSpaceId);
+    const nextIndex = dockButtons.findIndex((b) => b.dataset.target === spaceId);
+
+    if (wsTransitionTimer !== null) {
+      clearTimeout(wsTransitionTimer);
+      wsTransitionTimer = null;
+    }
+
+    document.querySelectorAll('.workspace-view').forEach((view) => {
+      view.classList.remove(...WS_TRANSITION_CLASSES);
+      if (view !== prevView && view !== targetView) {
+        view.classList.remove('active');
+      }
+    });
+
+    dockButtons.forEach((btn) => btn.classList.toggle('active', btn === targetBtn));
+    const shouldAnimate = Boolean(
+      options?.animate !== false &&
+        prevView &&
+        prevView !== targetView &&
+        !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    );
+
+    syncDockPill(!shouldAnimate);
+
+    activeSpaceId = spaceId;
+    localStorage.setItem(LAST_WORKSPACE_KEY, spaceId);
+    syncTopbarForSpace(spaceId);
+    applySpaceTheme(spaceId);
+
+    window.dispatchEvent(
+      new CustomEvent('slate:workspace-changed', {
+        detail: { spaceId, animated: shouldAnimate },
+      }),
+    );
+
+    if (!shouldAnimate) {
+      document.querySelectorAll('.workspace-view').forEach((view) => {
+        view.classList.toggle('active', view === targetView);
+      });
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+      return;
+    }
+
+    const dir = nextIndex >= prevIndex ? 1 : -1;
+    prevView.classList.remove('active');
+    prevView.classList.add(dir > 0 ? 'is-leaving-left' : 'is-leaving-right');
+
+    targetView.classList.add('active', dir > 0 ? 'is-entering-from-right' : 'is-entering-from-left');
+
+    wsTransitionTimer = setTimeout(() => {
+      wsTransitionTimer = null;
+      document.querySelectorAll('.workspace-view').forEach((view) => {
+        view.classList.remove(...WS_TRANSITION_CLASSES);
+        if (view !== targetView) view.classList.remove('active');
+      });
+      window.dispatchEvent(
+        new CustomEvent('slate:workspace-transition-end', { detail: { spaceId } }),
+      );
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+    }, 270);
   };
 
   // Создаёт DOM вкладки (кнопка в доке + секция пространства) и активирует сетку
@@ -132,6 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         input.remove();
         labelSpan.style.display = '';
+        syncDockPill(false);
       };
 
       ['click', 'dblclick', 'mousedown', 'pointerdown'].forEach((evtName) => {
@@ -190,6 +283,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
       try {
         localStorage.removeItem('slate_workspace_' + space.id);
+        const allThemes = loadAllSpaceThemes();
+        if (allThemes[space.id]) {
+          delete allThemes[space.id];
+          saveAllSpaceThemes(allThemes);
+        }
+        wallpaperCache.delete(space.id);
+        tauriInvoke('clear_space_wallpaper', { spaceId: space.id }).catch(() => {});
       } catch (error) {
         console.warn('Slate: не удалось удалить сохранённые виджеты вкладки', error);
       }
@@ -200,6 +300,7 @@ document.addEventListener('DOMContentLoaded', () => {
       window.dispatchEvent(new CustomEvent('slate:workspace-removed', { detail: { spaceId: space.id } }));
 
       if (wasActive) switchWorkspace('games');
+      else syncDockPill(false);
     });
 
     initWorkspaceGrid(space.id);
@@ -230,9 +331,15 @@ document.addEventListener('DOMContentLoaded', () => {
       (v) => v.dataset.space === lastSpace,
     )
   ) {
-    switchWorkspace(lastSpace);
+    switchWorkspace(lastSpace, { animate: false });
   } else {
     syncTopbarForSpace(activeSpaceId);
+    applySpaceTheme(activeSpaceId);
+    syncDockPill(true);
+  }
+
+  if (typeof ResizeObserver === 'function' && dockNav) {
+    new ResizeObserver(() => syncDockPill(false)).observe(dockNav);
   }
 
   initWidgetsDrawer(() => activeSpaceId);
@@ -691,6 +798,7 @@ document.addEventListener('DOMContentLoaded', () => {
     key === 'slate_ai_drawer' ||
     key === 'slate_ai_local_history' ||
     key === 'slate_widgets_drawer' ||
+    key === 'slate_space_themes' ||
     key.startsWith('slate_workspace_') ||
     key.startsWith('slate_routine_');
 
@@ -980,6 +1088,507 @@ document.addEventListener('DOMContentLoaded', () => {
       },
     });
   });
+
+  // --- Индивидуальные обои и акцентный цвет под каждую вкладку ---------
+  const ACCENT_PRESETS = [
+    { name: 'Индиго', hex: '#6366f1' },
+    { name: 'Кибер-циан', hex: '#06b6d4' },
+    { name: 'Изумруд', hex: '#10b981' },
+    { name: 'Янтарь', hex: '#f59e0b' },
+    { name: 'Роза', hex: '#f43f5e' },
+    { name: 'Фиолет', hex: '#a855f7' },
+    { name: 'Малина', hex: '#ec4899' },
+    { name: 'Сталь', hex: '#64748b' },
+  ];
+
+  const GRADIENT_PRESETS = [
+    {
+      id: 'slate',
+      name: 'Ночной сланец',
+      css: 'radial-gradient(ellipse 80% 50% at 50% -10%, rgba(99, 102, 241, 0.26), transparent 65%), linear-gradient(160deg, #13192c 0%, #0b0d12 100%)',
+    },
+    {
+      id: 'cosmos',
+      name: 'Глубокий космос',
+      css: 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.22), transparent 52%), radial-gradient(circle at 82% 76%, rgba(139, 92, 246, 0.22), transparent 55%), linear-gradient(160deg, #0b1120 0%, #070910 100%)',
+    },
+    {
+      id: 'neon-forest',
+      name: 'Неон-лес',
+      css: 'radial-gradient(circle at 24% 20%, rgba(16, 185, 129, 0.24), transparent 56%), linear-gradient(165deg, #0b1b16 0%, #070c0a 100%)',
+    },
+    {
+      id: 'cyber-sunset',
+      name: 'Кибер-закат',
+      css: 'radial-gradient(circle at 75% 18%, rgba(244, 63, 94, 0.24), transparent 54%), radial-gradient(circle at 22% 82%, rgba(245, 158, 11, 0.18), transparent 55%), linear-gradient(160deg, #1c101a 0%, #0b0d12 100%)',
+    },
+    {
+      id: 'graphite-ice',
+      name: 'Графитовый лёд',
+      css: 'radial-gradient(circle at 50% 0%, rgba(100, 116, 139, 0.28), transparent 62%), linear-gradient(180deg, #151b26 0%, #0a0c10 100%)',
+    },
+    {
+      id: 'dark-amethyst',
+      name: 'Тёмный аметист',
+      css: 'radial-gradient(circle at 72% 24%, rgba(168, 85, 247, 0.26), transparent 58%), linear-gradient(160deg, #191029 0%, #0b0a12 100%)',
+    },
+  ];
+
+  const wallpaperLayerA = document.getElementById('workspace-wallpaper-layer');
+  const wallpaperLayerB = document.getElementById('workspace-wallpaper-layer-b');
+  const wallpaperDimEl = document.getElementById('workspace-wallpaper-dim');
+  const wpLayers = [wallpaperLayerA, wallpaperLayerB].filter(Boolean);
+  let activeWpSlot = 0;
+  let currentBgKey = '';
+  const wallpaperCache = new Map();
+
+  function loadAllSpaceThemes() {
+    try {
+      const raw = localStorage.getItem(SPACE_THEMES_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveAllSpaceThemes(all) {
+    try {
+      localStorage.setItem(SPACE_THEMES_KEY, JSON.stringify(all));
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  function getSpaceTheme(spaceId) {
+    const all = loadAllSpaceThemes();
+    const raw = all[spaceId];
+    const hex = typeof raw?.accent === 'string' && /^#[0-9a-f]{6}$/i.test(raw.accent)
+      ? raw.accent
+      : '#6366f1';
+    const bgType =
+      raw?.bgType === 'gradient' || raw?.bgType === 'image' ? raw.bgType : 'default';
+    const gradientId = GRADIENT_PRESETS.some((g) => g.id === raw?.gradientId)
+      ? raw.gradientId
+      : 'slate';
+    const dim = Number.isFinite(Number(raw?.dim)) ? Math.max(0, Math.min(85, Number(raw.dim))) : 45;
+    const blur = Number.isFinite(Number(raw?.blur)) ? Math.max(0, Math.min(24, Number(raw.blur))) : 4;
+    return { accent: hex, bgType, gradientId, dim, blur, hasImage: Boolean(raw?.hasImage) };
+  }
+
+  function setSpaceTheme(spaceId, nextTheme) {
+    const all = loadAllSpaceThemes();
+    all[spaceId] = nextTheme;
+    saveAllSpaceThemes(all);
+  }
+
+  function hexToRgbTuple(hex) {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16) || 99;
+    const g = parseInt(clean.slice(2, 4), 16) || 102;
+    const b = parseInt(clean.slice(4, 6), 16) || 241;
+    return `${r}, ${g}, ${b}`;
+  }
+
+  async function applySpaceTheme(spaceId) {
+    const theme = getSpaceTheme(spaceId);
+    const rgb = hexToRgbTuple(theme.accent);
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--accent', theme.accent);
+    rootStyle.setProperty('--accent-rgb', rgb);
+    rootStyle.setProperty('--accent-soft', `rgba(${rgb}, 0.22)`);
+    rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
+
+    if (wpLayers.length === 0 || !wallpaperDimEl) return;
+
+    const fadeToDefault = () => {
+      currentBgKey = '';
+      wpLayers.forEach((layer) => {
+        layer.style.opacity = '0';
+      });
+      wallpaperDimEl.style.background = 'rgba(8, 10, 16, 0)';
+    };
+
+    const showCrossfade = (bgImageCss, bgKey) => {
+      wallpaperDimEl.style.background = `rgba(8, 10, 16, ${(theme.dim / 100).toFixed(2)})`;
+
+      if (bgKey === currentBgKey || wpLayers.length === 1) {
+        const cur = wpLayers[activeWpSlot];
+        if (cur.style.backgroundImage !== bgImageCss) cur.style.backgroundImage = bgImageCss;
+        cur.style.filter = `blur(${theme.blur}px)`;
+        cur.style.opacity = '1';
+        currentBgKey = bgKey;
+        return;
+      }
+
+      const prevSlot = activeWpSlot;
+      const nextSlot = 1 - activeWpSlot;
+      const nextLayer = wpLayers[nextSlot];
+      const prevLayer = wpLayers[prevSlot];
+
+      nextLayer.style.transition = 'none';
+      nextLayer.style.opacity = '0';
+      nextLayer.style.backgroundImage = bgImageCss;
+      nextLayer.style.filter = `blur(${theme.blur}px)`;
+      void nextLayer.offsetWidth;
+      nextLayer.style.transition = '';
+
+      nextLayer.style.opacity = '1';
+      prevLayer.style.opacity = '0';
+
+      activeWpSlot = nextSlot;
+      currentBgKey = bgKey;
+    };
+
+    if (theme.bgType === 'default') {
+      fadeToDefault();
+      return;
+    }
+
+    if (theme.bgType === 'gradient') {
+      const preset = GRADIENT_PRESETS.find((g) => g.id === theme.gradientId) || GRADIENT_PRESETS[0];
+      showCrossfade(preset.css, `grad:${preset.id}`);
+      return;
+    }
+
+    // Image background
+    let dataUrl = wallpaperCache.get(spaceId);
+    if (dataUrl === undefined) {
+      dataUrl = (await tauriInvoke('load_space_wallpaper', { spaceId }).catch(() => null)) || '';
+      wallpaperCache.set(spaceId, dataUrl);
+    }
+
+    if (spaceId !== activeSpaceId) return;
+
+    if (!dataUrl) {
+      fadeToDefault();
+      return;
+    }
+
+    showCrossfade(`url("${dataUrl}")`, `img:${spaceId}:${dataUrl.length}`);
+  }
+
+  themeBtn?.addEventListener('click', () => {
+    const targetSpace = activeSpaceId || 'games';
+    const dockBtn = dockNav.querySelector(`.dock-btn[data-target="${targetSpace}"]`);
+    const spaceLabel =
+      dockBtn?.querySelector('.dock-space-name')?.textContent || dockBtn?.textContent || targetSpace;
+
+    openSlateModal({
+      title: `Оформление: «${spaceLabel.trim()}»`,
+      maxWidth: '540px',
+      render: (body) => {
+        let theme = getSpaceTheme(targetSpace);
+
+        const persistAndApply = () => {
+          setSpaceTheme(targetSpace, theme);
+          applySpaceTheme(targetSpace);
+        };
+
+        // 1. Карусель акцентного цвета
+        const accentSec = document.createElement('div');
+        accentSec.className = 'slate-modal-section';
+        const accentLbl = document.createElement('div');
+        accentLbl.className = 'slate-section-label';
+        accentLbl.textContent = 'Акцентный цвет';
+
+        const carouselWrap = document.createElement('div');
+        carouselWrap.className = 'theme-carousel-wrap';
+
+        const prevArrow = document.createElement('button');
+        prevArrow.type = 'button';
+        prevArrow.className = 'slate-btn slate-btn-sm theme-carousel-nav';
+        prevArrow.textContent = '‹';
+
+        const track = document.createElement('div');
+        track.className = 'theme-accent-track';
+
+        const nextArrow = document.createElement('button');
+        nextArrow.type = 'button';
+        nextArrow.className = 'slate-btn slate-btn-sm theme-carousel-nav';
+        nextArrow.textContent = '›';
+
+        const colorPickerLabel = document.createElement('label');
+        colorPickerLabel.className = 'theme-custom-color';
+        const colorInput = document.createElement('input');
+        colorInput.type = 'color';
+        colorInput.value = theme.accent;
+        const colorText = document.createElement('span');
+        colorText.textContent = 'Свой';
+        colorPickerLabel.append(colorInput, colorText);
+
+        const presetBtns = [];
+        const syncAccentUi = () => {
+          presetBtns.forEach(({ btn, hex }) => {
+            btn.classList.toggle('active', hex.toLowerCase() === theme.accent.toLowerCase());
+          });
+          colorInput.value = theme.accent;
+        };
+
+        ACCENT_PRESETS.forEach((p) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'theme-accent-pill';
+          const dot = document.createElement('span');
+          dot.className = 'theme-accent-dot';
+          dot.style.background = p.hex;
+          const name = document.createElement('span');
+          name.textContent = p.name;
+          b.append(dot, name);
+          b.addEventListener('click', () => {
+            theme.accent = p.hex;
+            syncAccentUi();
+            persistAndApply();
+          });
+          presetBtns.push({ btn: b, hex: p.hex });
+          track.appendChild(b);
+        });
+
+        track.appendChild(colorPickerLabel);
+        prevArrow.addEventListener('click', () => track.scrollBy({ left: -160, behavior: 'smooth' }));
+        nextArrow.addEventListener('click', () => track.scrollBy({ left: 160, behavior: 'smooth' }));
+        colorInput.addEventListener('input', () => {
+          theme.accent = colorInput.value;
+          syncAccentUi();
+          persistAndApply();
+        });
+
+        carouselWrap.append(prevArrow, track, nextArrow);
+        accentSec.append(accentLbl, carouselWrap);
+
+        // 2. Фон вкладки
+        const bgSec = document.createElement('div');
+        bgSec.className = 'slate-modal-section';
+        const bgLbl = document.createElement('div');
+        bgLbl.className = 'slate-section-label';
+        bgLbl.textContent = 'Фон вкладки';
+
+        const bgTabs = document.createElement('div');
+        bgTabs.className = 'slate-row';
+        const modeBtns = new Map();
+
+        const gradGrid = document.createElement('div');
+        gradGrid.className = 'theme-gradient-grid';
+
+        const imageRow = document.createElement('div');
+        imageRow.className = 'slate-row';
+        const pickImgBtn = document.createElement('button');
+        pickImgBtn.type = 'button';
+        pickImgBtn.className = 'slate-btn slate-btn-primary';
+        pickImgBtn.textContent = 'Выбрать картинку...';
+        const clearImgBtn = document.createElement('button');
+        clearImgBtn.type = 'button';
+        clearImgBtn.className = 'slate-btn';
+        clearImgBtn.textContent = 'Убрать картинку';
+        imageRow.append(pickImgBtn, clearImgBtn);
+
+        const slidersBox = document.createElement('div');
+        slidersBox.className = 'theme-sliders-box';
+
+        const makeSlider = (labelText, min, max, initial, unit, onChange) => {
+          const row = document.createElement('div');
+          row.className = 'theme-slider-row';
+          const lbl = document.createElement('span');
+          lbl.textContent = labelText;
+          const inp = document.createElement('input');
+          inp.type = 'range';
+          inp.min = String(min);
+          inp.max = String(max);
+          inp.value = String(initial);
+          const val = document.createElement('span');
+          val.className = 'theme-slider-val';
+          val.textContent = `${initial}${unit}`;
+          inp.addEventListener('input', () => {
+            const n = Number(inp.value);
+            val.textContent = `${n}${unit}`;
+            onChange(n);
+          });
+          row.append(lbl, inp, val);
+          return { row, inp, val };
+        };
+
+        const dimCtrl = makeSlider('Затемнение', 0, 85, theme.dim, '%', (n) => {
+          theme.dim = n;
+          persistAndApply();
+        });
+        const blurCtrl = makeSlider('Размытие', 0, 24, theme.blur, 'px', (n) => {
+          theme.blur = n;
+          persistAndApply();
+        });
+        slidersBox.append(dimCtrl.row, blurCtrl.row);
+
+        const syncBgUi = () => {
+          modeBtns.forEach((b, k) => {
+            b.classList.toggle('slate-btn-primary', theme.bgType === k);
+          });
+          gradGrid.hidden = theme.bgType !== 'gradient';
+          imageRow.hidden = theme.bgType !== 'image';
+          slidersBox.hidden = theme.bgType === 'default';
+        };
+
+        [
+          { id: 'default', label: 'По умолчанию' },
+          { id: 'gradient', label: 'Градиент' },
+          { id: 'image', label: 'Картинка' },
+        ].forEach((m) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'slate-btn slate-btn-sm';
+          btn.textContent = m.label;
+          btn.addEventListener('click', () => {
+            theme.bgType = m.id;
+            syncBgUi();
+            persistAndApply();
+          });
+          modeBtns.set(m.id, btn);
+          bgTabs.appendChild(btn);
+        });
+
+        const gradCards = new Map();
+        const syncGradUi = () => {
+          gradCards.forEach((c, id) => c.classList.toggle('active', theme.gradientId === id));
+        };
+
+        GRADIENT_PRESETS.forEach((g) => {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'theme-gradient-card';
+          card.style.backgroundImage = g.css;
+          const cap = document.createElement('span');
+          cap.textContent = g.name;
+          card.appendChild(cap);
+          card.addEventListener('click', () => {
+            theme.bgType = 'gradient';
+            theme.gradientId = g.id;
+            syncBgUi();
+            syncGradUi();
+            persistAndApply();
+          });
+          gradCards.set(g.id, card);
+          gradGrid.appendChild(card);
+        });
+
+        const statusEl = document.createElement('div');
+        statusEl.className = 'slate-modal-status';
+
+        pickImgBtn.addEventListener('click', async () => {
+          statusEl.textContent = '';
+          try {
+            const dataUrl = await tauriInvoke('pick_space_wallpaper', { spaceId: targetSpace });
+            if (!dataUrl) return;
+            wallpaperCache.set(targetSpace, dataUrl);
+            theme.bgType = 'image';
+            theme.hasImage = true;
+            syncBgUi();
+            persistAndApply();
+            statusEl.textContent = 'Обои вкладки обновлены';
+          } catch (err) {
+            statusEl.textContent = `Ошибка: ${err}`;
+          }
+        });
+
+        clearImgBtn.addEventListener('click', async () => {
+          await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
+          wallpaperCache.set(targetSpace, '');
+          theme.hasImage = false;
+          theme.bgType = 'default';
+          syncBgUi();
+          persistAndApply();
+          statusEl.textContent = 'Картинка удалена';
+        });
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'slate-btn slate-btn-danger';
+        resetBtn.textContent = 'Сбросить тему вкладки';
+        resetBtn.addEventListener('click', async () => {
+          await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
+          wallpaperCache.set(targetSpace, '');
+          theme = { accent: '#6366f1', bgType: 'default', gradientId: 'slate', dim: 45, blur: 4, hasImage: false };
+          dimCtrl.inp.value = '45';
+          dimCtrl.val.textContent = '45%';
+          blurCtrl.inp.value = '4';
+          blurCtrl.val.textContent = '4px';
+          syncAccentUi();
+          syncBgUi();
+          syncGradUi();
+          persistAndApply();
+          statusEl.textContent = 'Тема сброшена';
+        });
+
+        bgSec.append(bgLbl, bgTabs, gradGrid, imageRow, slidersBox);
+        body.append(accentSec, bgSec, resetBtn, statusEl);
+
+        syncAccentUi();
+        syncGradUi();
+        syncBgUi();
+      },
+    });
+  });
+
+  // --- Глобальный фоновый проверщик дедлайнов (работает и в трее) --------
+  const checkAllWorkspaceDeadlines = () => {
+    const now = Date.now();
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('slate_workspace_')) continue;
+      let widgets;
+      try {
+        widgets = JSON.parse(localStorage.getItem(key) || 'null');
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(widgets)) continue;
+
+      let storageDirty = false;
+      for (const w of widgets) {
+        if (!w || w.type !== 'deadlines' || !Array.isArray(w.data?.items)) continue;
+        for (const item of w.data.items) {
+          if (!item || item.done || item.notifyEnabled === false) continue;
+          const targetMs = Date.parse(item.targetIso || '');
+          if (!Number.isFinite(targetMs)) continue;
+          const msLeft = targetMs - now;
+          if (msLeft <= 0) continue;
+
+          const minsLeft = msLeft / 60000;
+          const thresholds = Array.isArray(item.thresholds) ? item.thresholds : [];
+          const firedSet = new Set(Array.isArray(item.fired) ? item.fired : []);
+          const crossed = thresholds.filter((t) => minsLeft <= t && !firedSet.has(t));
+          if (crossed.length === 0) continue;
+
+          const smallestCrossed = Math.min(...crossed);
+          thresholds.forEach((t) => {
+            if (t >= smallestCrossed) firedSet.add(t);
+          });
+          item.fired = Array.from(firedSet);
+          storageDirty = true;
+
+          const urgency = minsLeft <= 720 ? 'critical' : minsLeft < 4320 ? 'warn' : 'calm';
+          window.dispatchEvent(
+            new CustomEvent('slate:deadlines-fired', {
+              detail: { widgetId: w.id, itemId: item.id, fired: item.fired },
+            }),
+          );
+          tauriInvoke('show_deadline_toast', {
+            title: item.title,
+            subtitle: `Осталось: ${formatDeadlineCountdown(msLeft)}`,
+            urgency,
+          }).catch(() => {});
+        }
+      }
+
+      if (storageDirty) {
+        try {
+          localStorage.setItem(key, JSON.stringify(widgets));
+        } catch {
+          // ignore storage write errors
+        }
+      }
+    }
+  };
+
+  setTimeout(checkAllWorkspaceDeadlines, 3500);
+  setInterval(checkAllWorkspaceDeadlines, 20000);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshTopMedia();

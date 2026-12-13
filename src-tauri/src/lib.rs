@@ -237,6 +237,8 @@ pub fn run() {
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,
             startup_toast::accept_startup_toast,
+            startup_toast::show_deadline_toast,
+            startup_toast::focus_main_from_toast,
             startup_toast::get_startup_greeting_enabled,
             startup_toast::set_startup_greeting_enabled,
             startup_toast::get_autostart_enabled,
@@ -248,7 +250,10 @@ pub fn run() {
             sessions::export_session_to_file,
             sessions::import_session_from_file,
             system_app::get_minimize_to_tray,
-            system_app::set_minimize_to_tray
+            system_app::set_minimize_to_tray,
+            system_app::pick_space_wallpaper,
+            system_app::load_space_wallpaper,
+            system_app::clear_space_wallpaper
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

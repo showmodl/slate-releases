@@ -3,6 +3,7 @@ const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
 const shelfRegistry = new Map();
 const pomoControllers = new Map();
 const monitorControllers = new Map();
+const deadlineControllers = new Map();
 
 let shelfDragBound = false;
 let lastHoveredShelfId = null;
@@ -32,6 +33,20 @@ const NOISE_OPTIONS = [
   { value: 'rain', label: 'Дождь' }
 ];
 const VALID_NOISE = new Set(NOISE_OPTIONS.map((o) => o.value));
+
+export const DEADLINE_THRESHOLD_DEFS = [
+  { min: 10080, label: '7 дн' },
+  { min: 4320, label: '3 дн' },
+  { min: 1440, label: '1 дн' },
+  { min: 720, label: '12 ч' },
+  { min: 360, label: '6 ч' },
+  { min: 180, label: '3 ч' },
+  { min: 120, label: '2 ч' },
+  { min: 60, label: '1 ч' },
+  { min: 30, label: '30 мин' }
+];
+const VALID_DEADLINE_THRESHOLDS = new Set(DEADLINE_THRESHOLD_DEFS.map((d) => d.min));
+const DEFAULT_DEADLINE_THRESHOLDS = DEADLINE_THRESHOLD_DEFS.map((d) => d.min);
 
 function cleanPathString(raw) {
   return String(raw ?? '').trim().replace(/^"+|"+$/g, '').trim();
@@ -74,6 +89,46 @@ function deriveUrlTitle(target) {
 export function normalizeExtraWidgetData(type, rawData, generateId) {
   if (type === 'monitor') {
     return {};
+  }
+  if (type === 'deadlines') {
+    const defaultNotify = rawData?.defaultNotify !== undefined ? Boolean(rawData.defaultNotify) : true;
+    const rawThresholds = Array.isArray(rawData?.defaultThresholds)
+      ? rawData.defaultThresholds.map((n) => Number(n)).filter((n) => VALID_DEADLINE_THRESHOLDS.has(n))
+      : null;
+    const defaultThresholds =
+      rawThresholds !== null ? Array.from(new Set(rawThresholds)) : [...DEFAULT_DEADLINE_THRESHOLDS];
+
+    const items = Array.isArray(rawData?.items)
+      ? rawData.items
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const title = String(item.title ?? '').trim();
+            const targetMs = Date.parse(item.targetIso || '');
+            if (!title || !Number.isFinite(targetMs)) return null;
+            const thresholds = Array.isArray(item.thresholds)
+              ? Array.from(
+                  new Set(item.thresholds.map((n) => Number(n)).filter((n) => VALID_DEADLINE_THRESHOLDS.has(n)))
+                )
+              : [...defaultThresholds];
+            const fired = Array.isArray(item.fired)
+              ? Array.from(
+                  new Set(item.fired.map((n) => Number(n)).filter((n) => VALID_DEADLINE_THRESHOLDS.has(n)))
+                )
+              : [];
+            return {
+              id: typeof item.id === 'string' && item.id ? item.id : generateId(),
+              title,
+              targetIso: new Date(targetMs).toISOString(),
+              done: Boolean(item.done),
+              notifyEnabled: item.notifyEnabled !== undefined ? Boolean(item.notifyEnabled) : defaultNotify,
+              thresholds,
+              fired
+            };
+          })
+          .filter(Boolean)
+      : [];
+
+    return { defaultNotify, defaultThresholds, items };
   }
   if (type === 'shelf') {
     const items = Array.isArray(rawData?.items)
@@ -1130,11 +1185,410 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
   pollStats();
 }
 
+/* ==========================================================================
+ * Г) Трекер дедлайнов с обратным отсчётом и боковыми уведомлениями
+ * ========================================================================== */
+
+export function formatDeadlineCountdown(msLeft) {
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return 'Срок вышел';
+  const totalSec = Math.floor(msLeft / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const p = (n) => String(n).padStart(2, '0');
+
+  if (days >= 3) return `${days}д ${hours}ч`;
+  if (days >= 1) return `${days}д ${p(hours)}ч ${p(mins)}м`;
+  return `${p(hours)}:${p(mins)}:${p(secs)}`;
+}
+
+function getDeadlineUrgency(item, nowMs) {
+  if (item.done) return 'done';
+  const msLeft = Date.parse(item.targetIso) - nowMs;
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return 'expired';
+  if (msLeft < 24 * 3600_000) return 'critical';
+  if (msLeft < 72 * 3600_000) return 'warn';
+  return 'calm';
+}
+
+function toDatetimeLocalValue(isoOrMs) {
+  const d = new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function defaultTomorrowDatetimeValue() {
+  const d = new Date(Date.now() + 24 * 3600_000);
+  d.setHours(18, 0, 0, 0);
+  return toDatetimeLocalValue(d.getTime());
+}
+
+function premarkPassedThresholds(targetMs, thresholds) {
+  const minsLeft = (targetMs - Date.now()) / 60000;
+  return thresholds.filter((t) => minsLeft <= t);
+}
+
+export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
+  const prevCtrl = deadlineControllers.get(widget.id);
+  if (prevCtrl) {
+    clearInterval(prevCtrl.intervalId);
+    window.removeEventListener('slate:deadlines-fired', prevCtrl.onFired);
+    deadlineControllers.delete(widget.id);
+  }
+
+  const root = document.createElement('div');
+  root.className = 'deadlines-wrap';
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'deadlines-toolbar';
+
+  const addToggleBtn = document.createElement('button');
+  addToggleBtn.type = 'button';
+  addToggleBtn.className = 'shelf-action-btn deadlines-add-btn';
+  addToggleBtn.textContent = '+ Добавить';
+
+  const notifBtn = document.createElement('button');
+  notifBtn.type = 'button';
+  notifBtn.className = 'shelf-action-btn deadlines-notif-btn';
+  notifBtn.textContent = '🔔 Уведомления';
+  notifBtn.title = 'Настроить интервалы боковых напоминаний';
+
+  toolbar.append(addToggleBtn, notifBtn);
+
+  // Collapsible notification settings
+  const notifPanel = document.createElement('div');
+  notifPanel.className = 'deadlines-settings-panel';
+  notifPanel.hidden = true;
+
+  const masterLabel = document.createElement('label');
+  masterLabel.className = 'deadlines-check-label';
+  const masterCheck = document.createElement('input');
+  masterCheck.type = 'checkbox';
+  masterCheck.checked = Boolean(widget.data.defaultNotify);
+  const masterSpan = document.createElement('span');
+  masterSpan.textContent = 'Боковые уведомления для новых дедлайнов';
+  masterLabel.append(masterCheck, masterSpan);
+
+  const pillsGrid = document.createElement('div');
+  pillsGrid.className = 'deadlines-threshold-grid';
+
+  const pillMap = new Map();
+  const syncNotifUi = () => {
+    notifBtn.classList.toggle('is-active', !notifPanel.hidden);
+    const activeSet = new Set(widget.data.defaultThresholds || []);
+    pillMap.forEach((btn, min) => {
+      btn.classList.toggle('is-selected', activeSet.has(min));
+    });
+  };
+
+  DEADLINE_THRESHOLD_DEFS.forEach((def) => {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'deadline-threshold-pill';
+    pill.textContent = def.label;
+    pill.addEventListener('click', () => {
+      const set = new Set(widget.data.defaultThresholds || []);
+      if (set.has(def.min)) set.delete(def.min);
+      else set.add(def.min);
+      const next = DEADLINE_THRESHOLD_DEFS.map((d) => d.min).filter((m) => set.has(m));
+      widget.data.defaultThresholds = next;
+
+      for (const item of widget.data.items) {
+        item.thresholds = [...next];
+        const targetMs = Date.parse(item.targetIso);
+        const passed = premarkPassedThresholds(targetMs, next);
+        const firedSet = new Set(item.fired || []);
+        passed.forEach((p) => firedSet.add(p));
+        item.fired = Array.from(firedSet);
+      }
+
+      syncNotifUi();
+      helpers.save();
+    });
+    pillMap.set(def.min, pill);
+    pillsGrid.appendChild(pill);
+  });
+
+  const testToastBtn = document.createElement('button');
+  testToastBtn.type = 'button';
+  testToastBtn.className = 'shelf-action-btn';
+  testToastBtn.textContent = 'Тест уведомления';
+  testToastBtn.addEventListener('click', () => {
+    helpers
+      .invoke('show_deadline_toast', {
+        title: 'Тестовый дедлайн Slate',
+        subtitle: 'Осталось: 2ч 15м',
+        urgency: 'warn'
+      })
+      .catch(() => {});
+  });
+
+  masterCheck.addEventListener('change', () => {
+    widget.data.defaultNotify = masterCheck.checked;
+    helpers.save();
+  });
+
+  notifPanel.append(masterLabel, pillsGrid, testToastBtn);
+
+  // Collapsible Add/Edit form
+  const formEl = document.createElement('form');
+  formEl.className = 'deadlines-form';
+  formEl.hidden = true;
+
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.className = 'todo-input';
+  titleInput.placeholder = 'Название события или сдачи...';
+  titleInput.maxLength = 90;
+
+  const dtRow = document.createElement('div');
+  dtRow.className = 'deadlines-form-row';
+
+  const dateInput = document.createElement('input');
+  dateInput.type = 'datetime-local';
+  dateInput.className = 'deadlines-dt-input';
+
+  const itemNotifyLabel = document.createElement('label');
+  itemNotifyLabel.className = 'deadlines-check-label';
+  const itemNotifyCheck = document.createElement('input');
+  itemNotifyCheck.type = 'checkbox';
+  const itemNotifyText = document.createElement('span');
+  itemNotifyText.textContent = 'Напоминать';
+  itemNotifyLabel.append(itemNotifyCheck, itemNotifyText);
+
+  dtRow.append(dateInput, itemNotifyLabel);
+
+  const formBtns = document.createElement('div');
+  formBtns.className = 'deadlines-form-row';
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'submit';
+  saveBtn.className = 'shelf-action-btn deadlines-save-btn';
+  saveBtn.textContent = 'Сохранить';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'shelf-action-btn';
+  cancelBtn.textContent = 'Отмена';
+
+  formBtns.append(saveBtn, cancelBtn);
+  formEl.append(titleInput, dtRow, formBtns);
+
+  const listEl = document.createElement('div');
+  listEl.className = 'deadlines-list';
+
+  root.append(toolbar, notifPanel, formEl, listEl);
+  bodyEl.appendChild(root);
+
+  let editingId = null;
+  const rowRefs = new Map();
+
+  const openFormFor = (item = null) => {
+    notifPanel.hidden = true;
+    syncNotifUi();
+    editingId = item ? item.id : null;
+    titleInput.value = item ? item.title : '';
+    dateInput.value = item ? toDatetimeLocalValue(item.targetIso) : defaultTomorrowDatetimeValue();
+    itemNotifyCheck.checked = item ? Boolean(item.notifyEnabled) : Boolean(widget.data.defaultNotify);
+    formEl.hidden = false;
+    titleInput.focus();
+  };
+
+  addToggleBtn.addEventListener('click', () => {
+    if (!formEl.hidden && !editingId) {
+      formEl.hidden = true;
+    } else {
+      openFormFor(null);
+    }
+  });
+
+  notifBtn.addEventListener('click', () => {
+    formEl.hidden = true;
+    notifPanel.hidden = !notifPanel.hidden;
+    syncNotifUi();
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    formEl.hidden = true;
+    editingId = null;
+  });
+
+  const updateTick = () => {
+    const now = Date.now();
+    rowRefs.forEach((ref, itemId) => {
+      const item = widget.data.items.find((it) => it.id === itemId);
+      if (!item) return;
+      const msLeft = Date.parse(item.targetIso) - now;
+      const urgency = getDeadlineUrgency(item, now);
+      ref.row.classList.remove('is-calm', 'is-warn', 'is-critical', 'is-expired', 'is-done');
+      ref.row.classList.add(`is-${urgency}`);
+      ref.countdown.textContent = item.done ? 'Готово' : formatDeadlineCountdown(msLeft);
+    });
+  };
+
+  const renderList = () => {
+    listEl.replaceChildren();
+    rowRefs.clear();
+
+    const sorted = [...widget.data.items].sort((a, b) => {
+      if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
+      return Date.parse(a.targetIso) - Date.parse(b.targetIso);
+    });
+
+    if (sorted.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'shelf-empty';
+      empty.textContent = 'Нет дедлайнов — нажмите «+ Добавить», чтобы начать отсчёт';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const now = Date.now();
+    for (const item of sorted) {
+      const row = document.createElement('div');
+      row.className = `deadline-item is-${getDeadlineUrgency(item, now)}`;
+
+      const doneCheck = document.createElement('input');
+      doneCheck.type = 'checkbox';
+      doneCheck.className = 'deadline-done-check';
+      doneCheck.checked = Boolean(item.done);
+      doneCheck.title = 'Отметить выполненным';
+      doneCheck.addEventListener('change', () => {
+        item.done = doneCheck.checked;
+        helpers.save();
+        renderList();
+      });
+
+      const main = document.createElement('div');
+      main.className = 'deadline-main';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'deadline-title';
+      nameEl.textContent = item.title;
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'deadline-meta';
+      const dt = new Date(item.targetIso);
+      metaEl.textContent = dt.toLocaleString('ru-RU', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+
+      main.append(nameEl, metaEl);
+
+      const countdown = document.createElement('span');
+      countdown.className = 'deadline-countdown';
+      countdown.textContent = item.done
+        ? 'Готово'
+        : formatDeadlineCountdown(Date.parse(item.targetIso) - now);
+
+      const actions = document.createElement('div');
+      actions.className = 'deadline-actions';
+
+      const bellBtn = document.createElement('button');
+      bellBtn.type = 'button';
+      bellBtn.className = 'shelf-row-btn';
+      bellBtn.textContent = item.notifyEnabled ? '🔔' : '🔕';
+      bellBtn.title = item.notifyEnabled ? 'Уведомления включены' : 'Уведомления выключены';
+      bellBtn.addEventListener('click', () => {
+        item.notifyEnabled = !item.notifyEnabled;
+        helpers.save();
+        renderList();
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'shelf-row-btn';
+      editBtn.textContent = '✎';
+      editBtn.title = 'Редактировать';
+      editBtn.addEventListener('click', () => openFormFor(item));
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'shelf-row-btn shelf-row-del';
+      delBtn.textContent = '✕';
+      delBtn.title = 'Удалить';
+      delBtn.addEventListener('click', () => {
+        widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
+        helpers.save();
+        renderList();
+      });
+
+      actions.append(bellBtn, editBtn, delBtn);
+      row.append(doneCheck, main, countdown, actions);
+      listEl.appendChild(row);
+      rowRefs.set(item.id, { row, countdown });
+    }
+  };
+
+  formEl.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = titleInput.value.trim();
+    const targetMs = new Date(dateInput.value).getTime();
+    if (!title || !Number.isFinite(targetMs)) return;
+
+    const existingIds = new Set(widget.data.items.map((x) => x.id));
+    const thresholds = [...(widget.data.defaultThresholds || DEFAULT_DEADLINE_THRESHOLDS)];
+    const preFired = premarkPassedThresholds(targetMs, thresholds);
+
+    if (editingId) {
+      const target = widget.data.items.find((x) => x.id === editingId);
+      if (target) {
+        target.title = title;
+        target.targetIso = new Date(targetMs).toISOString();
+        target.notifyEnabled = itemNotifyCheck.checked;
+        target.thresholds = thresholds;
+        target.fired = preFired;
+      }
+    } else {
+      widget.data.items.push({
+        id: helpers.generateId(existingIds),
+        title,
+        targetIso: new Date(targetMs).toISOString(),
+        done: false,
+        notifyEnabled: itemNotifyCheck.checked,
+        thresholds,
+        fired: preFired
+      });
+    }
+
+    formEl.hidden = true;
+    editingId = null;
+    helpers.save();
+    renderList();
+  });
+
+  const onFired = (e) => {
+    if (e.detail?.widgetId !== widget.id) return;
+    const item = widget.data.items.find((x) => x.id === e.detail.itemId);
+    if (item && Array.isArray(e.detail.fired)) {
+      item.fired = [...e.detail.fired];
+    }
+  };
+
+  window.addEventListener('slate:deadlines-fired', onFired);
+  const intervalId = setInterval(updateTick, 1000);
+  deadlineControllers.set(widget.id, { intervalId, onFired });
+
+  syncNotifUi();
+  renderList();
+}
+
 export function cleanupWidgetResources(widgetId) {
   if (!widgetId) return;
   shelfRegistry.delete(widgetId);
   if (lastHoveredShelfId === widgetId) {
     lastHoveredShelfId = null;
+  }
+
+  const dl = deadlineControllers.get(widgetId);
+  if (dl) {
+    clearInterval(dl.intervalId);
+    window.removeEventListener('slate:deadlines-fired', dl.onFired);
+    deadlineControllers.delete(widgetId);
   }
 
   const mon = monitorControllers.get(widgetId);

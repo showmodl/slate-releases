@@ -2,6 +2,7 @@ import {
   addWidgetToSpace,
   getSpaceWindowsSnapshot,
   activateSpaceWindow,
+  renameSpaceWindow,
   closeSpaceWindow,
   cascadeSpaceWindows,
   minimizeAllSpaceWindows,
@@ -130,6 +131,54 @@ export function initWidgetsDrawer(getActiveSpaceId) {
         if (!state.pinned) closeDrawer();
       });
 
+      const startInlineRename = () => {
+        if (item.dataset.renaming === 'true') return;
+        item.dataset.renaming = 'true';
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'widgets-open-input';
+        inp.value = win.title;
+        inp.maxLength = 40;
+        activateBtn.style.display = 'none';
+        item.insertBefore(inp, activateBtn);
+        inp.focus();
+        inp.select();
+
+        let done = false;
+        const commit = (save) => {
+          if (done) return;
+          done = true;
+          delete item.dataset.renaming;
+          const next = inp.value.trim();
+          inp.remove();
+          activateBtn.style.display = '';
+          if (save && next && next !== win.title) {
+            renameSpaceWindow(spaceId, win.id, next);
+          }
+        };
+        inp.addEventListener('keydown', (ev) => {
+          ev.stopPropagation();
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            commit(true);
+          } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            commit(false);
+          }
+        });
+        inp.addEventListener('blur', () => commit(true));
+      };
+
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'widgets-open-rename';
+      renameBtn.title = 'Переименовать окно';
+      renameBtn.textContent = '✎';
+      renameBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startInlineRename();
+      });
+
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'widgets-open-close';
@@ -140,7 +189,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
         closeSpaceWindow(spaceId, win.id);
       });
 
-      item.append(activateBtn, removeBtn);
+      item.append(activateBtn, renameBtn, removeBtn);
       openListEl.appendChild(item);
     }
   };

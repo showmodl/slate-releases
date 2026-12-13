@@ -3,6 +3,7 @@ import {
   renderShelfBody,
   renderPomodoroBody,
   renderMonitorBody,
+  renderDeadlinesBody,
   cleanupWidgetResources
 } from './widgets-extra.js';
 
@@ -30,7 +31,8 @@ const WIDGET_META = {
   webclip: { title: 'Веб-блок', icon: '🌐', width: 460, height: 380, minW: 320, minH: 240, colSpan: 5, rowSpan: 5 },
   shelf: { title: 'Полка', icon: '📂', width: 390, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
   pomodoro: { title: 'Pomodoro', icon: '⏱', width: 330, height: 320, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
-  monitor: { title: 'Монитор ПК', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 }
+  monitor: { title: 'Монитор ПК', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 },
+  deadlines: { title: 'Дедлайны', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -62,6 +64,8 @@ const lastRefreshAt = new Map();
 let isLayoutDragging = false;
 let isRoutineModalOpen = false;
 let isExternalModalOpen = false;
+let isWorkspaceTransitioning = false;
+let wsTransitionFallbackTimer = null;
 let aiDrawerState = { open: false, pinned: false, width: 440 };
 let leftDrawerState = { open: false, pinned: false, width: 268 };
 let syncRafId = null;
@@ -198,7 +202,12 @@ function syncAllWebPanels() {
   for (const state of spaces.values()) {
     const isSpaceActive = Boolean(state.container.closest('.workspace-view')?.classList.contains('active'));
     const canShow =
-      isSpaceActive && isPageVisible && !isLayoutDragging && !isRoutineModalOpen && !isExternalModalOpen;
+      isSpaceActive &&
+      isPageVisible &&
+      !isWorkspaceTransitioning &&
+      !isLayoutDragging &&
+      !isRoutineModalOpen &&
+      !isExternalModalOpen;
     const { width: canvasW, height: canvasH } = getCanvasSize(state.grid);
 
     for (const widget of state.widgets) {
@@ -366,7 +375,28 @@ function computeCascadeOrigin(state, winWidth, winHeight) {
 
 function normalizeWidgetData(type, rawData) {
   if (type === 'note') {
-    const text =
+    if (Array.isArray(rawData?.tabs) && rawData.tabs.length > 0) {
+      const seen = new Set();
+      const tabs = rawData.tabs
+        .filter((t) => t && typeof t === 'object')
+        .map((t, idx) => {
+          let tid = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : `tab-${idx + 1}`;
+          while (seen.has(tid)) tid = generateId(seen);
+          seen.add(tid);
+          return {
+            id: tid,
+            title: String(t.title ?? '').trim() || `Заметка ${idx + 1}`,
+            content: typeof t.content === 'string' ? t.content : String(t.text ?? '')
+          };
+        });
+      if (tabs.length > 0) {
+        const activeTabId = tabs.some((t) => t.id === rawData.activeTabId) ? rawData.activeTabId : tabs[0].id;
+        const mode = rawData.mode === 'preview' ? 'preview' : 'edit';
+        return { tabs, activeTabId, mode };
+      }
+    }
+
+    const legacyText =
       typeof rawData === 'string'
         ? rawData
         : typeof rawData?.text === 'string'
@@ -374,7 +404,11 @@ function normalizeWidgetData(type, rawData) {
           : typeof rawData?.content === 'string'
             ? rawData.content
             : '';
-    return { text };
+    return {
+      tabs: [{ id: 'tab-1', title: 'Заметка 1', content: legacyText }],
+      activeTabId: 'tab-1',
+      mode: 'edit'
+    };
   }
   if (type === 'checklist') {
     const items = Array.isArray(rawData?.items)
@@ -398,7 +432,7 @@ function normalizeWidgetData(type, rawData) {
     const hasChanges = Boolean(rawData?.hasChanges);
     return { url, selector, actions, darkMode, locked, refreshMin, lastHash, hasChanges };
   }
-  if (type === 'shelf' || type === 'pomodoro' || type === 'monitor') {
+  if (type === 'shelf' || type === 'pomodoro' || type === 'monitor' || type === 'deadlines') {
     return normalizeExtraWidgetData(type, rawData, generateId);
   }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
@@ -737,16 +771,683 @@ function syncEmptyHint(state) {
   }
 }
 
+function appendMarkdownInline(parent, text) {
+  const tokenRe = /(`[^`\n]+?`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|https?:\/\/[^\s<>"')]+)/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      const code = document.createElement('code');
+      code.className = 'note-md-inline-code';
+      code.textContent = token.slice(1, -1);
+      parent.appendChild(code);
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      const strong = document.createElement('strong');
+      strong.textContent = token.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      const del = document.createElement('del');
+      del.textContent = token.slice(2, -2);
+      parent.appendChild(del);
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      const em = document.createElement('em');
+      em.textContent = token.slice(1, -1);
+      parent.appendChild(em);
+    } else if (/^https?:\/\//i.test(token)) {
+      const a = document.createElement('a');
+      a.className = 'note-md-link';
+      a.href = '#';
+      a.textContent = token;
+      a.title = token;
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        queuePanelInvoke('open_local_path', { path: token });
+      });
+      parent.appendChild(a);
+    }
+    lastIdx = match.index + token.length;
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+function renderMarkdownInto(container, markdownText, onToggleTaskLine) {
+  container.replaceChildren();
+  const lines = String(markdownText || '').split(/\r?\n/);
+  let i = 0;
+  let listEl = null;
+
+  const flushList = () => {
+    if (listEl) {
+      container.appendChild(listEl);
+      listEl = null;
+    }
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Fenced code block
+    const fenceMatch = line.match(/^```([a-zA-Z0-9_-]*)\s*$/);
+    if (fenceMatch) {
+      flushList();
+      const lang = (fenceMatch[1] || '').trim() || 'code';
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+
+      const block = document.createElement('div');
+      block.className = 'note-code-block';
+
+      const head = document.createElement('div');
+      head.className = 'note-code-head';
+      const langEl = document.createElement('span');
+      langEl.textContent = lang;
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'note-code-copy';
+      copyBtn.textContent = 'Копировать';
+      const codeContent = codeLines.join('\n');
+      copyBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+          await navigator.clipboard.writeText(codeContent);
+          copyBtn.textContent = 'Скопировано ✓';
+          setTimeout(() => {
+            copyBtn.textContent = 'Копировать';
+          }, 1400);
+        } catch {
+          copyBtn.textContent = 'Ошибка';
+        }
+      });
+
+      const pre = document.createElement('pre');
+      const codeEl = document.createElement('code');
+      codeEl.textContent = codeContent;
+      pre.appendChild(codeEl);
+
+      head.append(langEl, copyBtn);
+      block.append(head, pre);
+      container.appendChild(block);
+      continue;
+    }
+
+    // Headings (#, ##, ###)
+    const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
+    if (headingMatch) {
+      flushList();
+      const level = headingMatch[1].length;
+      const h = document.createElement(`h${level}`);
+      h.className = `note-md-h${level}`;
+      appendMarkdownInline(h, headingMatch[2]);
+      container.appendChild(h);
+      i += 1;
+      continue;
+    }
+
+    // Task checkbox (- [ ] / - [x])
+    const taskMatch = line.match(/^[-*]\s+\[([ xX])\]\s*(.*)$/);
+    if (taskMatch) {
+      if (!listEl || !listEl.classList.contains('is-task-list')) {
+        flushList();
+        listEl = document.createElement('ul');
+        listEl.className = 'note-md-list is-task-list';
+      }
+      const lineIdx = i;
+      const checked = taskMatch[1].toLowerCase() === 'x';
+      const li = document.createElement('li');
+      li.className = 'note-md-task';
+      if (checked) li.classList.add('is-done');
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = checked;
+      cb.addEventListener('change', () => onToggleTaskLine(lineIdx));
+
+      const span = document.createElement('span');
+      appendMarkdownInline(span, taskMatch[2]);
+
+      li.append(cb, span);
+      listEl.appendChild(li);
+      i += 1;
+      continue;
+    }
+
+    // Bullet list (- or *)
+    const bulletMatch = line.match(/^[-*]\s+(.*)$/);
+    if (bulletMatch) {
+      if (!listEl || listEl.classList.contains('is-task-list')) {
+        flushList();
+        listEl = document.createElement('ul');
+        listEl.className = 'note-md-list';
+      }
+      const li = document.createElement('li');
+      appendMarkdownInline(li, bulletMatch[1]);
+      listEl.appendChild(li);
+      i += 1;
+      continue;
+    }
+
+    flushList();
+
+    if (!line.trim()) {
+      const spacer = document.createElement('div');
+      spacer.className = 'note-md-spacer';
+      container.appendChild(spacer);
+      i += 1;
+      continue;
+    }
+
+    const p = document.createElement('p');
+    p.className = 'note-md-p';
+    appendMarkdownInline(p, line);
+    container.appendChild(p);
+    i += 1;
+  }
+
+  flushList();
+}
+
+function highlightPreviewMatches(container, query) {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return [];
+
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || !node.parentElement) return NodeFilter.FILTER_REJECT;
+      if (node.parentElement.closest('button')) return NodeFilter.FILTER_REJECT;
+      return node.nodeValue.toLowerCase().includes(clean)
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_REJECT;
+    }
+  });
+
+  const nodes = [];
+  let n;
+  while ((n = walker.nextNode())) nodes.push(n);
+
+  const hits = [];
+  for (const textNode of nodes) {
+    const val = textNode.nodeValue;
+    const lower = val.toLowerCase();
+    const frag = document.createDocumentFragment();
+    let pos = 0;
+    let found = lower.indexOf(clean, pos);
+    while (found !== -1) {
+      if (found > pos) frag.appendChild(document.createTextNode(val.slice(pos, found)));
+      const mark = document.createElement('mark');
+      mark.className = 'note-search-hit';
+      mark.textContent = val.slice(found, found + clean.length);
+      frag.appendChild(mark);
+      hits.push(mark);
+      pos = found + clean.length;
+      found = lower.indexOf(clean, pos);
+    }
+    if (pos < val.length) frag.appendChild(document.createTextNode(val.slice(pos)));
+    textNode.parentNode.replaceChild(frag, textNode);
+  }
+  return hits;
+}
+
 function renderNoteBody(bodyEl, widget, state) {
+  if (!Array.isArray(widget.data?.tabs) || widget.data.tabs.length === 0) {
+    widget.data = normalizeWidgetData('note', widget.data);
+  }
+
+  const shell = document.createElement('div');
+  shell.className = 'note-shell';
+
+  const tabsRow = document.createElement('div');
+  tabsRow.className = 'note-tabs-row';
+  const tabsScroll = document.createElement('div');
+  tabsScroll.className = 'note-tabs-scroll';
+  const renameTabBtn = document.createElement('button');
+  renameTabBtn.type = 'button';
+  renameTabBtn.className = 'note-tab-rename';
+  renameTabBtn.textContent = '✎';
+  renameTabBtn.title = 'Переименовать текущую заметку (F2)';
+  const addTabBtn = document.createElement('button');
+  addTabBtn.type = 'button';
+  addTabBtn.className = 'note-tab-add';
+  addTabBtn.textContent = '+';
+  addTabBtn.title = 'Новая вкладка заметки';
+  tabsRow.append(tabsScroll, renameTabBtn, addTabBtn);
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'note-toolbar';
+
+  const modeSwitch = document.createElement('div');
+  modeSwitch.className = 'note-mode-switch';
+  const editModeBtn = document.createElement('button');
+  editModeBtn.type = 'button';
+  editModeBtn.className = 'note-mode-btn';
+  editModeBtn.textContent = 'Текст';
+  const previewModeBtn = document.createElement('button');
+  previewModeBtn.type = 'button';
+  previewModeBtn.className = 'note-mode-btn';
+  previewModeBtn.textContent = 'Markdown';
+  modeSwitch.append(editModeBtn, previewModeBtn);
+
+  const fmtGroup = document.createElement('div');
+  fmtGroup.className = 'note-fmt-group';
+
+  const searchToggleBtn = document.createElement('button');
+  searchToggleBtn.type = 'button';
+  searchToggleBtn.className = 'note-tool-btn';
+  searchToggleBtn.textContent = '🔍';
+  searchToggleBtn.title = 'Поиск по тексту (Ctrl+F)';
+
+  toolbar.append(modeSwitch, fmtGroup, searchToggleBtn);
+
+  const searchBar = document.createElement('div');
+  searchBar.className = 'note-search-bar';
+  searchBar.hidden = true;
+  const searchInput = document.createElement('input');
+  searchInput.type = 'text';
+  searchInput.className = 'note-search-input';
+  searchInput.placeholder = 'Поиск по вкладке...';
+  const searchCountEl = document.createElement('span');
+  searchCountEl.className = 'note-search-count';
+  searchCountEl.textContent = '0 / 0';
+  const prevMatchBtn = document.createElement('button');
+  prevMatchBtn.type = 'button';
+  prevMatchBtn.className = 'note-tool-btn';
+  prevMatchBtn.textContent = '↑';
+  const nextMatchBtn = document.createElement('button');
+  nextMatchBtn.type = 'button';
+  nextMatchBtn.className = 'note-tool-btn';
+  nextMatchBtn.textContent = '↓';
+  const closeSearchBtn = document.createElement('button');
+  closeSearchBtn.type = 'button';
+  closeSearchBtn.className = 'note-tool-btn';
+  closeSearchBtn.textContent = '✕';
+  searchBar.append(searchInput, searchCountEl, prevMatchBtn, nextMatchBtn, closeSearchBtn);
+
   const textarea = document.createElement('textarea');
   textarea.className = 'note-textarea';
-  textarea.placeholder = 'Пишите заметки здесь...';
-  textarea.value = widget.data.text || '';
-  textarea.addEventListener('input', () => {
-    widget.data.text = textarea.value;
+  textarea.placeholder = 'Пишите заметки здесь (поддерживается Markdown)...';
+
+  const previewEl = document.createElement('div');
+  previewEl.className = 'note-md-preview';
+
+  shell.append(tabsRow, toolbar, searchBar, textarea, previewEl);
+  bodyEl.appendChild(shell);
+
+  let matchIdx = -1;
+  let editMatchRanges = [];
+  let previewHits = [];
+
+  const getActiveTab = () => {
+    const found = widget.data.tabs.find((t) => t.id === widget.data.activeTabId);
+    if (found) return found;
+    widget.data.activeTabId = widget.data.tabs[0].id;
+    return widget.data.tabs[0];
+  };
+
+  const applySearch = (jumpToCurrent = false) => {
+    const q = searchInput.value.trim().toLowerCase();
+    const tab = getActiveTab();
+
+    if (widget.data.mode === 'preview') {
+      renderMarkdownInto(previewEl, tab.content, onToggleTaskLine);
+      previewHits = q ? highlightPreviewMatches(previewEl, q) : [];
+      editMatchRanges = [];
+      if (previewHits.length === 0) {
+        matchIdx = -1;
+        searchCountEl.textContent = '0 / 0';
+        return;
+      }
+      if (matchIdx < 0 || matchIdx >= previewHits.length) matchIdx = 0;
+      previewHits.forEach((el, idx) => el.classList.toggle('is-current', idx === matchIdx));
+      searchCountEl.textContent = `${matchIdx + 1} / ${previewHits.length}`;
+      if (jumpToCurrent) {
+        previewHits[matchIdx].scrollIntoView({ block: 'nearest' });
+      }
+    } else {
+      previewHits = [];
+      editMatchRanges = [];
+      if (q) {
+        const lower = (tab.content || '').toLowerCase();
+        let pos = lower.indexOf(q, 0);
+        while (pos !== -1) {
+          editMatchRanges.push([pos, pos + q.length]);
+          pos = lower.indexOf(q, pos + q.length);
+        }
+      }
+      if (editMatchRanges.length === 0) {
+        matchIdx = -1;
+        searchCountEl.textContent = '0 / 0';
+        return;
+      }
+      if (matchIdx < 0 || matchIdx >= editMatchRanges.length) matchIdx = 0;
+      searchCountEl.textContent = `${matchIdx + 1} / ${editMatchRanges.length}`;
+      if (jumpToCurrent) {
+        const [start, end] = editMatchRanges[matchIdx];
+        textarea.focus();
+        textarea.setSelectionRange(start, end);
+        const lineNum = tab.content.slice(0, start).split('\n').length;
+        textarea.scrollTop = Math.max(0, (lineNum - 2) * 20);
+      }
+    }
+  };
+
+  const onToggleTaskLine = (lineIdx) => {
+    const tab = getActiveTab();
+    const lines = String(tab.content || '').split(/\r?\n/);
+    if (lineIdx < 0 || lineIdx >= lines.length) return;
+    lines[lineIdx] = lines[lineIdx].replace(/^([-*]\s+\[)([ xX])(\])/, (_, a, stateChar, b) =>
+      `${a}${stateChar.toLowerCase() === 'x' ? ' ' : 'x'}${b}`
+    );
+    tab.content = lines.join('\n');
+    textarea.value = tab.content;
     saveWidgets(state.spaceId, state.widgets);
+    syncEditorView();
+  };
+
+  const syncEditorView = () => {
+    const tab = getActiveTab();
+    const isPreview = widget.data.mode === 'preview';
+    editModeBtn.classList.toggle('active', !isPreview);
+    previewModeBtn.classList.toggle('active', isPreview);
+    fmtGroup.hidden = isPreview;
+    textarea.hidden = isPreview;
+    previewEl.hidden = !isPreview;
+    if (textarea.value !== tab.content) textarea.value = tab.content;
+
+    if (isPreview) {
+      renderMarkdownInto(previewEl, tab.content, onToggleTaskLine);
+      if (!searchBar.hidden && searchInput.value.trim()) applySearch(false);
+    } else if (!searchBar.hidden && searchInput.value.trim()) {
+      applySearch(false);
+    }
+  };
+
+  const startNoteTabRename = (tabId) => {
+    const tab = widget.data.tabs.find((t) => t.id === tabId);
+    const btn = Array.from(tabsScroll.children).find((el) => el.dataset?.tabId === tabId);
+    if (!tab || !btn || btn.dataset.renaming === 'true') return;
+    const label = btn.querySelector('.note-tab-title');
+    if (!label) return;
+
+    btn.dataset.renaming = 'true';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'note-tab-input';
+    inp.value = tab.title;
+    inp.maxLength = 24;
+    label.style.display = 'none';
+    btn.insertBefore(inp, label);
+    inp.focus();
+    inp.select();
+
+    let done = false;
+    const commit = (save) => {
+      if (done) return;
+      done = true;
+      delete btn.dataset.renaming;
+      const next = inp.value.trim();
+      if (save && next) {
+        tab.title = next;
+        saveWidgets(state.spaceId, state.widgets);
+      }
+      inp.remove();
+      label.textContent = tab.title;
+      label.style.display = '';
+    };
+
+    ['click', 'dblclick', 'pointerdown'].forEach((evt) => {
+      inp.addEventListener(evt, (ev) => ev.stopPropagation());
+    });
+    inp.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        commit(true);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        commit(false);
+      }
+    });
+    inp.addEventListener('blur', () => commit(true));
+  };
+
+  const renderTabs = () => {
+    tabsScroll.replaceChildren();
+    const active = getActiveTab();
+
+    widget.data.tabs.forEach((tab) => {
+      const btn = document.createElement('div');
+      btn.className = 'note-tab';
+      btn.dataset.tabId = tab.id;
+      if (tab.id === active.id) btn.classList.add('active');
+
+      const label = document.createElement('span');
+      label.className = 'note-tab-title';
+      label.textContent = tab.title;
+      label.title = 'Двойной клик или ПКМ — переименовать';
+
+      btn.addEventListener('click', (e) => {
+        if (e.target.closest('.note-tab-close, input')) return;
+        if (widget.data.activeTabId === tab.id) return;
+        widget.data.activeTabId = tab.id;
+        matchIdx = 0;
+        saveWidgets(state.spaceId, state.widgets);
+        tabsScroll.querySelectorAll('.note-tab').forEach((el) => {
+          el.classList.toggle('active', el.dataset.tabId === tab.id);
+        });
+        syncEditorView();
+      });
+
+      btn.addEventListener('dblclick', (e) => {
+        if (e.target.closest('.note-tab-close, input')) return;
+        e.stopPropagation();
+        startNoteTabRename(tab.id);
+      });
+
+      btn.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('.note-tab-close, input')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        startNoteTabRename(tab.id);
+      });
+
+      btn.appendChild(label);
+
+      if (widget.data.tabs.length > 1) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'note-tab-close';
+        del.textContent = '×';
+        del.title = 'Удалить лист';
+        del.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = widget.data.tabs.findIndex((x) => x.id === tab.id);
+          widget.data.tabs = widget.data.tabs.filter((x) => x.id !== tab.id);
+          if (widget.data.activeTabId === tab.id) {
+            widget.data.activeTabId = widget.data.tabs[Math.max(0, idx - 1)].id;
+          }
+          saveWidgets(state.spaceId, state.widgets);
+          renderTabs();
+          syncEditorView();
+        });
+        btn.appendChild(del);
+      }
+
+      tabsScroll.appendChild(btn);
+    });
+  };
+
+  renameTabBtn.addEventListener('click', () => {
+    startNoteTabRename(getActiveTab().id);
   });
-  bodyEl.appendChild(textarea);
+
+  addTabBtn.addEventListener('click', () => {
+    const used = new Set(widget.data.tabs.map((t) => t.id));
+    const newTab = {
+      id: generateId(used),
+      title: `Заметка ${widget.data.tabs.length + 1}`,
+      content: ''
+    };
+    widget.data.tabs.push(newTab);
+    widget.data.activeTabId = newTab.id;
+    saveWidgets(state.spaceId, state.widgets);
+    renderTabs();
+    syncEditorView();
+    if (widget.data.mode === 'edit') textarea.focus();
+  });
+
+  const insertMarkdown = (kind) => {
+    const tab = getActiveTab();
+    const start = textarea.selectionStart ?? tab.content.length;
+    const end = textarea.selectionEnd ?? start;
+    const selected = tab.content.slice(start, end);
+    let insert = '';
+    let caretDelta = 0;
+
+    if (kind === 'h') {
+      const text = selected || 'Заголовок';
+      insert = `## ${text}`;
+      caretDelta = insert.length;
+    } else if (kind === 'b') {
+      const text = selected || 'жирный текст';
+      insert = `**${text}**`;
+      caretDelta = selected ? insert.length : 2 + text.length;
+    } else if (kind === 'code') {
+      const text = selected || 'код';
+      if (text.includes('\n')) {
+        insert = `\`\`\`\n${text}\n\`\`\``;
+        caretDelta = insert.length;
+      } else {
+        insert = `\`${text}\``;
+        caretDelta = insert.length;
+      }
+    } else {
+      const text = selected || 'Пункт списка';
+      insert = text
+        .split('\n')
+        .map((l) => `- ${l}`)
+        .join('\n');
+      caretDelta = insert.length;
+    }
+
+    tab.content = tab.content.slice(0, start) + insert + tab.content.slice(end);
+    textarea.value = tab.content;
+    textarea.focus();
+    textarea.setSelectionRange(start + caretDelta, start + caretDelta);
+    saveWidgets(state.spaceId, state.widgets);
+  };
+
+  [
+    { kind: 'h', label: 'H', title: 'Заголовок (## )' },
+    { kind: 'b', label: 'B', title: 'Жирный (**...**)' },
+    { kind: 'code', label: '</>', title: 'Код (`...`)' },
+    { kind: 'list', label: '•', title: 'Список (- )' }
+  ].forEach((btnDef) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'note-tool-btn';
+    b.textContent = btnDef.label;
+    b.title = btnDef.title;
+    b.addEventListener('click', () => insertMarkdown(btnDef.kind));
+    fmtGroup.appendChild(b);
+  });
+
+  editModeBtn.addEventListener('click', () => {
+    widget.data.mode = 'edit';
+    saveWidgets(state.spaceId, state.widgets);
+    syncEditorView();
+  });
+
+  previewModeBtn.addEventListener('click', () => {
+    widget.data.mode = 'preview';
+    saveWidgets(state.spaceId, state.widgets);
+    syncEditorView();
+  });
+
+  const openSearch = () => {
+    searchBar.hidden = false;
+    searchToggleBtn.classList.add('active');
+    searchInput.focus();
+    searchInput.select();
+    applySearch(false);
+  };
+
+  const closeSearch = () => {
+    searchBar.hidden = true;
+    searchToggleBtn.classList.remove('active');
+    searchInput.value = '';
+    matchIdx = -1;
+    if (widget.data.mode === 'preview') {
+      renderMarkdownInto(previewEl, getActiveTab().content, onToggleTaskLine);
+    }
+  };
+
+  searchToggleBtn.addEventListener('click', () => {
+    if (searchBar.hidden) openSearch();
+    else closeSearch();
+  });
+  closeSearchBtn.addEventListener('click', closeSearch);
+
+  searchInput.addEventListener('input', () => {
+    matchIdx = 0;
+    applySearch(false);
+  });
+
+  const stepMatch = (delta) => {
+    const count = widget.data.mode === 'preview' ? previewHits.length : editMatchRanges.length;
+    if (count === 0) return;
+    matchIdx = (matchIdx + delta + count) % count;
+    applySearch(true);
+  };
+
+  prevMatchBtn.addEventListener('click', () => stepMatch(-1));
+  nextMatchBtn.addEventListener('click', () => stepMatch(1));
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      stepMatch(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeSearch();
+    }
+  });
+
+  shell.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyF') {
+      e.preventDefault();
+      e.stopPropagation();
+      openSearch();
+    } else if (e.key === 'F2' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      startNoteTabRename(getActiveTab().id);
+    }
+  });
+
+  textarea.addEventListener('input', () => {
+    const tab = getActiveTab();
+    tab.content = textarea.value;
+    saveWidgets(state.spaceId, state.widgets);
+    if (!searchBar.hidden && searchInput.value.trim()) applySearch(false);
+  });
+
+  state.noteAppendMap?.set(widget.id, () => {
+    syncEditorView();
+  });
+
+  renderTabs();
+  syncEditorView();
 }
 
 function renderChecklistBody(bodyEl, widget, state) {
@@ -1287,11 +1988,21 @@ function createWidgetCard(widget, state) {
 
   const titleEl = document.createElement('span');
   titleEl.className = 'widget-title';
-  titleEl.title = 'ПКМ — переименовать, двойной клик по шапке — развернуть';
+  titleEl.title = 'Двойной клик или ПКМ — переименовать окно';
   titleEl.textContent = widget.title;
+
+  const spacerEl = document.createElement('span');
+  spacerEl.className = 'widget-header-spacer';
 
   const controlsEl = document.createElement('div');
   controlsEl.className = 'widget-controls';
+
+  const renameBtn = document.createElement('button');
+  renameBtn.type = 'button';
+  renameBtn.className = 'widget-ctrl-btn ctrl-rename';
+  renameBtn.title = 'Переименовать заголовок окна';
+  renameBtn.setAttribute('aria-label', 'Переименовать заголовок окна');
+  renameBtn.textContent = '✎';
 
   const minBtn = document.createElement('button');
   minBtn.type = 'button';
@@ -1317,7 +2028,7 @@ function createWidgetCard(widget, state) {
   closeBtn.setAttribute('aria-label', 'Закрыть');
   closeBtn.textContent = '✕';
 
-  controlsEl.append(minBtn, maxBtn, closeBtn);
+  controlsEl.append(renameBtn, minBtn, maxBtn, closeBtn);
 
   if (widget.type === 'webclip') {
     const dotEl = document.createElement('span');
@@ -1330,9 +2041,9 @@ function createWidgetCard(widget, state) {
       clearWebClipChanges(widget, state);
     });
     state.changeDotMap.set(widget.id, dotEl);
-    headerEl.append(dotEl, iconEl, titleEl, controlsEl);
+    headerEl.append(dotEl, iconEl, titleEl, spacerEl, controlsEl);
   } else {
-    headerEl.append(iconEl, titleEl, controlsEl);
+    headerEl.append(iconEl, titleEl, spacerEl, controlsEl);
   }
 
   const bodyEl = document.createElement('div');
@@ -1359,6 +2070,8 @@ function createWidgetCard(widget, state) {
     renderPomodoroBody(bodyEl, widget, state, extraHelpers);
   } else if (widget.type === 'monitor') {
     renderMonitorBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'deadlines') {
+    renderDeadlinesBody(bodyEl, widget, state, extraHelpers);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -1512,10 +2225,7 @@ function createWidgetCard(widget, state) {
     closeSpaceWindow(state.spaceId, widget.id);
   });
 
-  // Right-click title to rename
-  titleEl.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const startWindowRename = () => {
     if (headerEl.dataset.editing === 'true') return;
     headerEl.dataset.editing = 'true';
 
@@ -1546,7 +2256,11 @@ function createWidgetCard(widget, state) {
       if (changed) dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
     };
 
+    ['click', 'dblclick', 'pointerdown'].forEach((evt) => {
+      input.addEventListener(evt, (ev) => ev.stopPropagation());
+    });
     input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
       if (ev.key === 'Enter') {
         ev.preventDefault();
         finish(true);
@@ -1556,13 +2270,30 @@ function createWidgetCard(widget, state) {
       }
     });
     input.addEventListener('blur', () => finish(true));
-    input.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+  };
+
+  renameBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  renameBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    startWindowRename();
   });
 
-  // Double-click titlebar to maximize / restore
+  titleEl.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startWindowRename();
+  });
+
+  titleEl.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startWindowRename();
+  });
+
+  // Double-click empty titlebar spacer to maximize / restore
   headerEl.addEventListener('dblclick', (e) => {
     if (headerEl.dataset.editing === 'true') return;
-    if (e.target.closest('.widget-controls, button, input')) return;
+    if (e.target.closest('.widget-title, .widget-controls, button, input')) return;
     e.stopPropagation();
     toggleMaximize();
   });
@@ -1802,6 +2533,21 @@ export function activateSpaceWindow(spaceId, widgetId) {
   dispatchLayoutEvent('slate:layout-changed', { spaceId });
 }
 
+export function renameSpaceWindow(spaceId, widgetId, nextTitle) {
+  const clean = String(nextTitle || '').trim();
+  const state = spaces.get(spaceId);
+  if (!clean || !state) return;
+  const widget = state.widgets.find((w) => w.id === widgetId);
+  if (!widget || widget.title === clean) return;
+  widget.title = clean;
+  const cardEl = state.cardMap.get(widgetId);
+  const titleEl = cardEl?.querySelector('.widget-title');
+  if (titleEl) titleEl.textContent = clean;
+  saveWidgets(spaceId, state.widgets);
+  renderMinimizedDock(state);
+  dispatchLayoutEvent('slate:windows-updated', { spaceId });
+}
+
 export function closeSpaceWindow(spaceId, widgetId) {
   const state = spaces.get(spaceId);
   if (!state) return;
@@ -1815,6 +2561,7 @@ export function closeSpaceWindow(spaceId, widgetId) {
   state.changeDotMap?.delete(widgetId);
   state.webClipUiMap?.delete(widgetId);
   state.checklistAppendMap?.delete(widgetId);
+  state.noteAppendMap?.delete(widgetId);
   state.occludedMap?.delete(widgetId);
   state.maxBtnSyncMap?.delete(widgetId);
   cardEl?.remove();
@@ -2288,6 +3035,7 @@ export function initWorkspaceGrid(spaceId) {
     changeDotMap: new Map(),
     webClipUiMap: new Map(),
     checklistAppendMap: new Map(),
+    noteAppendMap: new Map(),
     occludedMap: new Map(),
     maxBtnSyncMap: new Map(),
     resizeObserver: null
@@ -2399,12 +3147,14 @@ function bindClipperEvents() {
     if (targetType === 'note') {
       const now = new Date();
       const stamp = `[${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}] `;
-      const prev = typeof widget.data.text === 'string' ? widget.data.text : '';
-      const nextText = prev ? `${prev.replace(/\s+$/, '')}\n${stamp}${text}` : `${stamp}${text}`;
-      widget.data.text = nextText;
-      const cardEl = state.cardMap.get(widget.id);
-      const textarea = cardEl?.querySelector('.note-textarea');
-      if (textarea) textarea.value = nextText;
+      if (!Array.isArray(widget.data.tabs) || widget.data.tabs.length === 0) {
+        widget.data = normalizeWidgetData('note', widget.data);
+      }
+      const tab =
+        widget.data.tabs.find((t) => t.id === widget.data.activeTabId) || widget.data.tabs[0];
+      const prev = typeof tab.content === 'string' ? tab.content : '';
+      tab.content = prev ? `${prev.replace(/\s+$/, '')}\n${stamp}${text}` : `${stamp}${text}`;
+      state.noteAppendMap?.get(widget.id)?.();
       saveWidgets(state.spaceId, state.widgets);
     } else {
       const existingIds = new Set(widget.data.items.map((x) => x.id));
@@ -2444,10 +3194,26 @@ function startAutoRefreshLoop() {
   }, AUTO_REFRESH_CHECK_MS);
 }
 
-window.addEventListener('slate:workspace-changed', () => {
+window.addEventListener('slate:workspace-changed', (e) => {
   hideAllWebPanels();
+  clearTimeout(wsTransitionFallbackTimer);
+  if (e.detail?.animated) {
+    isWorkspaceTransitioning = true;
+    wsTransitionFallbackTimer = setTimeout(() => {
+      isWorkspaceTransitioning = false;
+      scheduleWebPanelsSync();
+    }, 320);
+  } else {
+    isWorkspaceTransitioning = false;
+    scheduleWebPanelsSync();
+  }
+});
+
+window.addEventListener('slate:workspace-transition-end', () => {
+  clearTimeout(wsTransitionFallbackTimer);
+  wsTransitionFallbackTimer = null;
+  isWorkspaceTransitioning = false;
   scheduleWebPanelsSync();
-  setTimeout(scheduleWebPanelsSync, 220);
 });
 
 window.addEventListener('slate:modal-open', (e) => {

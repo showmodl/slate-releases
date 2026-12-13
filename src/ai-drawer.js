@@ -221,7 +221,10 @@ export function initAiDrawer() {
     queueAiInvoke('set_web_panel_visible', { id, visible: false });
   }
 
-  const getMaxAllowedWidth = () => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - 300));
+  const getMaxAllowedWidth = () => {
+    const leftOffset = document.body.classList.contains('widgets-drawer-pinned') ? 268 : 0;
+    return Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, window.innerWidth - 300 - leftOffset));
+  };
 
   const syncCssWidth = () => {
     state.width = clamp(state.width, MIN_WIDTH, getMaxAllowedWidth());
@@ -641,6 +644,13 @@ export function initAiDrawer() {
   window.addEventListener('slate:layout-changed', () => {
     if (isOpen && !isResizing && !isModalOpen) {
       syncDrawerWebView();
+    }
+  });
+
+  window.addEventListener('slate:left-drawer-changed', () => {
+    syncCssWidth();
+    if (isOpen && !isResizing && !isModalOpen) {
+      setTimeout(() => isOpen && syncDrawerWebView(), 260);
     }
   });
 

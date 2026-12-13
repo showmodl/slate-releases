@@ -11,19 +11,22 @@
   <div class="app-shell">
 
     <header class="top-bar">
-      <div class="brand">
-        <svg class="brand-logo" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="slate-logo-grad" x1="3" y1="3" x2="11" y2="21" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#6366f1" />
-              <stop offset="100%" stop-color="#8b5cf6" />
-            </linearGradient>
-          </defs>
-          <rect x="2.5" y="2.5" width="8.5" height="19" rx="2.5" fill="url(#slate-logo-grad)" />
-          <rect x="13" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#252a3d" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
-          <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#1e2232" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
-        </svg>
-        <span>SLATE</span>
+      <div class="top-left">
+        <div class="brand">
+          <svg class="brand-logo" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="slate-logo-grad" x1="3" y1="3" x2="11" y2="21" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#6366f1" />
+                <stop offset="100%" stop-color="#8b5cf6" />
+              </linearGradient>
+            </defs>
+            <rect x="2.5" y="2.5" width="8.5" height="19" rx="2.5" fill="url(#slate-logo-grad)" />
+            <rect x="13" y="2.5" width="8.5" height="8.5" rx="2.5" fill="#252a3d" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
+            <rect x="13" y="13" width="8.5" height="8.5" rx="2.5" fill="#1e2232" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
+          </svg>
+          <span>SLATE</span>
+        </div>
+        <button id="btn-widgets-drawer" class="top-icon-btn" title="Панель окон (Alt+W)" hidden>⊞</button>
       </div>
       <div class="music-bar" id="music-player">
         <div class="track-cover" id="track-cover"></div>
@@ -43,15 +46,26 @@
         </div>
       </div>
       <div class="top-actions">
+        <div id="topbar-routine-group" class="topbar-routine-group" hidden>
+          <button type="button" id="btn-topbar-routine-run" class="topbar-routine-run" title="Запустить сценарий текущей вкладки">▶ Сессия</button>
+          <button type="button" id="btn-topbar-routine-config" class="topbar-routine-cfg" title="Настроить сценарий текущей вкладки" aria-label="Настроить сценарий текущей вкладки">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="7" x2="20" y2="7" />
+              <line x1="4" y1="17" x2="20" y2="17" />
+              <circle cx="9" cy="7" r="2.5" fill="currentColor" />
+              <circle cx="15" cy="17" r="2.5" fill="currentColor" />
+            </svg>
+          </button>
+        </div>
         <button id="btn-island" title="Динамический остров (Alt+M)">🏝</button>
+        <button id="btn-sessions" title="Сохранения и сессии">💾</button>
         <button id="btn-ai-drawer" class="top-ai-btn" title="Панель ИИ (Alt+A)">
           <span class="top-ai-spark">✦</span>
           <span>ИИ</span>
         </button>
-        <button id="btn-sessions" title="Сохранения и сессии">💾</button>
         <button id="btn-settings" title="Настройки">⚙</button>
         <span id="system-clock">12:00</span>
-        <button id="btn-plugins" title="Плагины">🧩</button>
+        <button id="btn-plugins" title="Плагины" hidden>🧩</button>
       </div>
     </header>
 
@@ -75,6 +89,62 @@
         <button class="dock-add" id="btn-add-space" title="Добавить пространство">+</button>
       </nav>
     </footer>
+
+    <div id="widgets-edge-trigger" class="widgets-edge-trigger" title="Панель окон (Alt+W)" hidden>
+      <span class="widgets-edge-pill"></span>
+    </div>
+
+    <aside id="widgets-drawer" class="widgets-drawer" aria-label="Панель окон">
+      <div class="widgets-drawer-header">
+        <span class="widgets-drawer-title">Окна</span>
+        <div class="widgets-drawer-actions">
+          <button type="button" id="widgets-btn-pin" class="ai-action-btn" title="Закрепить панель слева">📌</button>
+          <button type="button" id="widgets-btn-close" class="ai-action-btn" title="Свернуть панель">✕</button>
+        </div>
+      </div>
+
+      <div class="widgets-drawer-body">
+        <div class="widgets-drawer-section">
+          <div class="widgets-section-label">Добавить окно</div>
+          <div class="widgets-add-grid">
+            <button type="button" class="widgets-add-tile" data-widget-type="note">
+              <span class="tile-icon">📝</span>
+              <span class="tile-label">Блокнот</span>
+            </button>
+            <button type="button" class="widgets-add-tile" data-widget-type="checklist">
+              <span class="tile-icon">☑</span>
+              <span class="tile-label">Чек-лист</span>
+            </button>
+            <button type="button" class="widgets-add-tile" data-widget-type="shelf">
+              <span class="tile-icon">📂</span>
+              <span class="tile-label">Полка</span>
+            </button>
+            <button type="button" class="widgets-add-tile" data-widget-type="webclip">
+              <span class="tile-icon">🌐</span>
+              <span class="tile-label">Веб-блок</span>
+            </button>
+            <button type="button" class="widgets-add-tile" data-widget-type="pomodoro">
+              <span class="tile-icon">⏱</span>
+              <span class="tile-label">Pomodoro</span>
+            </button>
+            <button type="button" class="widgets-add-tile" data-widget-type="monitor">
+              <span class="tile-icon">📊</span>
+              <span class="tile-label">Монитор ПК</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="widgets-drawer-section widgets-open-section">
+          <div class="widgets-section-label">Открытые окна</div>
+          <div id="widgets-open-list" class="widgets-open-list"></div>
+        </div>
+      </div>
+
+      <div class="widgets-drawer-footer">
+        <button type="button" id="widgets-btn-cascade" class="widgets-footer-btn">Каскадом</button>
+        <button type="button" id="widgets-btn-min-all" class="widgets-footer-btn">Свернуть все</button>
+      </div>
+    </aside>
 
     <div id="ai-edge-trigger" class="ai-edge-trigger" title="Панель ИИ (Alt+A)">
       <span class="ai-edge-pill"></span>

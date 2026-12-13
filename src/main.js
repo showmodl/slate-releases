@@ -1,6 +1,12 @@
 import './games.js';
 import { initAiDrawer } from './ai-drawer.js';
-import { initAllWorkspaces, initWorkspaceGrid } from './workspace-grid.js';
+import { initWidgetsDrawer } from './widgets-drawer.js';
+import {
+  initAllWorkspaces,
+  initWorkspaceGrid,
+  triggerSpaceRoutine,
+  openSpaceRoutineSettings,
+} from './workspace-grid.js';
 
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const LAST_WORKSPACE_KEY = 'slate_last_workspace';
@@ -20,10 +26,22 @@ document.addEventListener('DOMContentLoaded', () => {
   const islandBtn = document.getElementById('btn-island');
   const sessionsBtn = document.getElementById('btn-sessions');
   const settingsBtn = document.getElementById('btn-settings');
+  const widgetsDrawerBtn = document.getElementById('btn-widgets-drawer');
+  const routineGroupEl = document.getElementById('topbar-routine-group');
+  const topRoutineRunBtn = document.getElementById('btn-topbar-routine-run');
+  const topRoutineCfgBtn = document.getElementById('btn-topbar-routine-config');
   const appShell = document.querySelector('.app-shell');
   const dockNav = document.getElementById('dock-nav');
   const btnAddSpace = document.getElementById('btn-add-space');
   const workspaceArea = document.querySelector('.workspace-area');
+
+  let activeSpaceId = 'games';
+
+  const syncTopbarForSpace = (spaceId) => {
+    const isGames = !spaceId || spaceId === 'games';
+    if (routineGroupEl) routineGroupEl.hidden = isGames;
+    if (widgetsDrawerBtn) widgetsDrawerBtn.hidden = isGames;
+  };
 
   // --- Хранение пользовательских вкладок (localStorage) -------------------
   const loadCustomSpaces = () => {
@@ -63,7 +81,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (targetView) targetView.classList.add('active');
 
     if (targetBtn && targetView) {
+      activeSpaceId = spaceId;
       localStorage.setItem(LAST_WORKSPACE_KEY, spaceId);
+      syncTopbarForSpace(spaceId);
     }
 
     window.dispatchEvent(new CustomEvent('slate:workspace-changed', { detail: { spaceId } }));
@@ -211,7 +231,23 @@ document.addEventListener('DOMContentLoaded', () => {
     )
   ) {
     switchWorkspace(lastSpace);
+  } else {
+    syncTopbarForSpace(activeSpaceId);
   }
+
+  initWidgetsDrawer(() => activeSpaceId);
+
+  topRoutineRunBtn?.addEventListener('click', () => {
+    if (activeSpaceId && activeSpaceId !== 'games') {
+      triggerSpaceRoutine(activeSpaceId, topRoutineRunBtn);
+    }
+  });
+
+  topRoutineCfgBtn?.addEventListener('click', () => {
+    if (activeSpaceId && activeSpaceId !== 'games') {
+      openSpaceRoutineSettings(activeSpaceId);
+    }
+  });
 
   dockNav.addEventListener('click', (e) => {
     const btn = e.target.closest('.dock-btn');
@@ -654,6 +690,7 @@ document.addEventListener('DOMContentLoaded', () => {
     key === 'slate_local_ai_port' ||
     key === 'slate_ai_drawer' ||
     key === 'slate_ai_local_history' ||
+    key === 'slate_widgets_drawer' ||
     key.startsWith('slate_workspace_') ||
     key.startsWith('slate_routine_');
 

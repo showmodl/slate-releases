@@ -6,14 +6,13 @@ import {
   cleanupWidgetResources
 } from './widgets-extra.js';
 
-const GRID_COLS = 12;
-const ROW_HEIGHT = 72;
-const GRID_GAP = 12;
-const ROW_STEP = 84;
-const MIN_COL_SPAN = 3;
-const MIN_ROW_SPAN = 2;
-const DEFAULT_ROW_SPAN = 5;
-const DEFAULT_COL_SPAN = 4;
+const LEGACY_ROW_HEIGHT = 72;
+const LEGACY_GAP = 12;
+const LEGACY_ROW_STEP = 84;
+const LEGACY_COLS = 12;
+const DEFAULT_MIN_W = 280;
+const DEFAULT_MIN_H = 190;
+const CASCADE_STEP = 28;
 
 const STORAGE_PREFIX = 'slate_workspace_';
 const ROUTINE_PREFIX = 'slate_routine_';
@@ -25,13 +24,13 @@ const MIN_PANEL_VISIBLE_PX = 20;
 const RESIZE_DIRS = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
 
 const WIDGET_META = {
-  note: { title: 'Блокнот', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
-  checklist: { title: 'Чек-лист', colSpan: DEFAULT_COL_SPAN, rowSpan: DEFAULT_ROW_SPAN },
-  ai: { title: 'Панель ИИ', colSpan: 6, rowSpan: DEFAULT_ROW_SPAN },
-  webclip: { title: 'Веб-блок', colSpan: 5, rowSpan: DEFAULT_ROW_SPAN },
-  shelf: { title: 'Полка', colSpan: 4, rowSpan: 4 },
-  pomodoro: { title: 'Pomodoro', colSpan: 4, rowSpan: 4 },
-  monitor: { title: 'Монитор ПК', colSpan: 4, rowSpan: 3 }
+  note: { title: 'Блокнот', icon: '📝', width: 360, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 5 },
+  checklist: { title: 'Чек-лист', icon: '☑', width: 360, height: 360, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 5 },
+  ai: { title: 'Панель ИИ', icon: '✦', width: 460, height: 400, minW: 300, minH: 220, colSpan: 6, rowSpan: 5 },
+  webclip: { title: 'Веб-блок', icon: '🌐', width: 460, height: 380, minW: 320, minH: 240, colSpan: 5, rowSpan: 5 },
+  shelf: { title: 'Полка', icon: '📂', width: 390, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
+  pomodoro: { title: 'Pomodoro', icon: '⏱', width: 330, height: 320, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
+  monitor: { title: 'Монитор ПК', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -64,6 +63,7 @@ let isLayoutDragging = false;
 let isRoutineModalOpen = false;
 let isExternalModalOpen = false;
 let aiDrawerState = { open: false, pinned: false, width: 440 };
+let leftDrawerState = { open: false, pinned: false, width: 268 };
 let syncRafId = null;
 let panelIpcChain = Promise.resolve();
 let clipperEventsBound = false;
@@ -165,6 +165,31 @@ function computeClippedPanelRect(webHostEl, gridEl, dockLimit) {
   };
 }
 
+function getCanvasSize(gridEl) {
+  return {
+    width: Math.max(360, gridEl?.clientWidth || window.innerWidth - 48),
+    height: Math.max(260, gridEl?.clientHeight || window.innerHeight - 164)
+  };
+}
+
+function getWindowCanvasRect(widget, canvasW, canvasH) {
+  if (widget.maximized) {
+    return { x: 0, y: 0, width: canvasW, height: canvasH };
+  }
+  return {
+    x: Number(widget.x) || 0,
+    y: Number(widget.y) || 0,
+    width: Number(widget.width) || 320,
+    height: Number(widget.height) || 240
+  };
+}
+
+function rectsOverlapPx(a, b) {
+  const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return overlapX > 2 && overlapY > 2;
+}
+
 function syncAllWebPanels() {
   const isPageVisible = document.visibilityState === 'visible';
   const dockRect = document.querySelector('.bottom-dock')?.getBoundingClientRect();
@@ -174,6 +199,7 @@ function syncAllWebPanels() {
     const isSpaceActive = Boolean(state.container.closest('.workspace-view')?.classList.contains('active'));
     const canShow =
       isSpaceActive && isPageVisible && !isLayoutDragging && !isRoutineModalOpen && !isExternalModalOpen;
+    const { width: canvasW, height: canvasH } = getCanvasSize(state.grid);
 
     for (const widget of state.widgets) {
       let url = null;
@@ -198,22 +224,45 @@ function syncAllWebPanels() {
       }
 
       const panelId = getWebPanelId(widget.id);
+      const occludedEl = state.occludedMap?.get(widget.id);
+
       if (!url) {
+        if (occludedEl) occludedEl.hidden = true;
         if (createdPanels.has(panelId)) {
           removeWebPanel(widget.id);
         }
         continue;
       }
 
+      const myRect = getWindowCanvasRect(widget, canvasW, canvasH);
+      const occludedByWindow =
+        !widget.minimized &&
+        state.widgets.some(
+          (other) =>
+            other.id !== widget.id &&
+            !other.minimized &&
+            (other.zIndex || 0) > (widget.zIndex || 0) &&
+            rectsOverlapPx(myRect, getWindowCanvasRect(other, canvasW, canvasH))
+        );
+
+      if (occludedEl) {
+        occludedEl.hidden = !(isSpaceActive && !widget.minimized && occludedByWindow);
+      }
+
       const webHostEl = state.webHostMap?.get(widget.id);
-      if (canShow && webHostEl) {
+      if (canShow && !widget.minimized && !occludedByWindow && webHostEl) {
         const rect = computeClippedPanelRect(webHostEl, state.grid, dockLimit);
         const overlappedByAiDrawer =
           aiDrawerState.open &&
           !aiDrawerState.pinned &&
           rect.x + rect.width > window.innerWidth - aiDrawerState.width - 4;
+        const overlappedByLeftDrawer =
+          leftDrawerState.open &&
+          !leftDrawerState.pinned &&
+          rect.x < leftDrawerState.width + 4;
         if (
           !overlappedByAiDrawer &&
+          !overlappedByLeftDrawer &&
           rect.width > MIN_PANEL_VISIBLE_PX &&
           rect.height > MIN_PANEL_VISIBLE_PX
         ) {
@@ -290,49 +339,29 @@ function setAiPort(port) {
   });
 }
 
-function rectsOverlap(a, b) {
-  return (
-    a.colStart < b.colStart + b.colSpan &&
-    a.colStart + a.colSpan > b.colStart &&
-    a.rowStart < b.rowStart + b.rowSpan &&
-    a.rowStart + a.rowSpan > b.rowStart
-  );
-}
+function computeCascadeOrigin(state, winWidth, winHeight) {
+  const { width: cw, height: ch } = getCanvasSize(state.grid);
+  const maxX = Math.max(16, cw - winWidth - 16);
+  const maxY = Math.max(12, ch - winHeight - 16);
 
-function findFreePosition(widgets, colSpan, rowSpan) {
-  const maxExistingRow = widgets.reduce((max, w) => Math.max(max, w.rowStart + w.rowSpan - 1), 0);
-  for (let row = 1; row <= maxExistingRow + 1; row++) {
-    for (let col = 1; col <= GRID_COLS - colSpan + 1; col++) {
-      const candidate = { colStart: col, rowStart: row, colSpan, rowSpan };
-      if (!widgets.some((w) => rectsOverlap(candidate, w))) {
-        return { colStart: col, rowStart: row };
-      }
-    }
+  const visible = state.widgets.filter((w) => !w.minimized);
+  const focused = visible.find((w) => w.id === state.focusedId) || visible[visible.length - 1];
+  if (!focused || focused.maximized) {
+    const idx = visible.length % 6;
+    return {
+      x: clamp(24 + idx * CASCADE_STEP, 12, maxX),
+      y: clamp(20 + idx * CASCADE_STEP, 12, maxY)
+    };
   }
-  return { colStart: 1, rowStart: maxExistingRow + 1 };
-}
 
-function resolveCollisions(widgets, anchorId) {
-  const anchor = anchorId ? widgets.find((w) => w.id === anchorId) : null;
-  const others = widgets
-    .filter((w) => w.id !== anchorId)
-    .sort((a, b) => a.rowStart - b.rowStart || a.colStart - b.colStart);
-
-  const placed = anchor ? [anchor] : [];
-  for (const w of others) {
-    let moved = true;
-    while (moved) {
-      moved = false;
-      for (const p of placed) {
-        if (rectsOverlap(w, p)) {
-          w.rowStart = p.rowStart + p.rowSpan;
-          moved = true;
-          break;
-        }
-      }
-    }
-    placed.push(w);
+  let nx = Math.round((focused.x || 0) + CASCADE_STEP);
+  let ny = Math.round((focused.y || 0) + CASCADE_STEP);
+  if (nx + winWidth > cw - 12 || ny + winHeight > ch - 12) {
+    const idx = (visible.length % 5) + 1;
+    nx = clamp(24 + idx * 20, 12, maxX);
+    ny = clamp(20 + idx * 20, 12, maxY);
   }
+  return { x: clamp(nx, 12, maxX), y: clamp(ny, 12, maxY) };
 }
 
 function normalizeWidgetData(type, rawData) {
@@ -387,32 +416,37 @@ function normalizeWidgetData(type, rawData) {
 
 function createStarterWidgets(spaceId) {
   const usedIds = new Set();
-  const make = (type, title, colStart, colSpan, rowStart = 1, rowSpan = DEFAULT_ROW_SPAN) => {
+  const make = (type, title, x, y, width, height, zIndex) => {
     const id = generateId(usedIds);
     usedIds.add(id);
     return {
       id,
       type,
       title,
-      colStart,
-      rowStart,
-      colSpan,
-      rowSpan,
+      x,
+      y,
+      width,
+      height,
+      zIndex,
+      minimized: false,
+      maximized: false,
+      snapped: null,
+      prevBounds: null,
       data: normalizeWidgetData(type, null)
     };
   };
 
   if (spaceId === 'study') {
     return [
-      make('note', 'Конспекты', 1, 4),
-      make('checklist', 'Задачи по учёбе', 5, 4),
-      make('pomodoro', 'Pomodoro', 9, 4)
+      make('note', 'Конспекты', 18, 16, 350, 350, 1),
+      make('checklist', 'Задачи по учёбе', 386, 16, 350, 350, 2),
+      make('pomodoro', 'Pomodoro', 754, 16, 330, 320, 3)
     ];
   }
   if (spaceId === 'work') {
     return [
-      make('checklist', 'Рабочие задачи', 1, 6),
-      make('note', 'Рабочие заметки', 7, 6)
+      make('checklist', 'Рабочие задачи', 20, 16, 450, 380, 1),
+      make('note', 'Рабочие заметки', 490, 16, 450, 380, 2)
     ];
   }
   return [];
@@ -426,7 +460,24 @@ function saveWidgets(spaceId, widgets) {
   }
 }
 
-function loadAndMigrateWidgets(spaceId) {
+function sanitizePrevBounds(raw, meta) {
+  if (!raw || typeof raw !== 'object') return null;
+  const x = Number(raw.x);
+  const y = Number(raw.y);
+  const w = Number(raw.width);
+  const h = Number(raw.height);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) {
+    return null;
+  }
+  return {
+    x: Math.round(x),
+    y: Math.max(0, Math.round(y)),
+    width: Math.max(meta.minW, Math.round(w)),
+    height: Math.max(meta.minH, Math.round(h))
+  };
+}
+
+function loadAndMigrateWidgets(spaceId, canvasEl) {
   const raw = localStorage.getItem(STORAGE_PREFIX + spaceId);
   if (raw === null || raw === '') {
     const starter = createStarterWidgets(spaceId);
@@ -449,15 +500,18 @@ function loadAndMigrateWidgets(spaceId) {
     return starter;
   }
 
+  const refW = Math.max(880, canvasEl?.clientWidth || window.innerWidth - 48);
+  const refH = Math.max(480, canvasEl?.clientHeight || window.innerHeight - 164);
+  const colUnit = (refW - (LEGACY_COLS - 1) * LEGACY_GAP) / LEGACY_COLS;
+
   const seenIds = new Set();
-  const positioned = [];
-  const legacy = [];
+  const migrated = [];
   let changed = false;
 
-  for (const item of parsed) {
+  parsed.forEach((item, index) => {
     if (!item || typeof item !== 'object') {
       changed = true;
-      continue;
+      return;
     }
 
     let rawItem = item;
@@ -490,6 +544,7 @@ function loadAndMigrateWidgets(spaceId) {
     }
 
     const type = WIDGET_META[rawItem.type] ? rawItem.type : 'note';
+    const meta = WIDGET_META[type];
     let id = typeof rawItem.id === 'string' ? rawItem.id.trim() : '';
     if (!id || seenIds.has(id)) {
       id = generateId(seenIds);
@@ -497,114 +552,174 @@ function loadAndMigrateWidgets(spaceId) {
     }
     seenIds.add(id);
 
-    const title = typeof rawItem.title === 'string' && rawItem.title.trim() ? rawItem.title : WIDGET_META[type].title;
-    const colSpan = clamp(Math.round(Number(rawItem.colSpan)) || WIDGET_META[type].colSpan, MIN_COL_SPAN, GRID_COLS);
-    const hasCoords =
-      rawItem.colStart !== undefined &&
-      rawItem.colStart !== null &&
-      rawItem.rowStart !== undefined &&
-      rawItem.rowStart !== null &&
-      Number.isFinite(Number(rawItem.colStart)) &&
-      Number.isFinite(Number(rawItem.rowStart));
+    const title = typeof rawItem.title === 'string' && rawItem.title.trim() ? rawItem.title : meta.title;
+    const hasPixelBounds =
+      Number.isFinite(Number(rawItem.x)) &&
+      Number.isFinite(Number(rawItem.y)) &&
+      Number.isFinite(Number(rawItem.width)) &&
+      Number.isFinite(Number(rawItem.height));
 
-    if (!hasCoords) {
-      const rawRow = Math.round(Number(rawItem.rowSpan));
-      const rowSpan = LEGACY_ROW_MAP[rawRow] ?? Math.max(MIN_ROW_SPAN, rawRow || DEFAULT_ROW_SPAN);
-      changed = true;
-      legacy.push({
-        id,
-        type,
-        title,
-        colStart: 1,
-        rowStart: 1,
-        colSpan,
-        rowSpan,
-        data: normalizeWidgetData(type, rawItem.data)
-      });
+    let x;
+    let y;
+    let width;
+    let height;
+
+    if (hasPixelBounds) {
+      width = Math.max(meta.minW, Math.round(Number(rawItem.width)));
+      height = Math.max(meta.minH, Math.round(Number(rawItem.height)));
+      x = clamp(Math.round(Number(rawItem.x)), -width + 80, refW - 80);
+      y = clamp(Math.round(Number(rawItem.y)), 0, Math.max(0, refH - 42));
     } else {
-      const colStart = clamp(Math.round(Number(rawItem.colStart)), 1, GRID_COLS - colSpan + 1);
-      const rowStart = Math.max(1, Math.round(Number(rawItem.rowStart)));
-      const rowSpan = Math.max(
-        MIN_ROW_SPAN,
-        Math.round(Number(rawItem.rowSpan)) || WIDGET_META[type].rowSpan || DEFAULT_ROW_SPAN
-      );
-      if (
-        colStart !== rawItem.colStart ||
-        rowStart !== rawItem.rowStart ||
-        colSpan !== rawItem.colSpan ||
-        rowSpan !== rawItem.rowSpan
-      ) {
-        changed = true;
-      }
-      positioned.push({
-        id,
-        type,
-        title,
-        colStart,
-        rowStart,
-        colSpan,
-        rowSpan,
-        data: normalizeWidgetData(type, rawItem.data)
-      });
-    }
-  }
+      changed = true;
+      const colSpan = clamp(Math.round(Number(rawItem.colSpan)) || meta.colSpan, 3, LEGACY_COLS);
+      const rawRow = Math.round(Number(rawItem.rowSpan));
+      const rowSpan = LEGACY_ROW_MAP[rawRow] ?? Math.max(2, rawRow || meta.rowSpan);
+      const colStart = Number.isFinite(Number(rawItem.colStart))
+        ? clamp(Math.round(Number(rawItem.colStart)), 1, LEGACY_COLS - colSpan + 1)
+        : 1;
+      const rowStart = Number.isFinite(Number(rawItem.rowStart))
+        ? Math.max(1, Math.round(Number(rawItem.rowStart)))
+        : 1;
 
-  const placed = [];
-  for (const w of positioned) {
-    if (placed.some((p) => rectsOverlap(w, p))) {
-      const prevRow = w.rowStart;
-      let moved = true;
-      while (moved) {
-        moved = false;
-        for (const p of placed) {
-          if (rectsOverlap(w, p)) {
-            w.rowStart = p.rowStart + p.rowSpan;
-            moved = true;
-            break;
-          }
+      width = Math.max(meta.minW, Math.min(refW - 32, Math.round(colSpan * colUnit + (colSpan - 1) * LEGACY_GAP)));
+      height = Math.max(
+        meta.minH,
+        Math.min(refH - 24, Math.round(rowSpan * LEGACY_ROW_HEIGHT + (rowSpan - 1) * LEGACY_GAP))
+      );
+      x = clamp(Math.round((colStart - 1) * (colUnit + LEGACY_GAP)) + 12, 12, Math.max(12, refW - width - 12));
+      y = clamp(Math.round((rowStart - 1) * LEGACY_ROW_STEP) + 12, 12, Math.max(12, refH - height - 12));
+
+      while (migrated.some((m) => m.x === x && m.y === y)) {
+        x += CASCADE_STEP;
+        y += CASCADE_STEP;
+        if (x + width > refW || y + height > refH) {
+          x = 18 + (migrated.length % 6) * CASCADE_STEP;
+          y = 18 + (migrated.length % 6) * CASCADE_STEP;
+          break;
         }
       }
-      if (w.rowStart !== prevRow) changed = true;
     }
-    placed.push(w);
-  }
 
-  for (const w of legacy) {
-    const pos = findFreePosition(placed, w.colSpan, w.rowSpan);
-    w.colStart = pos.colStart;
-    w.rowStart = pos.rowStart;
-    placed.push(w);
-  }
+    const zIndex = Number.isFinite(Number(rawItem.zIndex)) ? Math.max(1, Math.round(Number(rawItem.zIndex))) : index + 1;
+    migrated.push({
+      id,
+      type,
+      title,
+      x,
+      y,
+      width,
+      height,
+      zIndex,
+      minimized: Boolean(rawItem.minimized),
+      maximized: Boolean(rawItem.maximized),
+      snapped: rawItem.snapped === 'left' || rawItem.snapped === 'right' ? rawItem.snapped : null,
+      prevBounds: sanitizePrevBounds(rawItem.prevBounds, meta),
+      data: normalizeWidgetData(type, rawItem.data)
+    });
+  });
 
-  if (changed) saveWidgets(spaceId, placed);
-  return placed;
+  // Compact zIndex cleanly to 1..N while keeping relative order
+  const sortedByZ = [...migrated].sort((a, b) => a.zIndex - b.zIndex);
+  sortedByZ.forEach((w, idx) => {
+    w.zIndex = idx + 1;
+  });
+
+  if (changed) saveWidgets(spaceId, migrated);
+  return migrated;
 }
 
-function getGridMetrics(grid) {
-  const style = getComputedStyle(grid);
-  const padLeft = parseFloat(style.paddingLeft) || 0;
-  const padRight = parseFloat(style.paddingRight) || 0;
-  const parsedColGap = parseFloat(style.columnGap);
-  const parsedRowGap = parseFloat(style.rowGap);
-  const colGap = Number.isFinite(parsedColGap) ? parsedColGap : GRID_GAP;
-  const rowGap = Number.isFinite(parsedRowGap) ? parsedRowGap : GRID_GAP;
-  const contentWidth = Math.max(GRID_COLS * 40, grid.clientWidth - padLeft - padRight);
-  const colWidth = (contentWidth - (GRID_COLS - 1) * colGap) / GRID_COLS;
-  return {
-    colStep: colWidth + colGap,
-    rowStep: ROW_HEIGHT + rowGap || ROW_STEP
-  };
-}
+function updateCardPosition(cardEl, widget, state) {
+  cardEl.hidden = Boolean(widget.minimized);
+  cardEl.classList.toggle('is-maximized', Boolean(widget.maximized));
+  cardEl.classList.toggle('is-focused', Boolean(state && state.focusedId === widget.id && !widget.minimized));
+  cardEl.style.zIndex = String(widget.zIndex || 1);
 
-function updateCardPosition(cardEl, widget) {
-  cardEl.style.gridColumn = `${widget.colStart} / span ${widget.colSpan}`;
-  cardEl.style.gridRow = `${widget.rowStart} / span ${widget.rowSpan}`;
+  if (widget.maximized) {
+    cardEl.style.left = '0px';
+    cardEl.style.top = '0px';
+    cardEl.style.width = '100%';
+    cardEl.style.height = '100%';
+  } else {
+    cardEl.style.left = `${Math.round(widget.x)}px`;
+    cardEl.style.top = `${Math.round(widget.y)}px`;
+    cardEl.style.width = `${Math.round(widget.width)}px`;
+    cardEl.style.height = `${Math.round(widget.height)}px`;
+  }
 }
 
 function applyAllPositions(state) {
   for (const widget of state.widgets) {
     const cardEl = state.cardMap.get(widget.id);
-    if (cardEl) updateCardPosition(cardEl, widget);
+    if (cardEl) updateCardPosition(cardEl, widget, state);
+  }
+}
+
+function pickTopVisibleWidgetId(state) {
+  let top = null;
+  for (const w of state.widgets) {
+    if (w.minimized) continue;
+    if (!top || (w.zIndex || 0) > (top.zIndex || 0)) top = w;
+  }
+  return top ? top.id : null;
+}
+
+function renderMinimizedDock(state) {
+  const dockEl = state.minimizedDock;
+  if (!dockEl) return;
+  const minimized = state.widgets.filter((w) => w.minimized);
+  dockEl.hidden = minimized.length === 0;
+  dockEl.replaceChildren();
+
+  for (const w of minimized) {
+    const meta = WIDGET_META[w.type] || WIDGET_META.note;
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'minimized-pill';
+    pill.title = `Развернуть «${w.title}»`;
+
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'minimized-pill-icon';
+    iconSpan.textContent = meta.icon;
+
+    const textSpan = document.createElement('span');
+    textSpan.className = 'minimized-pill-title';
+    textSpan.textContent = w.title;
+
+    pill.append(iconSpan, textSpan);
+    pill.addEventListener('click', () => activateSpaceWindow(state.spaceId, w.id));
+    dockEl.appendChild(pill);
+  }
+}
+
+function focusWidget(state, widgetId, shouldSave = true) {
+  const target = state.widgets.find((w) => w.id === widgetId);
+  if (!target) return;
+
+  const changedOrder = (target.zIndex || 0) < state.topZ || state.focusedId !== widgetId;
+  if ((target.zIndex || 0) < state.topZ || target.zIndex === undefined) {
+    state.topZ += 1;
+    if (state.topZ > 2000) {
+      const sorted = [...state.widgets].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+      sorted.forEach((w, idx) => {
+        w.zIndex = idx + 1;
+      });
+      state.topZ = sorted.length + 1;
+    }
+    target.zIndex = state.topZ;
+  }
+  state.focusedId = widgetId;
+
+  for (const w of state.widgets) {
+    const cardEl = state.cardMap.get(w.id);
+    if (!cardEl) continue;
+    cardEl.style.zIndex = String(w.zIndex || 1);
+    cardEl.classList.toggle('is-focused', w.id === widgetId && !w.minimized);
+  }
+
+  if (changedOrder) {
+    if (shouldSave) saveWidgets(state.spaceId, state.widgets);
+    scheduleWebPanelsSync();
+    dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
   }
 }
 
@@ -614,7 +729,7 @@ function syncEmptyHint(state) {
     if (!hint) {
       hint = document.createElement('div');
       hint.className = 'grid-empty-hint';
-      hint.textContent = 'Добавьте виджеты с помощью панели сверху';
+      hint.textContent = 'Нажмите ⊞ слева вверху или подведите курсор к левому краю, чтобы добавить окна';
       state.grid.appendChild(hint);
     }
   } else if (hint) {
@@ -763,8 +878,18 @@ function renderAiBody(bodyEl, widget, state) {
   const placeholderEl = document.createElement('span');
   placeholderEl.className = 'ai-web-placeholder';
   placeholderEl.textContent = 'Веб-панель ИИ';
-  webHostEl.appendChild(placeholderEl);
+  const occludedBtn = document.createElement('button');
+  occludedBtn.type = 'button';
+  occludedBtn.className = 'webclip-occluded-overlay';
+  occludedBtn.hidden = true;
+  occludedBtn.textContent = 'Веб-блок перекрыт — нажмите, чтобы поднять наверх';
+  occludedBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    focusWidget(state, widget.id);
+  });
+  webHostEl.append(placeholderEl, occludedBtn);
   state.webHostMap.set(widget.id, webHostEl);
+  state.occludedMap?.set(widget.id, occludedBtn);
   state.resizeObserver?.observe(webHostEl);
 
   bodyEl.append(toolbar, messagesEl, form, webHostEl);
@@ -979,8 +1104,18 @@ function renderWebClipBody(bodyEl, widget, state) {
   webHostEl.className = 'ai-web-host';
   const placeholderEl = document.createElement('span');
   placeholderEl.className = 'ai-web-placeholder';
-  webHostEl.appendChild(placeholderEl);
+  const occludedBtn = document.createElement('button');
+  occludedBtn.type = 'button';
+  occludedBtn.className = 'webclip-occluded-overlay';
+  occludedBtn.hidden = true;
+  occludedBtn.textContent = 'Веб-блок перекрыт — нажмите, чтобы поднять наверх';
+  occludedBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    focusWidget(state, widget.id);
+  });
+  webHostEl.append(placeholderEl, occludedBtn);
   state.webHostMap.set(widget.id, webHostEl);
+  state.occludedMap?.set(widget.id, occludedBtn);
   state.resizeObserver?.observe(webHostEl);
 
   const updatePlaceholder = () => {
@@ -1107,128 +1242,82 @@ function renderWebClipBody(bodyEl, widget, state) {
   });
 }
 
-function attachGridPointerSession({
-  triggerEvent,
-  grid,
-  cardEl,
-  state,
-  threshold,
-  activeClass,
-  bodyClass,
-  computeTarget,
-  onCommit
-}) {
-  const pointerId = triggerEvent.pointerId;
-  const startX = triggerEvent.clientX;
-  const startY = triggerEvent.clientY;
-  const startRect = grid.getBoundingClientRect();
-  const startContentX = startX - startRect.left + grid.scrollLeft;
-  const startContentY = startY - startRect.top + grid.scrollTop;
+function animateWindowTransition(cardEl, durationMs = 190, onDone) {
+  cardEl.classList.add('is-animating-bounds');
+  setTimeout(() => {
+    cardEl.classList.remove('is-animating-bounds');
+    if (typeof onDone === 'function') onDone();
+  }, durationMs);
+}
 
-  let lastX = startX;
-  let lastY = startY;
-  let active = false;
-  let previewEl = null;
-  let target = null;
+function getAeroSnapZone(localX, localY, canvasW, canvasH) {
+  if (localY <= 10) return 'max';
+  if (localX <= 14) return 'left';
+  if (localX >= canvasW - 14) return 'right';
+  return null;
+}
 
-  const updatePreview = () => {
-    const metrics = getGridMetrics(grid);
-    const curRect = grid.getBoundingClientRect();
-    const dx = lastX - curRect.left + grid.scrollLeft - startContentX;
-    const dy = lastY - curRect.top + grid.scrollTop - startContentY;
-    target = computeTarget(Math.round(dx / metrics.colStep), Math.round(dy / metrics.rowStep));
-    if (previewEl) {
-      previewEl.style.gridColumn = `${target.colStart} / span ${target.colSpan}`;
-      previewEl.style.gridRow = `${target.rowStart} / span ${target.rowSpan}`;
-    }
-  };
-
-  const activate = () => {
-    active = true;
-    window.getSelection()?.removeAllRanges();
-    cardEl.classList.add(activeClass);
-    document.body.classList.add(bodyClass);
-    previewEl = document.createElement('div');
-    previewEl.className = 'grid-drop-preview';
-    grid.appendChild(previewEl);
-    grid.addEventListener('scroll', updatePreview);
-    dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: true });
-    updatePreview();
-  };
-
-  const cleanup = (commit) => {
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onCancel);
-    window.removeEventListener('blur', onCancel);
-    grid.removeEventListener('scroll', updatePreview);
-    if (!active) return;
-
-    cardEl.classList.remove(activeClass);
-    document.body.classList.remove(bodyClass);
-    previewEl?.remove();
-    dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
-    if (commit && target) onCommit(target);
-  };
-
-  const onMove = (ev) => {
-    if (ev.pointerId !== pointerId) return;
-    lastX = ev.clientX;
-    lastY = ev.clientY;
-    if (!active) {
-      if (Math.hypot(lastX - startX, lastY - startY) <= threshold) return;
-      activate();
-      return;
-    }
-    updatePreview();
-  };
-
-  const onUp = (ev) => {
-    if (ev.pointerId !== pointerId) return;
-    lastX = ev.clientX;
-    lastY = ev.clientY;
-    if (active) updatePreview();
-    cleanup(true);
-  };
-
-  const onCancel = (ev) => {
-    if (ev.type !== 'blur' && ev.pointerId !== pointerId) return;
-    cleanup(false);
-  };
-
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onCancel);
-  window.addEventListener('blur', onCancel);
-
-  if (threshold === 0) activate();
+function computeSnapBounds(zone, canvasW, canvasH) {
+  if (zone === 'max') return { x: 0, y: 0, width: canvasW, height: canvasH };
+  if (zone === 'left') return { x: 0, y: 0, width: Math.floor(canvasW / 2), height: canvasH };
+  if (zone === 'right') {
+    const leftX = Math.ceil(canvasW / 2);
+    return { x: leftX, y: 0, width: canvasW - leftX, height: canvasH };
+  }
+  return null;
 }
 
 function createWidgetCard(widget, state) {
+  const meta = WIDGET_META[widget.type] || WIDGET_META.note;
   const cardEl = document.createElement('div');
   cardEl.className = `widget-card widget-type-${widget.type}`;
   cardEl.dataset.widgetId = widget.id;
-  updateCardPosition(cardEl, widget);
+  updateCardPosition(cardEl, widget, state);
+
+  cardEl.addEventListener('pointerdown', () => {
+    if (!widget.minimized) focusWidget(state, widget.id);
+  });
 
   const headerEl = document.createElement('div');
   headerEl.className = 'widget-header';
 
+  const iconEl = document.createElement('span');
+  iconEl.className = 'widget-type-icon';
+  iconEl.textContent = meta.icon;
+
   const titleEl = document.createElement('span');
   titleEl.className = 'widget-title';
-  titleEl.title = 'Двойной клик — переименовать';
+  titleEl.title = 'ПКМ — переименовать, двойной клик по шапке — развернуть';
   titleEl.textContent = widget.title;
 
   const controlsEl = document.createElement('div');
   controlsEl.className = 'widget-controls';
 
+  const minBtn = document.createElement('button');
+  minBtn.type = 'button';
+  minBtn.className = 'widget-ctrl-btn ctrl-min';
+  minBtn.title = 'Свернуть';
+  minBtn.setAttribute('aria-label', 'Свернуть');
+  minBtn.textContent = '—';
+
+  const maxBtn = document.createElement('button');
+  maxBtn.type = 'button';
+  maxBtn.className = 'widget-ctrl-btn ctrl-max';
+  const syncMaxBtnUi = () => {
+    maxBtn.textContent = widget.maximized ? '❐' : '□';
+    maxBtn.title = widget.maximized ? 'Восстановить' : 'Развернуть';
+    maxBtn.setAttribute('aria-label', maxBtn.title);
+  };
+  syncMaxBtnUi();
+
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'widget-ctrl-btn';
-  closeBtn.title = 'Удалить виджет';
-  closeBtn.setAttribute('aria-label', 'Удалить виджет');
+  closeBtn.className = 'widget-ctrl-btn ctrl-close';
+  closeBtn.title = 'Закрыть';
+  closeBtn.setAttribute('aria-label', 'Закрыть');
   closeBtn.textContent = '✕';
 
-  controlsEl.appendChild(closeBtn);
+  controlsEl.append(minBtn, maxBtn, closeBtn);
 
   if (widget.type === 'webclip') {
     const dotEl = document.createElement('span');
@@ -1241,9 +1330,9 @@ function createWidgetCard(widget, state) {
       clearWebClipChanges(widget, state);
     });
     state.changeDotMap.set(widget.id, dotEl);
-    headerEl.append(dotEl, titleEl, controlsEl);
+    headerEl.append(dotEl, iconEl, titleEl, controlsEl);
   } else {
-    headerEl.append(titleEl, controlsEl);
+    headerEl.append(iconEl, titleEl, controlsEl);
   }
 
   const bodyEl = document.createElement('div');
@@ -1276,86 +1365,156 @@ function createWidgetCard(widget, state) {
 
   cardEl.append(headerEl, bodyEl);
 
+  const toggleMaximize = () => {
+    isLayoutDragging = true;
+    hideAllWebPanels();
+
+    if (!widget.maximized) {
+      widget.prevBounds =
+        widget.snapped && widget.prevBounds
+          ? widget.prevBounds
+          : { x: widget.x, y: widget.y, width: widget.width, height: widget.height };
+      widget.maximized = true;
+      widget.snapped = null;
+    } else {
+      widget.maximized = false;
+      widget.snapped = null;
+      if (widget.prevBounds) {
+        const { width: cw, height: ch } = getCanvasSize(state.grid);
+        widget.width = clamp(widget.prevBounds.width, meta.minW, cw);
+        widget.height = clamp(widget.prevBounds.height, meta.minH, ch);
+        widget.x = clamp(widget.prevBounds.x, -widget.width + 80, cw - 80);
+        widget.y = clamp(widget.prevBounds.y, 0, Math.max(0, ch - 42));
+      }
+      widget.prevBounds = null;
+    }
+
+    syncMaxBtnUi();
+    updateCardPosition(cardEl, widget, state);
+    saveWidgets(state.spaceId, state.widgets);
+    dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
+    animateWindowTransition(cardEl, 195, () => {
+      isLayoutDragging = false;
+      scheduleWebPanelsSync();
+      dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+    });
+  };
+
+  minBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  minBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    widget.minimized = true;
+    cardEl.classList.add('is-minimizing');
+    setTimeout(() => {
+      cardEl.classList.remove('is-minimizing');
+      updateCardPosition(cardEl, widget, state);
+      state.focusedId = pickTopVisibleWidgetId(state);
+      applyAllPositions(state);
+      renderMinimizedDock(state);
+      saveWidgets(state.spaceId, state.widgets);
+      syncAllWebPanels();
+      dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
+    }, 140);
+  });
+
+  maxBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  maxBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleMaximize();
+  });
+
+  // 8-direction free pixel resize
   for (const dir of RESIZE_DIRS) {
     const handle = document.createElement('div');
     handle.className = `widget-resize-handle resize-${dir}`;
     handle.dataset.resizeDir = dir;
     handle.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || widget.maximized) return;
       e.stopPropagation();
       e.preventDefault();
+      focusWidget(state, widget.id, false);
 
-      const orig = {
-        colStart: widget.colStart,
-        rowStart: widget.rowStart,
-        colSpan: widget.colSpan,
-        rowSpan: widget.rowSpan
-      };
-      const rightEdge = orig.colStart + orig.colSpan;
-      const bottomEdge = orig.rowStart + orig.rowSpan;
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const { width: canvasW, height: canvasH } = getCanvasSize(state.grid);
+      const orig = { x: widget.x, y: widget.y, width: widget.width, height: widget.height };
+      const origRight = orig.x + orig.width;
+      const origBottom = orig.y + orig.height;
 
-      attachGridPointerSession({
-        triggerEvent: e,
-        grid: state.grid,
-        cardEl,
-        state,
-        threshold: 0,
-        activeClass: 'is-resizing',
-        bodyClass: 'slate-resizing',
-        computeTarget: (colDelta, rowDelta) => {
-          let { colStart, rowStart, colSpan, rowSpan } = orig;
-          if (dir.includes('e')) {
-            colSpan = clamp(orig.colSpan + colDelta, MIN_COL_SPAN, GRID_COLS - orig.colStart + 1);
-          } else if (dir.includes('w')) {
-            colStart = clamp(orig.colStart + colDelta, 1, rightEdge - MIN_COL_SPAN);
-            colSpan = rightEdge - colStart;
-          }
-          if (dir.includes('s')) {
-            rowSpan = Math.max(MIN_ROW_SPAN, orig.rowSpan + rowDelta);
-          } else if (dir.includes('n')) {
-            rowStart = clamp(orig.rowStart + rowDelta, 1, bottomEdge - MIN_ROW_SPAN);
-            rowSpan = bottomEdge - rowStart;
-          }
-          return { colStart, rowStart, colSpan, rowSpan };
-        },
-        onCommit: (next) => {
-          if (
-            next.colStart === widget.colStart &&
-            next.rowStart === widget.rowStart &&
-            next.colSpan === widget.colSpan &&
-            next.rowSpan === widget.rowSpan
-          ) {
-            return;
-          }
-          Object.assign(widget, next);
-          resolveCollisions(state.widgets, widget.id);
-          applyAllPositions(state);
-          saveWidgets(state.spaceId, state.widgets);
-          dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+      window.getSelection()?.removeAllRanges();
+      isLayoutDragging = true;
+      cardEl.classList.add('is-resizing');
+      document.body.classList.add('slate-resizing');
+      hideAllWebPanels();
+      dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: true });
+
+      const onMove = (ev) => {
+        if (ev.pointerId !== pointerId) return;
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+
+        let { x, y, width, height } = orig;
+        if (dir.includes('e')) {
+          width = clamp(Math.round(orig.width + dx), meta.minW, canvasW - orig.x + 120);
+        } else if (dir.includes('w')) {
+          const maxLeft = origRight - meta.minW;
+          x = clamp(Math.round(orig.x + dx), -200, maxLeft);
+          width = origRight - x;
         }
-      });
+        if (dir.includes('s')) {
+          height = clamp(Math.round(orig.height + dy), meta.minH, Math.max(meta.minH, canvasH - orig.y));
+        } else if (dir.includes('n')) {
+          const maxTop = origBottom - meta.minH;
+          y = clamp(Math.round(orig.y + dy), 0, maxTop);
+          height = origBottom - y;
+        }
+
+        widget.x = x;
+        widget.y = y;
+        widget.width = width;
+        widget.height = height;
+        widget.snapped = null;
+        widget.prevBounds = null;
+        updateCardPosition(cardEl, widget, state);
+      };
+
+      const finish = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        window.removeEventListener('blur', onUp);
+        cardEl.classList.remove('is-resizing');
+        document.body.classList.remove('slate-resizing');
+        isLayoutDragging = false;
+        saveWidgets(state.spaceId, state.widgets);
+        dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
+        dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+        dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
+      };
+
+      const onUp = (ev) => {
+        if (ev.type !== 'blur' && ev.pointerId !== pointerId) return;
+        finish();
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      window.addEventListener('blur', onUp);
     });
     cardEl.appendChild(handle);
   }
 
+  closeBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
   closeBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const webHostEl = state.webHostMap?.get(widget.id);
-    if (webHostEl) state.resizeObserver?.unobserve(webHostEl);
-    state.widgets = state.widgets.filter((w) => w.id !== widget.id);
-    state.cardMap.delete(widget.id);
-    state.webHostMap?.delete(widget.id);
-    state.changeDotMap?.delete(widget.id);
-    state.webClipUiMap?.delete(widget.id);
-    state.checklistAppendMap?.delete(widget.id);
-    cardEl.remove();
-    syncEmptyHint(state);
-    saveWidgets(state.spaceId, state.widgets);
-    dispatchLayoutEvent('slate:widget-removed', { spaceId: state.spaceId, widgetId: widget.id });
-    dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+    closeSpaceWindow(state.spaceId, widget.id);
   });
 
-  titleEl.addEventListener('dblclick', (e) => {
+  // Right-click title to rename
+  titleEl.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
     e.stopPropagation();
     if (headerEl.dataset.editing === 'true') return;
     headerEl.dataset.editing = 'true';
@@ -1384,7 +1543,7 @@ function createWidgetCard(widget, state) {
       titleEl.textContent = widget.title;
       input.remove();
       titleEl.style.display = '';
-      if (changed) dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+      if (changed) dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
     };
 
     input.addEventListener('keydown', (ev) => {
@@ -1400,6 +1559,15 @@ function createWidgetCard(widget, state) {
     input.addEventListener('pointerdown', (ev) => ev.stopPropagation());
   });
 
+  // Double-click titlebar to maximize / restore
+  headerEl.addEventListener('dblclick', (e) => {
+    if (headerEl.dataset.editing === 'true') return;
+    if (e.target.closest('.widget-controls, button, input')) return;
+    e.stopPropagation();
+    toggleMaximize();
+  });
+
+  // Free pixel drag + pull-to-restore + Aero Snap
   headerEl.addEventListener('pointerdown', (e) => {
     if (widget.type === 'webclip' && widget.data?.hasChanges) {
       clearWebClipChanges(widget, state);
@@ -1408,53 +1576,171 @@ function createWidgetCard(widget, state) {
     if (headerEl.dataset.editing === 'true') return;
     if (e.target.closest('.widget-controls, button, input')) return;
 
-    const origCol = widget.colStart;
-    const origRow = widget.rowStart;
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const canvasRect = state.grid.getBoundingClientRect();
+    const { width: canvasW, height: canvasH } = getCanvasSize(state.grid);
 
-    attachGridPointerSession({
-      triggerEvent: e,
-      grid: state.grid,
-      cardEl,
-      state,
-      threshold: 4,
-      activeClass: 'is-dragging',
-      bodyClass: 'slate-dragging',
-      computeTarget: (colDelta, rowDelta) => ({
-        colStart: clamp(origCol + colDelta, 1, GRID_COLS - widget.colSpan + 1),
-        rowStart: Math.max(1, origRow + rowDelta),
-        colSpan: widget.colSpan,
-        rowSpan: widget.rowSpan
-      }),
-      onCommit: (next) => {
-        if (next.colStart === widget.colStart && next.rowStart === widget.rowStart) return;
-        widget.colStart = next.colStart;
-        widget.rowStart = next.rowStart;
-        resolveCollisions(state.widgets, widget.id);
-        applyAllPositions(state);
-        saveWidgets(state.spaceId, state.widgets);
-        dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+    const preDragBounds = widget.prevBounds
+      ? { ...widget.prevBounds }
+      : { x: widget.x, y: widget.y, width: widget.width, height: widget.height };
+
+    let active = false;
+    let offsetX = startX - canvasRect.left - widget.x;
+    let offsetY = startY - canvasRect.top - widget.y;
+    let snapZone = null;
+    let snapPreviewEl = null;
+
+    const updateSnapPreview = (zone) => {
+      if (!zone) {
+        snapPreviewEl?.remove();
+        snapPreviewEl = null;
+        return;
       }
-    });
+      const bounds = computeSnapBounds(zone, canvasW, canvasH);
+      if (!bounds) return;
+      if (!snapPreviewEl) {
+        snapPreviewEl = document.createElement('div');
+        snapPreviewEl.className = 'window-snap-preview';
+        state.grid.appendChild(snapPreviewEl);
+      }
+      snapPreviewEl.style.left = `${bounds.x + 6}px`;
+      snapPreviewEl.style.top = `${bounds.y + 6}px`;
+      snapPreviewEl.style.width = `${Math.max(40, bounds.width - 12)}px`;
+      snapPreviewEl.style.height = `${Math.max(40, bounds.height - 12)}px`;
+    };
+
+    const activateDrag = (ev) => {
+      active = true;
+      window.getSelection()?.removeAllRanges();
+      isLayoutDragging = true;
+      cardEl.classList.add('is-dragging');
+      document.body.classList.add('slate-dragging');
+      hideAllWebPanels();
+      dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: true });
+
+      if (widget.maximized || widget.snapped) {
+        const localX = ev.clientX - canvasRect.left;
+        const localY = ev.clientY - canvasRect.top;
+        const ratio = clamp(localX / Math.max(1, canvasW), 0.1, 0.9);
+        widget.maximized = false;
+        widget.snapped = null;
+        widget.width = clamp(preDragBounds.width, meta.minW, canvasW);
+        widget.height = clamp(preDragBounds.height, meta.minH, canvasH);
+        widget.x = clamp(Math.round(localX - widget.width * ratio), -widget.width + 80, canvasW - 80);
+        widget.y = clamp(Math.round(localY - 18), 0, Math.max(0, canvasH - 42));
+        widget.prevBounds = null;
+        offsetX = localX - widget.x;
+        offsetY = localY - widget.y;
+        syncMaxBtnUi();
+      }
+    };
+
+    const onMove = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) <= 4) return;
+        activateDrag(ev);
+      }
+
+      const localX = ev.clientX - canvasRect.left;
+      const localY = ev.clientY - canvasRect.top;
+      widget.x = clamp(Math.round(localX - offsetX), -widget.width + 80, canvasW - 80);
+      widget.y = clamp(Math.round(localY - offsetY), 0, Math.max(0, canvasH - 42));
+      updateCardPosition(cardEl, widget, state);
+
+      snapZone = getAeroSnapZone(localX, localY, canvasW, canvasH);
+      updateSnapPreview(snapZone);
+    };
+
+    const cleanup = (commit) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      if (!active) return;
+
+      updateSnapPreview(null);
+      cardEl.classList.remove('is-dragging');
+      document.body.classList.remove('slate-dragging');
+
+      if (commit && snapZone) {
+        widget.prevBounds = preDragBounds;
+        if (snapZone === 'max') {
+          widget.maximized = true;
+          widget.snapped = null;
+        } else {
+          const snappedBounds = computeSnapBounds(snapZone, canvasW, canvasH);
+          widget.maximized = false;
+          widget.snapped = snapZone;
+          widget.x = snappedBounds.x;
+          widget.y = snappedBounds.y;
+          widget.width = Math.max(meta.minW, snappedBounds.width);
+          widget.height = Math.max(meta.minH, snappedBounds.height);
+        }
+        syncMaxBtnUi();
+        updateCardPosition(cardEl, widget, state);
+        animateWindowTransition(cardEl, 195, () => {
+          isLayoutDragging = false;
+          dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
+          scheduleWebPanelsSync();
+        });
+      } else {
+        isLayoutDragging = false;
+        dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
+      }
+
+      saveWidgets(state.spaceId, state.widgets);
+      dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
+      dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
+    };
+
+    const onUp = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup(true);
+    };
+
+    const onCancel = (ev) => {
+      if (ev.type !== 'blur' && ev.pointerId !== pointerId) return;
+      cleanup(false);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
   });
 
+  state.maxBtnSyncMap?.set(widget.id, syncMaxBtnUi);
   return cardEl;
 }
 
 function addWidget(spaceId, type) {
   const state = spaces.get(spaceId);
-  if (!state || !WIDGET_META[type]) return;
+  if (!state || !WIDGET_META[type]) return null;
 
   const meta = WIDGET_META[type];
+  const { width: canvasW, height: canvasH } = getCanvasSize(state.grid);
+  const winWidth = Math.min(meta.width, Math.max(meta.minW, canvasW - 32));
+  const winHeight = Math.min(meta.height, Math.max(meta.minH, canvasH - 32));
+  const origin = computeCascadeOrigin(state, winWidth, winHeight);
   const existingIds = new Set(state.widgets.map((w) => w.id));
-  const pos = findFreePosition(state.widgets, meta.colSpan, meta.rowSpan);
+
+  state.topZ += 1;
   const widget = {
     id: generateId(existingIds),
     type,
     title: meta.title,
-    colStart: pos.colStart,
-    rowStart: pos.rowStart,
-    colSpan: meta.colSpan,
-    rowSpan: meta.rowSpan,
+    x: origin.x,
+    y: origin.y,
+    width: winWidth,
+    height: winHeight,
+    zIndex: state.topZ,
+    minimized: false,
+    maximized: false,
+    snapped: null,
+    prevBounds: null,
     data: normalizeWidgetData(type, null)
   };
 
@@ -1468,13 +1754,146 @@ function addWidget(spaceId, type) {
     scheduleWebPanelsSync();
   };
   cardEl.addEventListener('animationend', finishEnter, { once: true });
-  setTimeout(finishEnter, 320);
+  setTimeout(finishEnter, 280);
   state.cardMap.set(widget.id, cardEl);
   state.grid.appendChild(cardEl);
+  focusWidget(state, widget.id, false);
   saveWidgets(spaceId, state.widgets);
-  cardEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   dispatchLayoutEvent('slate:layout-changed', { spaceId });
+  dispatchLayoutEvent('slate:windows-updated', { spaceId });
   return widget;
+}
+
+export function addWidgetToSpace(spaceId, type) {
+  return addWidget(spaceId, type);
+}
+
+export function getSpaceWindowsSnapshot(spaceId) {
+  const state = spaces.get(spaceId);
+  if (!state) return [];
+  return [...state.widgets]
+    .sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0))
+    .map((w) => ({
+      id: w.id,
+      type: w.type,
+      title: w.title,
+      icon: (WIDGET_META[w.type] || WIDGET_META.note).icon,
+      minimized: Boolean(w.minimized),
+      maximized: Boolean(w.maximized),
+      focused: state.focusedId === w.id && !w.minimized
+    }));
+}
+
+export function activateSpaceWindow(spaceId, widgetId) {
+  const state = spaces.get(spaceId);
+  if (!state) return;
+  const widget = state.widgets.find((w) => w.id === widgetId);
+  const cardEl = state.cardMap.get(widgetId);
+  if (!widget || !cardEl) return;
+
+  if (widget.minimized) {
+    widget.minimized = false;
+    cardEl.classList.add('is-entering');
+    setTimeout(() => cardEl.classList.remove('is-entering'), 240);
+    renderMinimizedDock(state);
+  }
+  updateCardPosition(cardEl, widget, state);
+  focusWidget(state, widgetId, true);
+  dispatchLayoutEvent('slate:layout-changed', { spaceId });
+}
+
+export function closeSpaceWindow(spaceId, widgetId) {
+  const state = spaces.get(spaceId);
+  if (!state) return;
+  const cardEl = state.cardMap.get(widgetId);
+  const webHostEl = state.webHostMap?.get(widgetId);
+  if (webHostEl) state.resizeObserver?.unobserve(webHostEl);
+
+  state.widgets = state.widgets.filter((w) => w.id !== widgetId);
+  state.cardMap.delete(widgetId);
+  state.webHostMap?.delete(widgetId);
+  state.changeDotMap?.delete(widgetId);
+  state.webClipUiMap?.delete(widgetId);
+  state.checklistAppendMap?.delete(widgetId);
+  state.occludedMap?.delete(widgetId);
+  state.maxBtnSyncMap?.delete(widgetId);
+  cardEl?.remove();
+
+  if (state.focusedId === widgetId) {
+    state.focusedId = pickTopVisibleWidgetId(state);
+  }
+  applyAllPositions(state);
+  renderMinimizedDock(state);
+  syncEmptyHint(state);
+  saveWidgets(spaceId, state.widgets);
+  dispatchLayoutEvent('slate:widget-removed', { spaceId, widgetId });
+  dispatchLayoutEvent('slate:layout-changed', { spaceId });
+  dispatchLayoutEvent('slate:windows-updated', { spaceId });
+}
+
+export function cascadeSpaceWindows(spaceId) {
+  const state = spaces.get(spaceId);
+  if (!state) return;
+  const visible = state.widgets
+    .filter((w) => !w.minimized)
+    .sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+  if (visible.length === 0) return;
+
+  isLayoutDragging = true;
+  hideAllWebPanels();
+  const { width: cw, height: ch } = getCanvasSize(state.grid);
+
+  visible.forEach((w, idx) => {
+    const meta = WIDGET_META[w.type] || WIDGET_META.note;
+    w.maximized = false;
+    w.snapped = null;
+    w.prevBounds = null;
+    w.width = clamp(meta.width, meta.minW, Math.max(meta.minW, cw - 60));
+    w.height = clamp(meta.height, meta.minH, Math.max(meta.minH, ch - 60));
+    const maxX = Math.max(16, cw - w.width - 16);
+    const maxY = Math.max(12, ch - w.height - 16);
+    w.x = clamp(24 + (idx % 7) * CASCADE_STEP, 12, maxX);
+    w.y = clamp(18 + (idx % 7) * CASCADE_STEP, 12, maxY);
+    state.maxBtnSyncMap?.get(w.id)?.();
+    const cardEl = state.cardMap.get(w.id);
+    if (cardEl) {
+      cardEl.classList.add('is-animating-bounds');
+      updateCardPosition(cardEl, w, state);
+    }
+  });
+
+  state.focusedId = visible[visible.length - 1].id;
+  applyAllPositions(state);
+  saveWidgets(spaceId, state.widgets);
+  dispatchLayoutEvent('slate:windows-updated', { spaceId });
+
+  setTimeout(() => {
+    state.cardMap.forEach((c) => c.classList.remove('is-animating-bounds'));
+    isLayoutDragging = false;
+    scheduleWebPanelsSync();
+  }, 200);
+}
+
+export function minimizeAllSpaceWindows(spaceId) {
+  const state = spaces.get(spaceId);
+  if (!state) return;
+  state.widgets.forEach((w) => {
+    w.minimized = true;
+  });
+  state.focusedId = null;
+  applyAllPositions(state);
+  renderMinimizedDock(state);
+  saveWidgets(spaceId, state.widgets);
+  syncAllWebPanels();
+  dispatchLayoutEvent('slate:windows-updated', { spaceId });
+}
+
+export function triggerSpaceRoutine(spaceId, runBtn) {
+  return executeSpaceRoutine(spaceId, runBtn);
+}
+
+export function openSpaceRoutineSettings(spaceId) {
+  return openRoutineModal(spaceId);
 }
 
 function loadRoutineConfig(spaceId) {
@@ -1837,6 +2256,7 @@ export function initWorkspaceGrid(spaceId) {
   const existingState = spaces.get(spaceId);
   if (existingState && existingState.container === container) {
     applyAllPositions(existingState);
+    renderMinimizedDock(existingState);
     scheduleWebPanelsSync();
     return;
   }
@@ -1844,65 +2264,35 @@ export function initWorkspaceGrid(spaceId) {
 
   container.innerHTML = '';
 
-  const toolbar = document.createElement('div');
-  toolbar.className = 'grid-toolbar';
-
-  const defs = [
-    { type: 'note', label: '+ Блокнот' },
-    { type: 'checklist', label: '+ Чек-лист' },
-    { type: 'webclip', label: '+ Веб-блок' },
-    { type: 'shelf', label: '+ Полка' },
-    { type: 'pomodoro', label: '+ Pomodoro' },
-    { type: 'monitor', label: '+ Монитор' }
-  ];
-  for (const def of defs) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'grid-add-btn';
-    btn.textContent = def.label;
-    btn.addEventListener('click', () => addWidget(spaceId, def.type));
-    toolbar.appendChild(btn);
-  }
-
-  const routineGroup = document.createElement('div');
-  routineGroup.className = 'grid-routine-group';
-
-  const runRoutineBtn = document.createElement('button');
-  runRoutineBtn.type = 'button';
-  runRoutineBtn.className = 'grid-routine-run-btn';
-  runRoutineBtn.title = 'Запустить рабочий сценарий вкладки';
-  runRoutineBtn.textContent = '▶ Сессия';
-  runRoutineBtn.addEventListener('click', () => executeSpaceRoutine(spaceId, runRoutineBtn));
-
-  const cfgRoutineBtn = document.createElement('button');
-  cfgRoutineBtn.type = 'button';
-  cfgRoutineBtn.className = 'grid-routine-cfg-btn';
-  cfgRoutineBtn.title = 'Настроить сценарий запуска';
-  cfgRoutineBtn.setAttribute('aria-label', 'Настроить сценарий запуска');
-  cfgRoutineBtn.textContent = '⚙';
-  cfgRoutineBtn.addEventListener('click', () => openRoutineModal(spaceId));
-
-  routineGroup.append(runRoutineBtn, cfgRoutineBtn);
-  toolbar.appendChild(routineGroup);
-
   const grid = document.createElement('div');
-  grid.className = 'modular-grid';
+  grid.className = 'modular-grid window-canvas';
 
-  container.append(toolbar, grid);
+  const minimizedDock = document.createElement('div');
+  minimizedDock.className = 'minimized-dock';
+  minimizedDock.hidden = true;
 
-  const widgets = loadAndMigrateWidgets(spaceId);
+  container.append(grid, minimizedDock);
+
+  const widgets = loadAndMigrateWidgets(spaceId, grid);
+  const topZ = widgets.reduce((max, w) => Math.max(max, w.zIndex || 1), 0);
   const state = {
     spaceId,
     container,
     grid,
+    minimizedDock,
     widgets,
+    topZ,
+    focusedId: null,
     cardMap: new Map(),
     webHostMap: new Map(),
     changeDotMap: new Map(),
     webClipUiMap: new Map(),
     checklistAppendMap: new Map(),
+    occludedMap: new Map(),
+    maxBtnSyncMap: new Map(),
     resizeObserver: null
   };
+  state.focusedId = pickTopVisibleWidgetId(state);
   spaces.set(spaceId, state);
 
   bindClipperEvents();
@@ -1920,11 +2310,11 @@ export function initWorkspaceGrid(spaceId) {
     state.cardMap.set(widget.id, cardEl);
     grid.appendChild(cardEl);
   }
+  renderMinimizedDock(state);
   syncEmptyHint(state);
 
-  grid.addEventListener('scroll', scheduleWebPanelsSync, { passive: true });
-
   scheduleWebPanelsSync();
+  dispatchLayoutEvent('slate:windows-updated', { spaceId });
 }
 
 export function initAllWorkspaces() {
@@ -2114,6 +2504,16 @@ window.addEventListener('slate:ai-drawer-changed', (e) => {
     open: Boolean(e.detail?.open),
     pinned: Boolean(e.detail?.pinned),
     width: Number(e.detail?.width) || 440
+  };
+  syncAllWebPanels();
+  setTimeout(scheduleWebPanelsSync, 260);
+});
+
+window.addEventListener('slate:left-drawer-changed', (e) => {
+  leftDrawerState = {
+    open: Boolean(e.detail?.open),
+    pinned: Boolean(e.detail?.pinned),
+    width: Number(e.detail?.width) || 268
   };
   syncAllWebPanels();
   setTimeout(scheduleWebPanelsSync, 260);

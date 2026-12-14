@@ -1,10 +1,10 @@
 {
-    "version":  "1.4.0",
-    "notes":  "v1.4.0: оконный режим, обои вкладок, Markdown-блокнот, дедлайны и автообновления",
-    "pub_date":  "2026-12-13T17:29:05Z",
+    "version":  "1.4.1",
+    "notes":  "v1.4.1: вход в Google в веб-панели, Epic и свои игры, вкладки и переименование на Полке, фикс панели ИИ, удаление дубликатов в трее и по-приложенческий микшер в обоих островах",
+    "pub_date":  "2026-12-14T06:40:32Z",
     "platforms":  {
                       "windows-x86_64":  {
-                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUc2hkWXptZUhNOU1IVEdwMkovZm5lNFFDMHdHSjFWazdvTmRqMEZoZ21LbGExaVhTenA3Zi9nUEZKN09SblFHb1dJWEcyR1dzRUtrL1BvN3J6MEYwRFk0ekVzZTVwUXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTgyOTQ1CWZpbGU6c2xhdGVfMS40LjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuNC4wCjQ0QWRyOFhCQ3VINURUM25JMHZSQ0hMdW5NZncrSzlST04rZHg0SEg5YTZxbnFGcXo4alg5UUF0YVBKSkI5ekswTGpYNStjRFFpdDlSUkFjLzBrM0F3PT0K",
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUc2hkWXptZUhNOUdUUEVtSEhFd3RSMU9lc2pIdk0zUmRTN211emdHbUg3M3ZzZEUwZXpCbUVFQklkUndzVHI0Tkw1VXQrTW1PREdLQmViMHp4T1EveUUvUG9aQWRhQlFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMwNDMyCWZpbGU6c2xhdGVfMS40LjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuNC4wCkJoeHFBNXFSWE5RWU5vdlFwSVNpOThXeXBCdHJHM0pZK0QvVVMyVCtJbXFDOGcyNTN2Zm54Y3JmZ1NGbElucEV0TG5tUnJ5S1NDS1lPNXZBRzdvSkJRPT0K",
                                              "url":  "https://github.com/showmodl/slate-releases/releases/download/v1.4.0/slate_1.4.0_x64-setup.exe"
                                          }
                   }

@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Slate — Dynamic Island</title>
   <style>
+    :root {
+      --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+      --accent: #6366f1;
+      --accent-rgb: 99, 102, 241;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%;
@@ -34,19 +40,27 @@
       box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 0;
       opacity: 0;
-      transform: translateY(-18px) scale(0.92);
-      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 320ms cubic-bezier(0.22, 1.15, 0.36, 1);
+      transform: translateY(-12px) scale(0.95);
+      transition: opacity 280ms var(--ease-smooth), transform 280ms var(--ease-smooth);
     }
+    .island-capsule.island-visible,
     .island-capsule.is-visible {
       opacity: 1;
       transform: translateY(0) scale(1);
     }
-    .island-capsule.is-leaving {
+    .island-capsule.island-hiding {
       opacity: 0;
-      transform: translateY(-16px) scale(0.94);
-      transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      transform: translateY(-10px) scale(0.96);
+      transition: opacity 260ms var(--ease-smooth), transform 260ms var(--ease-smooth);
+      pointer-events: none;
+    }
+    .island-main {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
     }
     .island-top {
       display: flex;
@@ -116,6 +130,7 @@
     .island-btn {
       width: 28px;
       height: 28px;
+      flex-shrink: 0;
       border-radius: 50%;
       border: none;
       background: rgba(255, 255, 255, 0.05);
@@ -125,15 +140,37 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      transition: background 0.15s ease, color 0.15s ease;
+      transition:
+        background-color 180ms ease,
+        color 180ms ease,
+        transform 180ms var(--ease-spring),
+        box-shadow 220ms ease;
     }
     .island-btn:hover {
-      background: rgba(99, 102, 241, 0.35);
+      background: rgba(99, 102, 241, 0.32);
       color: #ffffff;
     }
     .island-btn.is-close:hover {
       background: rgba(239, 68, 68, 0.28);
       color: #fca5a5;
+    }
+    .island-play-btn .icon-pause,
+    .island-play-btn.is-playing .icon-play {
+      display: none;
+    }
+    .island-play-btn.is-playing .icon-pause {
+      display: block;
+    }
+    .island-mute-btn .icon-vol-muted,
+    .island-mute-btn.is-muted .icon-vol-on {
+      display: none;
+    }
+    .island-mute-btn.is-muted .icon-vol-muted {
+      display: block;
+    }
+    .island-mute-btn.is-muted {
+      color: #fb7185;
+      background: rgba(251, 113, 133, 0.16);
     }
     .island-bottom {
       display: flex;
@@ -141,39 +178,361 @@
       gap: 8px;
       padding-top: 8px;
       border-top: 1px solid rgba(255, 255, 255, 0.08);
-    }
-    .island-vol-slider {
-      width: 108px;
-      flex-shrink: 0;
-      accent-color: #6366f1;
-      cursor: pointer;
-    }
-    .island-vol-pct {
-      width: 34px;
-      flex-shrink: 0;
-      font-size: 11.5px;
-      color: #cbd5e1;
-      font-variant-numeric: tabular-nums;
-      text-align: right;
-    }
-    .island-output-select {
-      flex: 1;
       min-width: 0;
-      padding: 5px 8px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      background: #1a1e2b;
-      color: #e5e7eb;
-      font-size: 11.5px;
+    }
+    .island-vol-slider,
+    .island-mixer-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
       outline: none;
       cursor: pointer;
+      transition: background-color 180ms ease;
+    }
+    .island-vol-slider {
+      width: 82px;
+      flex-shrink: 0;
+    }
+    .island-vol-slider::-webkit-slider-thumb,
+    .island-mixer-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #f3f4f6;
+      border: 2px solid var(--accent);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+      transition: transform 180ms var(--ease-spring), box-shadow 200ms ease, background-color 180ms ease;
+    }
+    .island-vol-slider:hover::-webkit-slider-thumb,
+    .island-mixer-slider:hover::-webkit-slider-thumb {
+      transform: scale(1.22);
+      background: #ffffff;
+      box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.7);
+    }
+    .island-vol-target,
+    .island-device-btn {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      transition:
+        background-color 180ms ease,
+        border-color 180ms ease,
+        color 180ms ease,
+        transform 180ms var(--ease-spring),
+        box-shadow 220ms ease;
+    }
+    .island-vol-target {
+      max-width: 132px;
+      flex-shrink: 0;
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      background: rgba(99, 102, 241, 0.14);
+      color: #e0e7ff;
+    }
+    .island-vol-target:hover {
+      background: rgba(99, 102, 241, 0.28);
+      border-color: rgba(99, 102, 241, 0.65);
+      color: #ffffff;
+    }
+    .island-vol-target.is-system {
+      border-color: rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #cbd5e1;
+    }
+    .island-device-btn {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.055);
+      color: #cbd5e1;
+    }
+    .island-device-btn:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.24);
+      color: #ffffff;
+    }
+    .island-vol-target.is-expanded,
+    .island-device-btn.is-expanded {
+      border-color: rgba(99, 102, 241, 0.8);
+      background: rgba(99, 102, 241, 0.26);
+      color: #ffffff;
+      box-shadow: 0 0 12px rgba(99, 102, 241, 0.22);
+    }
+    .island-vol-target:active,
+    .island-device-btn:active {
+      transform: scale(0.95);
+    }
+    .island-device-icon {
+      flex-shrink: 0;
+      opacity: 0.85;
+    }
+    .island-pill-text {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
       text-overflow: ellipsis;
+      text-align: left;
+    }
+    .island-chevron {
+      flex-shrink: 0;
+      font-size: 10px;
+      line-height: 1;
+      opacity: 0.78;
+      transition: transform 220ms var(--ease-smooth), opacity 180ms ease;
+    }
+    .is-expanded .island-chevron {
+      transform: rotate(180deg);
+      opacity: 1;
+    }
+    .island-accordion {
+      display: grid;
+      grid-template-rows: 0fr;
+      margin-top: 0;
+      opacity: 0;
+      pointer-events: none;
+      transition:
+        grid-template-rows 280ms var(--ease-smooth),
+        margin-top 280ms var(--ease-smooth),
+        opacity 220ms ease;
+    }
+    .island-accordion.is-open {
+      grid-template-rows: 1fr;
+      margin-top: 10px;
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .island-accordion-inner {
+      overflow: hidden;
+      min-height: 0;
+    }
+    .island-mixer-panel,
+    .island-devices-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-top: 9px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .island-mixer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .island-mixer-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #9ca3af;
+    }
+    .island-mixer-auto-btn {
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: #cbd5e1;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .island-mixer-auto-btn.is-active {
+      border-color: rgba(99, 102, 241, 0.7);
+      background: rgba(99, 102, 241, 0.26);
+      color: #ffffff;
+    }
+    .island-mixer-list,
+    .island-devices-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 196px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .island-mixer-list::-webkit-scrollbar,
+    .island-devices-list::-webkit-scrollbar { width: 4px; }
+    .island-mixer-list::-webkit-scrollbar-thumb,
+    .island-devices-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 2px;
+    }
+    .island-mixer-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      transition: background-color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+    }
+    .island-mixer-row:hover {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.12);
+    }
+    .island-device-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 6px 9px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      color: #d1d5db;
+      font-size: 11.5px;
+      text-align: left;
+      cursor: pointer;
+      transition:
+        background-color 180ms ease,
+        border-color 180ms ease,
+        color 180ms ease,
+        transform 180ms var(--ease-spring);
+    }
+    .island-device-row:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+    .island-device-row:active {
+      transform: scale(0.985);
+    }
+    .island-device-row.is-active {
+      border-color: rgba(99, 102, 241, 0.65);
+      background: rgba(99, 102, 241, 0.16);
+      color: #ffffff;
+    }
+    .island-device-row-icon {
+      flex-shrink: 0;
+      opacity: 0.72;
+    }
+    .island-device-row.is-active .island-device-row-icon {
+      color: #a5b4fc;
+      opacity: 1;
+    }
+    .island-device-name {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .island-device-check {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      color: #818cf8;
+      opacity: 0;
+      transform: scale(0.6);
+      transition: opacity 160ms ease, transform 180ms var(--ease-spring);
+    }
+    .island-device-row.is-active .island-device-check {
+      opacity: 1;
+      transform: scale(1);
+    }
+    .island-mixer-row.is-master {
+      background: rgba(99, 102, 241, 0.08);
+      border-color: rgba(99, 102, 241, 0.22);
+    }
+    .island-mixer-row.is-target {
+      border-color: rgba(99, 102, 241, 0.6);
+      background: rgba(99, 102, 241, 0.16);
+    }
+    .island-mixer-row.is-quiet {
+      opacity: 0.65;
+    }
+    .island-mixer-mute {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #e5e7eb;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .island-mixer-mute:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+    .island-mixer-pick {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      padding: 2px 4px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #e5e7eb;
+      font-size: 11.5px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .island-mixer-pick:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+    }
+    .island-mixer-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .island-mixer-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: #4b5563;
+    }
+    .island-mixer-dot.is-audible {
+      background: #34d399;
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+    }
+    .island-mixer-slider {
+      width: 86px;
+      flex-shrink: 0;
+    }
+    .island-mixer-pct {
+      width: 32px;
+      flex-shrink: 0;
+      text-align: right;
+      font-size: 11px;
+      color: #9ca3af;
+      font-variant-numeric: tabular-nums;
+    }
+    .island-mixer-empty {
+      padding: 8px;
+      text-align: center;
+      font-size: 11.5px;
+      color: #9ca3af;
+    }
+    .island-mixer-quiet-btn {
+      align-self: flex-start;
+      border: none;
+      background: transparent;
+      color: #9ca3af;
+      font-size: 11px;
+      cursor: pointer;
+      padding: 2px 4px;
+    }
+    .island-mixer-quiet-btn:hover {
+      color: #e5e7eb;
     }
     .island-btn:active {
       transform: scale(0.92);
-    }
-    .island-output-select:focus {
-      border-color: rgba(99, 102, 241, 0.65);
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -188,24 +547,90 @@
 <body>
   <div class="island-stage">
     <div class="island-capsule" id="island-capsule">
-      <div class="island-top">
-        <div class="island-eq" id="island-dot" aria-hidden="true"><span></span><span></span><span></span></div>
-        <div class="island-track">
-          <span class="island-title" id="island-title">Ничего не играет</span>
-          <span class="island-artist" id="island-artist">Windows Media</span>
+      <div class="island-main" id="island-main">
+        <div class="island-top">
+          <div class="island-eq" id="island-dot" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="island-track">
+            <span class="island-title" id="island-title">Ничего не играет</span>
+            <span class="island-artist" id="island-artist">Windows Media</span>
+          </div>
+          <div class="island-controls">
+            <button type="button" class="island-btn" id="island-prev" title="Предыдущий" aria-label="Предыдущий трек">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="4" y="5.5" width="2.4" height="13" rx="1.2" />
+                <path d="M18.2 6.2a1.2 1.2 0 0 1 1.8 1.04v9.52a1.2 1.2 0 0 1-1.8 1.04l-8.1-4.76a1.2 1.2 0 0 1 0-2.08l8.1-4.76Z" />
+              </svg>
+            </button>
+            <button type="button" class="island-btn island-play-btn" id="island-play" title="Воспроизведение / Пауза" aria-label="Воспроизведение / Пауза">
+              <svg class="icon-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M7.5 5.4a1.3 1.3 0 0 1 1.96-1.12l10.2 6.1a1.3 1.3 0 0 1 0 2.24l-10.2 6.1A1.3 1.3 0 0 1 7.5 17.6V5.4Z" />
+              </svg>
+              <svg class="icon-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6.5" y="5" width="4" height="14" rx="1.6" />
+                <rect x="13.5" y="5" width="4" height="14" rx="1.6" />
+              </svg>
+            </button>
+            <button type="button" class="island-btn" id="island-next" title="Следующий" aria-label="Следующий трек">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="17.6" y="5.5" width="2.4" height="13" rx="1.2" />
+                <path d="M5.8 6.2A1.2 1.2 0 0 0 4 7.24v9.52a1.2 1.2 0 0 0 1.8 1.04l8.1-4.76a1.2 1.2 0 0 0 0-2.08L5.8 6.2Z" />
+              </svg>
+            </button>
+            <button type="button" class="island-btn is-close" id="island-close" title="Скрыть">×</button>
+          </div>
         </div>
-        <div class="island-controls">
-          <button type="button" class="island-btn" id="island-prev" title="Предыдущий">⏮</button>
-          <button type="button" class="island-btn" id="island-play" title="Воспроизведение / Пауза">▶</button>
-          <button type="button" class="island-btn" id="island-next" title="Следующий">⏭</button>
-          <button type="button" class="island-btn is-close" id="island-close" title="Скрыть">×</button>
+        <div class="island-bottom">
+          <button type="button" class="island-btn island-mute-btn" id="island-mute" title="Без звука" aria-label="Без звука">
+            <svg class="icon-vol-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
+              <path d="M15.4 8.6a5 5 0 0 1 0 6.8" />
+              <path d="M18.2 6a8.6 8.6 0 0 1 0 12" />
+            </svg>
+            <svg class="icon-vol-muted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
+              <path d="m16 9 5 6" />
+              <path d="m21 9-5 6" />
+            </svg>
+          </button>
+          <input type="range" class="island-vol-slider" id="island-vol" min="0" max="100" value="50" />
+          <button type="button" class="island-vol-target" id="island-vol-target" title="Открыть микшер приложений">
+            <span class="island-pill-text" id="island-vol-target-text">Система · 50%</span>
+            <span class="island-chevron" aria-hidden="true">▾</span>
+          </button>
+          <button type="button" class="island-device-btn" id="island-device-btn" title="Выбрать устройство вывода">
+            <svg class="island-device-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 13a8 8 0 0 1 16 0" />
+              <rect x="2.5" y="13" width="4" height="7" rx="1.8" fill="currentColor" stroke="none" />
+              <rect x="17.5" y="13" width="4" height="7" rx="1.8" fill="currentColor" stroke="none" />
+            </svg>
+            <span class="island-pill-text" id="island-device-label">Динамики</span>
+            <span class="island-chevron" aria-hidden="true">▾</span>
+          </button>
         </div>
       </div>
-      <div class="island-bottom">
-        <button type="button" class="island-btn" id="island-mute" title="Без звука">🔊</button>
-        <input type="range" class="island-vol-slider" id="island-vol" min="0" max="100" value="50" />
-        <span class="island-vol-pct" id="island-vol-pct">50%</span>
-        <select id="island-output" class="island-output-select" title="Устройство вывода"></select>
+
+      <div class="island-accordion" id="island-mixer-wrap">
+        <div class="island-accordion-inner">
+          <div class="island-mixer-panel" id="island-mixer-panel">
+            <div class="island-mixer-head">
+              <span class="island-mixer-title">Микшер (без игр)</span>
+              <button type="button" class="island-mixer-auto-btn is-active" id="island-mixer-auto" title="Автоматический выбор активного источника">Авто</button>
+            </div>
+            <div class="island-mixer-list" id="island-mixer-list"></div>
+            <button type="button" class="island-mixer-quiet-btn" id="island-mixer-quiet-toggle" hidden></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="island-accordion" id="island-devices-wrap">
+        <div class="island-accordion-inner">
+          <div class="island-devices-panel" id="island-devices-panel">
+            <div class="island-mixer-head">
+              <span class="island-mixer-title">Устройство вывода</span>
+            </div>
+            <div class="island-devices-list" id="island-devices-list"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

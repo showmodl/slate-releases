@@ -4,7 +4,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 const ISLAND_LABEL: &str = "dynamic_island";
-const ISLAND_WIDTH_LOGICAL: f64 = 440.0;
+const ISLAND_WIDTH_LOGICAL: f64 = 472.0;
 const ISLAND_HEIGHT_LOGICAL: f64 = 148.0;
 const ISLAND_TOP_MARGIN_LOGICAL: f64 = 14.0;
 
@@ -138,6 +138,40 @@ fn hide_window_win32(win: &tauri::WebviewWindow) {
     let _ = win.hide();
 }
 
+#[cfg(windows)]
+fn resize_island_noactivate(win: &tauri::WebviewWindow, width_logical: f64, height_logical: f64) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    };
+
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let w = (width_logical * scale).round() as i32;
+    let h = (height_logical * scale).round() as i32;
+
+    if let Ok(raw_hwnd) = win.hwnd() {
+        let hwnd = HWND(raw_hwnd.0 as _);
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+            );
+        }
+        return;
+    }
+    let _ = win.set_size(tauri::LogicalSize::new(width_logical, height_logical));
+}
+
+#[cfg(not(windows))]
+fn resize_island_noactivate(win: &tauri::WebviewWindow, width_logical: f64, height_logical: f64) {
+    let _ = win.set_size(tauri::LogicalSize::new(width_logical, height_logical));
+}
+
 pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let win = tauri::WebviewWindowBuilder::new(
         app,
@@ -182,8 +216,7 @@ fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
     apply_no_activate_styles(&win);
     show_window_noactivate(&win, pos);
     ISLAND_VISIBLE.store(true, Ordering::Relaxed);
-    let _ = app.emit_to(
-        ISLAND_LABEL,
+    let _ = app.emit(
         "slate:island-visibility",
         IslandVisibilityPayload { visible: true },
     );
@@ -195,9 +228,9 @@ fn hide_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     };
     hide_window_win32(&win);
+    resize_island_noactivate(&win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
     ISLAND_VISIBLE.store(false, Ordering::Relaxed);
-    let _ = app.emit_to(
-        ISLAND_LABEL,
+    let _ = app.emit(
         "slate:island-visibility",
         IslandVisibilityPayload { visible: false },
     );
@@ -231,4 +264,19 @@ pub fn toggle_dynamic_island(app: tauri::AppHandle) -> Result<bool, String> {
         show_island_internal(&app)?;
         Ok(true)
     }
+}
+
+#[tauri::command]
+pub fn set_dynamic_island_height(app: tauri::AppHandle, height: f64) -> Result<(), String> {
+    let clamped = height.clamp(ISLAND_HEIGHT_LOGICAL, 460.0);
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        return Ok(());
+    };
+    resize_island_noactivate(&win, ISLAND_WIDTH_LOGICAL, clamped);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_dynamic_island_visible() -> bool {
+    ISLAND_VISIBLE.load(Ordering::Relaxed)
 }

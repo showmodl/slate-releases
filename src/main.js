@@ -19,11 +19,20 @@ document.addEventListener('DOMContentLoaded', () => {
   const prevBtn = document.getElementById('btn-prev');
   const playBtn = document.getElementById('btn-play');
   const nextBtn = document.getElementById('btn-next');
-  const coverEl = document.getElementById('track-cover');
   const trackTitleEl = document.getElementById('track-title');
   const trackArtistEl = document.getElementById('track-artist');
+  const topSourcesEl = document.getElementById('top-audio-sources');
   const muteBtn = document.getElementById('btn-mute');
   const topVolSlider = document.getElementById('top-volume');
+  const audioMixerBtn = document.getElementById('btn-audio-mixer');
+  const audioMixerEl = document.getElementById('topbar-audio-mixer');
+  const mixerAutoBtn = document.getElementById('mixer-mode-auto');
+  const mixerSystemBtn = document.getElementById('mixer-mode-system');
+  const mixerMasterMuteBtn = document.getElementById('mixer-master-mute');
+  const mixerMasterSlider = document.getElementById('mixer-master-slider');
+  const mixerMasterPctEl = document.getElementById('mixer-master-pct');
+  const mixerAppsListEl = document.getElementById('mixer-apps-list');
+  const musicPlayerEl = document.getElementById('music-player');
   const audioDevBtn = document.getElementById('btn-audio-device');
   const islandBtn = document.getElementById('btn-island');
   const themeBtn = document.getElementById('btn-space-theme');
@@ -440,6 +449,57 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let isDraggingTopVol = false;
   let mediaPollInFlight = false;
+  let audioSessionsPollInFlight = false;
+  let isMixerOpen = false;
+  let mixerHideTimer = null;
+  let isDraggingMasterMixer = false;
+  let draggingMixerProc = null;
+  let topAudioMode = 'auto'; // 'auto' | 'system' | 'pinned'
+  let autoSelectedProcess = null;
+  let pinnedAudioProcess = null;
+  let lastTopMediaState = null;
+  let lastAudioMixerState = null;
+  let activeModalClose = null;
+  const mixerRowMap = new Map();
+  const topDropsMap = new Map();
+  const lastAudibleAt = new Map();
+  const prevAudibleSet = new Set();
+  const userSilencedApps = new Set();
+
+  const AUDIBLE_HOLD_MS = 6000;
+  const MIXER_ANIM_MS = 220;
+  const DROP_LEAVE_MS = 260;
+
+  const createTrailingThrottle = (fn, delayMs = 45) => {
+    let timer = null;
+    let latestArgs = null;
+    const run = () => {
+      timer = null;
+      if (latestArgs) {
+        const args = latestArgs;
+        latestArgs = null;
+        fn(...args);
+      }
+    };
+    return {
+      schedule(...args) {
+        latestArgs = args;
+        if (timer === null) {
+          fn(...args);
+          latestArgs = null;
+          timer = setTimeout(run, delayMs);
+        }
+      },
+      flush(...args) {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        latestArgs = null;
+        fn(...args);
+      },
+    };
+  };
 
   const shortenDeviceName = (name) => {
     const clean = String(name || '').trim();
@@ -448,11 +508,291 @@ document.addEventListener('DOMContentLoaded', () => {
     return `🎧 ${base.length > 12 ? base.slice(0, 12) + '…' : base}`;
   };
 
+  const syncTopVolumeTooltips = (vol, muted, targetLabel) => {
+    const label = `${targetLabel} · ${vol}%`;
+    if (topVolSlider) {
+      topVolSlider.title = `Громкость: ${label} (ПКМ — микшер)`;
+    }
+    if (muteBtn) {
+      muteBtn.classList.toggle('is-muted', Boolean(muted || vol === 0));
+      muteBtn.dataset.muted = muted ? '1' : '0';
+      muteBtn.title = `${muted ? 'Включить звук' : 'Без звука'} (${label})`;
+    }
+  };
+
+  const computeAutoActiveSources = (sessions) => {
+    const now = Date.now();
+    const list = Array.isArray(sessions) ? sessions : [];
+    const present = new Set();
+
+    for (const s of list) {
+      present.add(s.processName);
+      if (s.isAudible) {
+        lastAudibleAt.set(s.processName, now);
+        if (!prevAudibleSet.has(s.processName) && topAudioMode === 'auto' && !isDraggingTopVol) {
+          autoSelectedProcess = s.processName;
+        }
+        prevAudibleSet.add(s.processName);
+      } else {
+        prevAudibleSet.delete(s.processName);
+      }
+
+      if (!s.muted && s.volume > 0 && userSilencedApps.has(s.processName)) {
+        userSilencedApps.delete(s.processName);
+      }
+    }
+
+    for (const proc of Array.from(userSilencedApps)) {
+      if (!present.has(proc)) userSilencedApps.delete(proc);
+    }
+    for (const proc of Array.from(lastAudibleAt.keys())) {
+      if (!present.has(proc)) lastAudibleAt.delete(proc);
+    }
+
+    return list.filter((s) => {
+      if (s.isAudible) return true;
+      const lastTs = lastAudibleAt.get(s.processName) || 0;
+      if (now - lastTs <= AUDIBLE_HOLD_MS) return true;
+      return userSilencedApps.has(s.processName);
+    });
+  };
+
+  const getActiveTopTarget = () => {
+    const sessions = Array.isArray(lastAudioMixerState?.sessions) ? lastAudioMixerState.sessions : [];
+    if (topAudioMode === 'system') {
+      const mVol = Number(lastAudioMixerState?.masterVolume ?? lastTopMediaState?.systemVolume ?? 50);
+      const mMuted = Boolean(lastAudioMixerState ? lastAudioMixerState.masterMuted : lastTopMediaState?.systemMuted);
+      return {
+        isApp: false,
+        processName: null,
+        label: 'Система',
+        volume: mVol,
+        muted: mMuted,
+        peak: Number(lastAudioMixerState?.masterPeak) || 0,
+      };
+    }
+
+    if (topAudioMode === 'pinned' && pinnedAudioProcess) {
+      const hit = sessions.find((s) => s.processName === pinnedAudioProcess);
+      if (hit) {
+        return {
+          isApp: true,
+          processName: hit.processName,
+          label: hit.displayName,
+          volume: hit.volume,
+          muted: hit.muted,
+          peak: hit.peak || 0,
+        };
+      }
+    }
+
+    const activeSources = computeAutoActiveSources(sessions);
+    if (activeSources.length > 0) {
+      const chosen =
+        activeSources.find((s) => s.processName === autoSelectedProcess) ||
+        activeSources[0];
+      autoSelectedProcess = chosen.processName;
+      return {
+        isApp: true,
+        processName: chosen.processName,
+        label: chosen.displayName,
+        volume: chosen.volume,
+        muted: chosen.muted,
+        peak: chosen.peak || 0,
+      };
+    }
+
+    autoSelectedProcess = null;
+    const mVol = Number(lastAudioMixerState?.masterVolume ?? lastTopMediaState?.systemVolume ?? 50);
+    const mMuted = Boolean(lastAudioMixerState ? lastAudioMixerState.masterMuted : lastTopMediaState?.systemMuted);
+    return {
+      isApp: false,
+      processName: null,
+      label: 'Система',
+      volume: mVol,
+      muted: mMuted,
+      peak: Number(lastAudioMixerState?.masterPeak) || 0,
+    };
+  };
+
+  const createAppDropEntry = (item) => {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = `top-source-drop is-entering${item.isMore ? ' is-more' : ''}`;
+    el.dataset.dropKey = item.key;
+
+    let imgEl = null;
+    let letterEl = null;
+    let dotEl = null;
+
+    if (item.isMore) {
+      el.textContent = `+${item.overflowCount}`;
+      el.title = 'Открыть все источники звука';
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (isMixerOpen) closeAudioMixer(false);
+        else openAudioMixer();
+      });
+    } else {
+      imgEl = document.createElement('img');
+      imgEl.className = 'top-source-drop-icon';
+      imgEl.alt = '';
+      imgEl.draggable = false;
+
+      letterEl = document.createElement('span');
+      letterEl.className = 'top-source-drop-fallback';
+
+      dotEl = document.createElement('span');
+      dotEl.className = 'top-source-drop-dot';
+
+      el.append(imgEl, letterEl, dotEl);
+
+      el.addEventListener('click', () => {
+        autoSelectedProcess = item.session.processName;
+        syncTopIslandAudioUi();
+      });
+    }
+
+    const entry = {
+      key: item.key,
+      isMore: Boolean(item.isMore),
+      el,
+      imgEl,
+      letterEl,
+      dotEl,
+      iconUrl: null,
+      removeTimer: null,
+    };
+    return entry;
+  };
+
+  const updateAppDropEntry = (entry, item, selectedTarget) => {
+    if (entry.isMore) {
+      entry.el.textContent = `+${item.overflowCount}`;
+      return;
+    }
+    const s = item.session;
+    const isSelected = selectedTarget.isApp && selectedTarget.processName === s.processName;
+    const isSilenced = s.muted || s.volume === 0 || userSilencedApps.has(s.processName);
+    entry.el.classList.toggle('is-selected', isSelected);
+    entry.el.classList.toggle('is-silenced', isSilenced);
+    entry.el.title = `${s.displayName} · ${s.volume}%`;
+    entry.dotEl?.classList.toggle('is-audible', Boolean(s.isAudible));
+
+    const firstChar = (String(s.displayName || s.processName || '?').trim()[0] || '?').toUpperCase();
+    if (entry.letterEl) entry.letterEl.textContent = firstChar;
+
+    const nextIcon = s.iconDataUrl || '';
+    if (entry.imgEl && entry.letterEl) {
+      if (nextIcon) {
+        if (entry.iconUrl !== nextIcon) {
+          entry.iconUrl = nextIcon;
+          entry.imgEl.src = nextIcon;
+        }
+        entry.imgEl.hidden = false;
+        entry.letterEl.hidden = true;
+      } else {
+        entry.imgEl.hidden = true;
+        entry.letterEl.hidden = false;
+      }
+    }
+  };
+
+  const scheduleDropRemoval = (key, entry) => {
+    if (entry.removeTimer) return;
+    entry.el.classList.remove('is-selected', 'is-entering');
+    entry.el.classList.add('is-leaving');
+    entry.removeTimer = setTimeout(() => {
+      entry.removeTimer = null;
+      entry.el.remove();
+      topDropsMap.delete(key);
+      if (topDropsMap.size === 0 && topSourcesEl) {
+        topSourcesEl.hidden = true;
+      }
+    }, DROP_LEAVE_MS);
+  };
+
+  const renderTopAutoSourceChips = (activeSources, selectedTarget) => {
+    if (!topSourcesEl) return;
+    if (topAudioMode !== 'auto' || activeSources.length === 0) {
+      for (const [key, entry] of topDropsMap.entries()) {
+        scheduleDropRemoval(key, entry);
+      }
+      if (topDropsMap.size === 0) topSourcesEl.hidden = true;
+      return;
+    }
+
+    topSourcesEl.hidden = false;
+    const visibleApps = activeSources.slice(0, 3);
+    const overflowCount = Math.max(0, activeSources.length - visibleApps.length);
+    const desired = visibleApps.map((session) => ({
+      key: session.processName,
+      isMore: false,
+      session,
+    }));
+    if (overflowCount > 0) {
+      desired.push({ key: '__more__', isMore: true, overflowCount });
+    }
+
+    const desiredKeys = new Set(desired.map((d) => d.key));
+    for (const [key, entry] of topDropsMap.entries()) {
+      if (!desiredKeys.has(key)) {
+        scheduleDropRemoval(key, entry);
+      }
+    }
+
+    const enteringNodes = [];
+    desired.forEach((item, idx) => {
+      let entry = topDropsMap.get(item.key);
+      let isNew = false;
+      if (!entry) {
+        entry = createAppDropEntry(item);
+        topDropsMap.set(item.key, entry);
+        isNew = true;
+      } else if (entry.removeTimer) {
+        clearTimeout(entry.removeTimer);
+        entry.removeTimer = null;
+        entry.el.classList.remove('is-leaving');
+      }
+
+      updateAppDropEntry(entry, item, selectedTarget);
+
+      const atSlot = topSourcesEl.children[idx];
+      if (atSlot !== entry.el) {
+        topSourcesEl.insertBefore(entry.el, atSlot || null);
+      }
+      if (isNew) enteringNodes.push(entry.el);
+    });
+
+    if (enteringNodes.length > 0) {
+      requestAnimationFrame(() => {
+        for (const node of enteringNodes) {
+          node.classList.remove('is-entering');
+        }
+      });
+    }
+  };
+
+  const syncTopIslandAudioUi = () => {
+    const sessions = Array.isArray(lastAudioMixerState?.sessions) ? lastAudioMixerState.sessions : [];
+    const activeSources = computeAutoActiveSources(sessions);
+    const target = getActiveTopTarget();
+    renderTopAutoSourceChips(activeSources, target);
+
+    const vol = Math.max(0, Math.min(100, Number(target.volume) || 0));
+    if (topVolSlider && !isDraggingTopVol) {
+      topVolSlider.value = String(vol);
+    }
+    if (!isDraggingTopVol) {
+      syncTopVolumeTooltips(vol, Boolean(target.muted), target.label);
+    }
+  };
+
   const applyMediaState = (state) => {
     if (!state || typeof state !== 'object') return;
+    lastTopMediaState = state;
     const playing = Boolean(state.isPlaying);
-    playBtn.textContent = playing ? '⏸' : '▶';
-    coverEl?.classList.toggle('is-playing', playing);
+    playBtn?.classList.toggle('is-playing', playing);
 
     if (state.hasSession && state.title) {
       trackTitleEl.textContent = state.title;
@@ -462,32 +802,43 @@ document.addEventListener('DOMContentLoaded', () => {
       trackArtistEl.textContent = state.outputDevice || 'Windows Media';
     }
 
-    const vol = Math.max(0, Math.min(100, Number(state.volume) || 0));
-    if (topVolSlider && !isDraggingTopVol) {
-      topVolSlider.value = String(vol);
-      topVolSlider.title = `Системная громкость: ${vol}%`;
-    }
-    if (muteBtn) {
-      muteBtn.textContent = state.muted || vol === 0 ? '🔇' : '🔊';
-    }
     if (audioDevBtn) {
       audioDevBtn.textContent = shortenDeviceName(state.outputDevice);
       audioDevBtn.title = state.outputDevice
         ? `Вывод: ${state.outputDevice} (клик — переключить)`
         : 'Переключить устройство вывода';
     }
+    syncTopIslandAudioUi();
   };
 
   const refreshTopMedia = async () => {
     if (document.visibilityState !== 'visible' || mediaPollInFlight) return;
     mediaPollInFlight = true;
     try {
-      const state = await tauriInvoke('get_media_state');
+      const targetProcess = topAudioMode === 'pinned' ? pinnedAudioProcess : null;
+      const state = await tauriInvoke('get_media_state', { targetProcess });
       applyMediaState(state);
     } catch {
       // ignore transient error
     } finally {
       mediaPollInFlight = false;
+    }
+  };
+
+  const pollTopAudioSessions = async () => {
+    if (document.visibilityState !== 'visible' || audioSessionsPollInFlight) return;
+    audioSessionsPollInFlight = true;
+    try {
+      const mixer = await tauriInvoke('get_audio_sessions');
+      if (mixer) {
+        lastAudioMixerState = mixer;
+        syncTopIslandAudioUi();
+        if (isMixerOpen) renderAudioMixer(mixer);
+      }
+    } catch {
+      // ignore transient error
+    } finally {
+      audioSessionsPollInFlight = false;
     }
   };
 
@@ -504,11 +855,41 @@ document.addEventListener('DOMContentLoaded', () => {
   playBtn?.addEventListener('click', () => triggerMedia('play_pause'));
   nextBtn?.addEventListener('click', () => triggerMedia('next'));
 
+  const sendTopVolume = (val) => {
+    const target = getActiveTopTarget();
+    if (target.isApp && target.processName) {
+      if (val === 0) userSilencedApps.add(target.processName);
+      else userSilencedApps.delete(target.processName);
+      return tauriInvoke('set_app_session_volume', {
+        processName: target.processName,
+        volume: val,
+      });
+    }
+    return tauriInvoke('set_master_volume', { volume: val });
+  };
+
+  const throttledTopVolume = createTrailingThrottle((val) => {
+    sendTopVolume(val).catch(() => {});
+  }, 45);
+
   muteBtn?.addEventListener('click', async () => {
     try {
-      const muted = await tauriInvoke('toggle_system_mute');
-      muteBtn.textContent = muted ? '🔇' : '🔊';
-      setTimeout(refreshTopMedia, 100);
+      const target = getActiveTopTarget();
+      if (target.isApp && target.processName) {
+        const nextMuted = !target.muted;
+        if (nextMuted) userSilencedApps.add(target.processName);
+        else if (target.volume > 0) userSilencedApps.delete(target.processName);
+        await tauriInvoke('set_app_session_mute', {
+          processName: target.processName,
+          muted: nextMuted,
+        });
+      } else {
+        await tauriInvoke('toggle_system_mute');
+      }
+      setTimeout(() => {
+        pollTopAudioSessions();
+        refreshTopMedia();
+      }, 80);
     } catch {
       // ignore
     }
@@ -521,9 +902,357 @@ document.addEventListener('DOMContentLoaded', () => {
 
   topVolSlider?.addEventListener('input', () => {
     const val = Math.max(0, Math.min(100, Number(topVolSlider.value) || 0));
-    topVolSlider.title = `Системная громкость: ${val}%`;
-    if (muteBtn) muteBtn.textContent = val === 0 ? '🔇' : '🔊';
-    tauriInvoke('set_system_volume', { level: val }).catch(() => {});
+    const target = getActiveTopTarget();
+    syncTopVolumeTooltips(val, val === 0, target.label);
+    throttledTopVolume.schedule(val);
+  });
+
+  topVolSlider?.addEventListener('change', () => {
+    const val = Math.max(0, Math.min(100, Number(topVolSlider.value) || 0));
+    throttledTopVolume.flush(val);
+    setTimeout(() => {
+      pollTopAudioSessions();
+      refreshTopMedia();
+    }, 60);
+  });
+
+  // --- Выпадающий микшер громкости -----------------------------------------
+  const syncWebviewModalOverlay = () => {
+    const blocked = Boolean(activeModalClose || isMixerOpen);
+    window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: blocked } }));
+  };
+
+  const syncMixerModeButtons = () => {
+    mixerAutoBtn?.classList.toggle('is-active', topAudioMode === 'auto');
+    mixerSystemBtn?.classList.toggle('is-active', topAudioMode === 'system');
+  };
+
+  const positionAudioMixer = () => {
+    if (!audioMixerEl || !musicPlayerEl) return;
+    const barRect = musicPlayerEl.getBoundingClientRect();
+    const popWidth = 332;
+    const desiredLeft = barRect.right - popWidth + 10;
+    const left = Math.max(12, Math.min(desiredLeft, window.innerWidth - popWidth - 12));
+    const top = Math.round(barRect.bottom + 8);
+    audioMixerEl.style.left = `${Math.round(left)}px`;
+    audioMixerEl.style.top = `${top}px`;
+  };
+
+  const createMixerAppRow = (session) => {
+    const row = document.createElement('div');
+    row.className = 'audio-mixer-row';
+    row.dataset.proc = session.processName;
+
+    const appMuteBtn = document.createElement('button');
+    appMuteBtn.type = 'button';
+    appMuteBtn.className = 'audio-mixer-mute';
+
+    const pickBtn = document.createElement('button');
+    pickBtn.type = 'button';
+    pickBtn.className = 'audio-mixer-app-pick';
+    pickBtn.title = 'Привязать к главному ползунку на панели';
+
+    const dot = document.createElement('span');
+    dot.className = 'audio-mixer-live-dot';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'audio-mixer-app-name';
+    pickBtn.append(dot, nameSpan);
+
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.className = 'audio-mixer-slider';
+    slider.min = '0';
+    slider.max = '100';
+
+    const pctEl = document.createElement('span');
+    pctEl.className = 'audio-mixer-pct';
+
+    row.append(appMuteBtn, pickBtn, slider, pctEl);
+
+    const sendAppVol = createTrailingThrottle((val) => {
+      tauriInvoke('set_app_session_volume', {
+        processName: session.processName,
+        volume: val,
+      }).catch(() => {});
+    }, 45);
+
+    let currentSession = session;
+
+    appMuteBtn.addEventListener('click', async () => {
+      const nextMuted = !currentSession.muted;
+      currentSession.muted = nextMuted;
+      if (nextMuted) userSilencedApps.add(currentSession.processName);
+      else if (currentSession.volume > 0) userSilencedApps.delete(currentSession.processName);
+      appMuteBtn.textContent = nextMuted ? '🔇' : '🔊';
+      try {
+        await tauriInvoke('set_app_session_mute', {
+          processName: currentSession.processName,
+          muted: nextMuted,
+        });
+        await pollTopAudioSessions();
+        await refreshTopMedia();
+      } catch {
+        // ignore
+      }
+    });
+
+    pickBtn.addEventListener('click', async () => {
+      topAudioMode = 'pinned';
+      pinnedAudioProcess = currentSession.processName;
+      syncMixerModeButtons();
+      await pollTopAudioSessions();
+      await refreshTopMedia();
+    });
+
+    slider.addEventListener('pointerdown', () => {
+      draggingMixerProc = currentSession.processName;
+    });
+    const finishAppDrag = () => {
+      if (draggingMixerProc === currentSession.processName) {
+        draggingMixerProc = null;
+      }
+    };
+    slider.addEventListener('pointerup', finishAppDrag);
+    slider.addEventListener('pointercancel', finishAppDrag);
+
+    slider.addEventListener('input', () => {
+      const val = Math.max(0, Math.min(100, Number(slider.value) || 0));
+      currentSession.volume = val;
+      if (val === 0) {
+        userSilencedApps.add(currentSession.processName);
+      } else {
+        currentSession.muted = false;
+        userSilencedApps.delete(currentSession.processName);
+      }
+      pctEl.textContent = `${val}%`;
+      appMuteBtn.textContent = val === 0 ? '🔇' : '🔊';
+      sendAppVol.schedule(val);
+    });
+
+    slider.addEventListener('change', () => {
+      const val = Math.max(0, Math.min(100, Number(slider.value) || 0));
+      finishAppDrag();
+      sendAppVol.flush(val);
+      setTimeout(() => {
+        pollTopAudioSessions();
+        refreshTopMedia();
+      }, 60);
+    });
+
+    const update = (next) => {
+      currentSession = next;
+      const target = getActiveTopTarget();
+      const isPinnedTarget = target.isApp && target.processName === next.processName;
+      row.classList.toggle('is-target', Boolean(isPinnedTarget));
+      row.classList.toggle('is-quiet', !next.isAudible && !next.muted && !isPinnedTarget);
+      dot.classList.toggle('is-active', Boolean(next.isActive));
+      dot.classList.toggle('is-audible', Boolean(next.isAudible));
+      nameSpan.textContent = next.displayName;
+      if (draggingMixerProc !== next.processName) {
+        slider.value = String(next.volume);
+        pctEl.textContent = `${next.volume}%`;
+        appMuteBtn.textContent = next.muted || next.volume === 0 ? '🔇' : '🔊';
+      }
+    };
+
+    update(session);
+    return { row, update };
+  };
+
+  function renderAudioMixer(mixer) {
+    if (!mixer || typeof mixer !== 'object') return;
+    syncMixerModeButtons();
+
+    const masterVol = Math.max(0, Math.min(100, Number(mixer.masterVolume) || 0));
+    if (!isDraggingMasterMixer) {
+      if (mixerMasterSlider) mixerMasterSlider.value = String(masterVol);
+      if (mixerMasterPctEl) mixerMasterPctEl.textContent = `${masterVol}%`;
+      if (mixerMasterMuteBtn) {
+        mixerMasterMuteBtn.textContent = mixer.masterMuted || masterVol === 0 ? '🔇' : '🔊';
+        mixerMasterMuteBtn.dataset.muted = mixer.masterMuted ? '1' : '0';
+      }
+    }
+
+    if (!mixerAppsListEl) return;
+    const sessions = Array.isArray(mixer.sessions) ? mixer.sessions : [];
+    if (sessions.length === 0) {
+      mixerRowMap.clear();
+      mixerAppsListEl.innerHTML = '<div class="audio-mixer-empty">Нет активных аудио-приложений</div>';
+      return;
+    }
+
+    const emptyNotice = mixerAppsListEl.querySelector('.audio-mixer-empty');
+    if (emptyNotice) emptyNotice.remove();
+
+    const nextKeys = new Set(sessions.map((s) => s.processName));
+    for (const [proc, entry] of mixerRowMap.entries()) {
+      if (!nextKeys.has(proc) && draggingMixerProc !== proc) {
+        entry.row.remove();
+        mixerRowMap.delete(proc);
+      }
+    }
+
+    sessions.forEach((session, idx) => {
+      let entry = mixerRowMap.get(session.processName);
+      if (!entry) {
+        entry = createMixerAppRow(session);
+        mixerRowMap.set(session.processName, entry);
+      } else {
+        entry.update(session);
+      }
+      if (!draggingMixerProc) {
+        const atIndex = mixerAppsListEl.children[idx];
+        if (atIndex !== entry.row) {
+          mixerAppsListEl.insertBefore(entry.row, atIndex || null);
+        }
+      }
+    });
+  }
+
+  const refreshAudioMixer = () => pollTopAudioSessions();
+
+  const closeAudioMixer = (immediate = false) => {
+    if (!isMixerOpen) return;
+    isMixerOpen = false;
+    draggingMixerProc = null;
+    isDraggingMasterMixer = false;
+    if (mixerHideTimer !== null) {
+      clearTimeout(mixerHideTimer);
+      mixerHideTimer = null;
+    }
+    window.removeEventListener('pointerdown', onPopoverOutsidePointer, true);
+    window.removeEventListener('keydown', onPopoverEscKey, true);
+    window.removeEventListener('resize', onPopoverResize);
+    audioMixerBtn?.classList.remove('is-open');
+    audioMixerBtn?.setAttribute('aria-expanded', 'false');
+    audioMixerEl?.classList.remove('open', 'is-open');
+    if (immediate) {
+      audioMixerEl?.classList.remove('closing', 'is-closing');
+      if (audioMixerEl) audioMixerEl.hidden = true;
+    } else {
+      audioMixerEl?.classList.add('closing', 'is-closing');
+      mixerHideTimer = setTimeout(() => {
+        if (!isMixerOpen && audioMixerEl) {
+          audioMixerEl.classList.remove('closing', 'is-closing');
+          audioMixerEl.hidden = true;
+        }
+        mixerHideTimer = null;
+      }, MIXER_ANIM_MS);
+    }
+    syncWebviewModalOverlay();
+  };
+
+  function onPopoverOutsidePointer(ev) {
+    const t = ev.target;
+    if (audioMixerEl?.contains(t) || audioMixerBtn?.contains(t)) {
+      return;
+    }
+    if (isMixerOpen) closeAudioMixer(false);
+  }
+
+  function onPopoverEscKey(ev) {
+    if (ev.key === 'Escape' && isMixerOpen) {
+      ev.preventDefault();
+      closeAudioMixer(false);
+    }
+  }
+
+  function onPopoverResize() {
+    if (isMixerOpen) positionAudioMixer();
+  }
+
+  const openAudioMixer = () => {
+    if (!audioMixerEl) return;
+    if (mixerHideTimer !== null) {
+      clearTimeout(mixerHideTimer);
+      mixerHideTimer = null;
+    }
+    isMixerOpen = true;
+    positionAudioMixer();
+    audioMixerEl.classList.remove('closing', 'is-closing');
+    audioMixerEl.hidden = false;
+    audioMixerBtn?.classList.add('is-open');
+    audioMixerBtn?.setAttribute('aria-expanded', 'true');
+    if (lastAudioMixerState) renderAudioMixer(lastAudioMixerState);
+    requestAnimationFrame(() => {
+      if (isMixerOpen) audioMixerEl.classList.add('open', 'is-open');
+    });
+    syncWebviewModalOverlay();
+    window.addEventListener('pointerdown', onPopoverOutsidePointer, true);
+    window.addEventListener('keydown', onPopoverEscKey, true);
+    window.addEventListener('resize', onPopoverResize);
+    refreshAudioMixer();
+  };
+
+  audioMixerBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isMixerOpen) closeAudioMixer(false);
+    else openAudioMixer();
+  });
+
+  const openMixerOnContext = (e) => {
+    e.preventDefault();
+    if (!isMixerOpen) openAudioMixer();
+  };
+  muteBtn?.addEventListener('contextmenu', openMixerOnContext);
+  topVolSlider?.addEventListener('contextmenu', openMixerOnContext);
+
+  mixerAutoBtn?.addEventListener('click', async () => {
+    topAudioMode = 'auto';
+    pinnedAudioProcess = null;
+    syncMixerModeButtons();
+    await pollTopAudioSessions();
+    await refreshTopMedia();
+  });
+
+  mixerSystemBtn?.addEventListener('click', async () => {
+    topAudioMode = 'system';
+    pinnedAudioProcess = null;
+    syncMixerModeButtons();
+    await pollTopAudioSessions();
+    await refreshTopMedia();
+  });
+
+  const throttledMasterMixer = createTrailingThrottle((val) => {
+    tauriInvoke('set_master_volume', { volume: val }).catch(() => {});
+  }, 45);
+
+  mixerMasterMuteBtn?.addEventListener('click', async () => {
+    const nextMuted = mixerMasterMuteBtn.dataset.muted !== '1';
+    try {
+      await tauriInvoke('set_master_mute', { muted: nextMuted });
+      await pollTopAudioSessions();
+      await refreshTopMedia();
+    } catch {
+      // ignore
+    }
+  });
+
+  mixerMasterSlider?.addEventListener('pointerdown', () => {
+    isDraggingMasterMixer = true;
+  });
+  const finishMasterMixerDrag = () => {
+    isDraggingMasterMixer = false;
+  };
+  window.addEventListener('pointerup', finishMasterMixerDrag);
+  window.addEventListener('pointercancel', finishMasterMixerDrag);
+
+  mixerMasterSlider?.addEventListener('input', () => {
+    const val = Math.max(0, Math.min(100, Number(mixerMasterSlider.value) || 0));
+    if (mixerMasterPctEl) mixerMasterPctEl.textContent = `${val}%`;
+    if (mixerMasterMuteBtn) mixerMasterMuteBtn.textContent = val === 0 ? '🔇' : '🔊';
+    throttledMasterMixer.schedule(val);
+  });
+
+  mixerMasterSlider?.addEventListener('change', () => {
+    const val = Math.max(0, Math.min(100, Number(mixerMasterSlider.value) || 0));
+    finishMasterMixerDrag();
+    throttledMasterMixer.flush(val);
+    setTimeout(() => {
+      pollTopAudioSessions();
+      refreshTopMedia();
+    }, 60);
   });
 
   audioDevBtn?.addEventListener('click', async () => {
@@ -559,12 +1288,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 280);
   });
 
-  window.__TAURI__?.event?.listen?.('slate:main-restored', () => {
+  const handleWindowRestore = () => {
     window.dispatchEvent(new CustomEvent('slate:layout-changed'));
     setTimeout(() => {
       window.dispatchEvent(new CustomEvent('slate:layout-changed'));
     }, 120);
-  });
+  };
+  window.__TAURI__?.event?.listen?.('slate:main-restored', handleWindowRestore);
+  window.__TAURI__?.event?.listen?.('slate:window-restored', handleWindowRestore);
 
   // --- Синхронизация настроек (slate_settings) и модальные окна ----------
   const loadSlateSettings = () => {
@@ -605,9 +1336,8 @@ document.addEventListener('DOMContentLoaded', () => {
     await tauriInvoke('set_minimize_to_tray', { enabled: minimizeToTray }).catch(() => {});
   })();
 
-  let activeModalClose = null;
-
   const openSlateModal = ({ title, maxWidth = '560px', render }) => {
+    closeAudioMixer(true);
     if (activeModalClose) activeModalClose(true);
 
     const overlay = document.createElement('div');
@@ -652,7 +1382,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const finish = () => {
         overlay.remove();
-        window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: false } }));
+        syncWebviewModalOverlay();
       };
 
       if (immediate) {
@@ -671,7 +1401,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('keydown', onEsc, true);
 
     document.body.appendChild(overlay);
-    window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: true } }));
+    syncWebviewModalOverlay();
 
     render(body, closeModal);
   };
@@ -1161,6 +1891,7 @@ document.addEventListener('DOMContentLoaded', () => {
     key === 'slate_ai_local_history' ||
     key === 'slate_widgets_drawer' ||
     key === 'slate_space_themes' ||
+    key === 'slate_custom_games' ||
     key.startsWith('slate_workspace_') ||
     key.startsWith('slate_routine_');
 
@@ -1954,9 +2685,33 @@ document.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => runUpdateCheck({ silent: true }), 5000);
   setInterval(() => runUpdateCheck({ silent: true }), UPDATE_CHECK_INTERVAL_MS);
 
+  try {
+    const customRaw = localStorage.getItem('slate_custom_games');
+    const customList = customRaw ? JSON.parse(customRaw) : [];
+    if (Array.isArray(customList) && customList.length > 0) {
+      const exeNames = [];
+      const installDirs = [];
+      for (const g of customList) {
+        if (g?.path) {
+          exeNames.push(g.path);
+          const sep = Math.max(g.path.lastIndexOf('\\'), g.path.lastIndexOf('/'));
+          if (sep > 2) installDirs.push(g.path.slice(0, sep));
+        }
+      }
+      tauriInvoke('set_registered_games_filter', { exeNames, installDirs }).catch(() => {});
+    }
+  } catch {
+    // ignore malformed custom games
+  }
+
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') refreshTopMedia();
+    if (document.visibilityState === 'visible') {
+      refreshTopMedia();
+      pollTopAudioSessions();
+    }
   });
   refreshTopMedia();
+  pollTopAudioSessions();
   setInterval(refreshTopMedia, 1500);
+  setInterval(pollTopAudioSessions, 700);
 });

@@ -154,11 +154,12 @@ pub async fn install_available_update(app: tauri::AppHandle) -> Result<(), Strin
                 }
             },
             move || {
-                // Allow CloseRequested / ExitRequested to close Slate when NSIS launches.
+                // Allow CloseRequested / ExitRequested to close Slate and clear tray icon before NSIS runs.
                 app_for_finish
                     .state::<crate::system_app::AppTrayState>()
                     .is_quitting
                     .store(true, Ordering::SeqCst);
+                crate::system_app::cleanup_tray(&app_for_finish);
                 let total_bytes = downloaded_for_finish.load(Ordering::SeqCst);
                 let _ = app_for_finish.emit(
                     "slate:update-progress",
@@ -177,6 +178,7 @@ pub async fn install_available_update(app: tauri::AppHandle) -> Result<(), Strin
         app.state::<crate::system_app::AppTrayState>()
             .is_quitting
             .store(false, Ordering::SeqCst);
+        let _ = crate::system_app::setup_tray(&app);
         return Err(humanize_updater_error(&err.to_string()));
     }
 

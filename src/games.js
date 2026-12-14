@@ -1,22 +1,101 @@
 console.log('Slate: games.js запущен');
 const { invoke } = window.__TAURI__.core;
 
+const CUSTOM_GAMES_KEY = 'slate_custom_games';
+
 function initGames() {
   const grid = document.getElementById('grid-games');
   if (!grid) return;
 
+  const customCoverCache = new Map();
+  let scannedGames = [];
+  let activeFilter = 'all';
+
   const escapeHtml = (value) =>
-    String(value)
+    String(value ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
+  const loadCustomGames = () => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_GAMES_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .map((g) => {
+          if (!g || typeof g !== 'object') return null;
+          const id = String(g.id || '').trim();
+          const path = String(g.path || '').trim();
+          const title = String(g.title || '').trim();
+          if (!id || !path || !title) return null;
+          return {
+            id,
+            title,
+            path,
+            args: String(g.args || ''),
+            hasCustomCover: Boolean(g.hasCustomCover),
+            iconDataUrl:
+              typeof g.iconDataUrl === 'string' && g.iconDataUrl.startsWith('data:image/')
+                ? g.iconDataUrl
+                : null,
+          };
+        })
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
+
+  const saveCustomGames = (list) => {
+    try {
+      localStorage.setItem(CUSTOM_GAMES_KEY, JSON.stringify(list));
+    } catch (err) {
+      console.warn('Slate: не удалось сохранить список игр:', err);
+    }
+    syncRegisteredGamesFilter(scannedGames, list);
+  };
+
+  const syncRegisteredGamesFilter = (scanned, customList) => {
+    const exeNames = [];
+    const installDirs = [];
+
+    for (const g of scanned || []) {
+      if (g?.exe_path) {
+        exeNames.push(g.exe_path);
+        const sep = Math.max(g.exe_path.lastIndexOf('\\'), g.exe_path.lastIndexOf('/'));
+        if (sep > 2) installDirs.push(g.exe_path.slice(0, sep));
+      }
+    }
+    for (const g of customList || []) {
+      if (g?.path) {
+        exeNames.push(g.path);
+        const sep = Math.max(g.path.lastIndexOf('\\'), g.path.lastIndexOf('/'));
+        if (sep > 2) installDirs.push(g.path.slice(0, sep));
+      }
+    }
+
+    invoke('set_registered_games_filter', { exeNames, installDirs }).catch(() => {});
+  };
+
   const toolbar = document.createElement('div');
   toolbar.className = 'games-toolbar';
   toolbar.innerHTML = `
-    <h2 class="games-toolbar-title">Библиотека игр <span id="games-count">0</span></h2>
-    <button id="btn-refresh-games">↻ Обновить</button>
+    <div class="games-toolbar-left">
+      <h2 class="games-toolbar-title">Библиотека игр <span id="games-count">0</span></h2>
+      <div class="games-filter-bar" role="tablist" aria-label="Фильтр игр">
+        <button type="button" class="games-filter-pill is-active" data-filter="all">Все</button>
+        <button type="button" class="games-filter-pill" data-filter="Steam">Steam</button>
+        <button type="button" class="games-filter-pill" data-filter="Epic">Epic</button>
+        <button type="button" class="games-filter-pill" data-filter="ПК">ПК</button>
+      </div>
+    </div>
+    <div class="games-toolbar-actions">
+      <button type="button" id="btn-add-custom-game">+ Добавить игру</button>
+      <button type="button" id="btn-refresh-games">↻ Обновить</button>
+    </div>
   `;
 
   const cards = document.createElement('div');
@@ -24,30 +103,104 @@ function initGames() {
   cards.id = 'games-cards';
 
   grid.innerHTML = '';
-  grid.appendChild(toolbar);
-  grid.appendChild(cards);
+  grid.append(toolbar, cards);
 
   const countEl = toolbar.querySelector('#games-count');
+  const addCustomBtn = toolbar.querySelector('#btn-add-custom-game');
   const refreshBtn = toolbar.querySelector('#btn-refresh-games');
+  const filterBtns = Array.from(toolbar.querySelectorAll('.games-filter-pill'));
+
+  const hydrateCustomCovers = async (customGames) => {
+    let loadedAny = false;
+    await Promise.all(
+      customGames.map(async (g) => {
+        if (!g.hasCustomCover || customCoverCache.has(g.id)) return;
+        try {
+          const dataUrl = await invoke('load_game_cover', { gameId: g.id });
+          if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+            customCoverCache.set(g.id, dataUrl);
+            loadedAny = true;
+          } else {
+            customCoverCache.set(g.id, null);
+          }
+        } catch {
+          customCoverCache.set(g.id, null);
+        }
+      }),
+    );
+    if (loadedAny) renderAllGames();
+  };
+
+  const buildUnifiedGames = () => {
+    const customList = loadCustomGames().map((g) => ({
+      id: g.id,
+      title: g.title,
+      platform: 'ПК',
+      isCustom: true,
+      path: g.path,
+      args: g.args,
+      launch_uri: '',
+      exe_path: g.path,
+      cover_url: customCoverCache.get(g.id) || '',
+      icon_url: g.iconDataUrl || '',
+    }));
+
+    const combined = [...scannedGames.map((g) => ({ ...g, isCustom: false })), ...customList];
+    combined.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
+    return combined;
+  };
 
   const buildCard = (game) => {
     const title = escapeHtml(game.title);
     const firstLetter = escapeHtml((game.title && game.title[0]) || '?');
-    const cover = game.cover_url
-      ? `<img src="${escapeHtml(game.cover_url)}" alt="${title}" loading="lazy" />`
+
+    let coverInner = '';
+    const isEmbeddedIcon =
+      !game.isCustom &&
+      typeof game.cover_url === 'string' &&
+      game.cover_url.startsWith('data:image/png;base64,');
+
+    if (game.cover_url && !isEmbeddedIcon) {
+      coverInner = `
+        <img src="${escapeHtml(game.cover_url)}" alt="${title}" loading="lazy" />
+        <div class="game-cover-fallback" style="display:none">${firstLetter}</div>
+      `;
+    } else if (isEmbeddedIcon || game.icon_url) {
+      const iconSrc = isEmbeddedIcon ? game.cover_url : game.icon_url;
+      coverInner = `
+        <div class="game-exe-icon-wrap">
+          <img class="game-exe-icon" src="${escapeHtml(iconSrc)}" alt="${title}" loading="lazy" />
+        </div>
+        <div class="game-cover-fallback" style="display:none">${firstLetter}</div>
+      `;
+    } else {
+      coverInner = `<div class="game-cover-fallback">${firstLetter}</div>`;
+    }
+
+    const customActions = game.isCustom
+      ? `
+        <div class="game-card-actions">
+          <button type="button" class="game-card-action-btn" data-action="edit" title="Изменить игру">✎</button>
+          <button type="button" class="game-card-action-btn is-del" data-action="delete" title="Удалить игру">×</button>
+        </div>
+      `
       : '';
-    const fallbackHidden = game.cover_url ? ' style="display:none"' : '';
 
     return `
-      <div class="game-card" data-launch-uri="${escapeHtml(game.launch_uri)}" data-exe-path="${escapeHtml(game.exe_path || '')}">
+      <div class="game-card"
+           data-game-id="${escapeHtml(game.id)}"
+           data-custom="${game.isCustom ? '1' : '0'}"
+           data-launch-uri="${escapeHtml(game.launch_uri || '')}"
+           data-exe-path="${escapeHtml(game.exe_path || game.path || '')}"
+           data-args="${escapeHtml(game.args || '')}">
         <div class="game-cover">
-          ${cover}
-          <div class="game-cover-fallback"${fallbackHidden}>${firstLetter}</div>
+          ${coverInner}
         </div>
+        ${customActions}
         <span class="game-badge">${escapeHtml(game.platform)}</span>
         <div class="game-info">
           <div class="game-title" title="${title}">${title}</div>
-          <button class="game-play-btn">▶ Играть</button>
+          <button type="button" class="game-play-btn">▶ Играть</button>
         </div>
       </div>
     `;
@@ -56,6 +209,15 @@ function initGames() {
   const bindCoverErrors = () => {
     cards.querySelectorAll('.game-cover img').forEach((img) => {
       img.addEventListener('error', () => {
+        const iconWrap = img.closest('.game-exe-icon-wrap');
+        if (iconWrap) {
+          iconWrap.style.display = 'none';
+          const fallback = iconWrap.nextElementSibling;
+          if (fallback && fallback.classList.contains('game-cover-fallback')) {
+            fallback.style.display = 'flex';
+          }
+          return;
+        }
         img.style.display = 'none';
         const fallback = img.nextElementSibling;
         if (fallback && fallback.classList.contains('game-cover-fallback')) {
@@ -65,46 +227,383 @@ function initGames() {
     });
   };
 
-  async function loadGames() {
-    try {
-      const games = await invoke('scan_games');
-      countEl.textContent = games.length;
+  const renderAllGames = () => {
+    const all = buildUnifiedGames();
+    const visible =
+      activeFilter === 'all' ? all : all.filter((g) => g.platform === activeFilter);
 
-      if (!games.length) {
-        cards.textContent = 'Установленные игры Steam и Epic Games не найдены';
+    countEl.textContent = String(visible.length);
+
+    if (!visible.length) {
+      cards.innerHTML = `<div class="games-empty-note">${
+        activeFilter === 'ПК'
+          ? 'Нажмите «+ Добавить игру», чтобы добавить любую локальную игру (.exe или ярлык)'
+          : 'Игры не найдены. Нажмите «↻ Обновить» или «+ Добавить игру».'
+      }</div>`;
+      return;
+    }
+
+    cards.innerHTML = visible.map(buildCard).join('');
+    bindCoverErrors();
+  };
+
+  async function loadGames() {
+    const customList = loadCustomGames();
+    hydrateCustomCovers(customList);
+    syncRegisteredGamesFilter(scannedGames, customList);
+    try {
+      const result = await invoke('scan_games');
+      scannedGames = Array.isArray(result) ? result : [];
+      syncRegisteredGamesFilter(scannedGames, customList);
+    } catch (error) {
+      console.error('Slate: ошибка сканирования игр:', error);
+    }
+    renderAllGames();
+  }
+
+  const openCustomGameModal = (existing = null) => {
+    const isEdit = Boolean(existing);
+    const gameId =
+      existing?.id ||
+      `custom_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+    let pickedPath = existing?.path || '';
+    let pickedIconDataUrl = existing?.iconDataUrl || null;
+    let hasCoverFile = Boolean(existing?.hasCustomCover);
+    let coverPreviewUrl = hasCoverFile ? customCoverCache.get(gameId) || null : null;
+    let uploadedNewCoverInModal = false;
+    let removeCoverOnSave = false;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'slate-modal-overlay';
+
+    const card = document.createElement('form');
+    card.className = 'slate-modal-card';
+    card.style.maxWidth = '470px';
+
+    const head = document.createElement('div');
+    head.className = 'slate-modal-head';
+    const h2 = document.createElement('h2');
+    h2.className = 'slate-modal-title';
+    h2.textContent = isEdit ? 'Редактировать игру' : 'Добавить игру с ПК';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'slate-modal-close';
+    closeBtn.textContent = '✕';
+    head.append(h2, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'slate-modal-body';
+
+    // 1. Executable path row
+    const exeSec = document.createElement('div');
+    exeSec.className = 'slate-modal-section';
+    const exeLbl = document.createElement('div');
+    exeLbl.className = 'slate-section-label';
+    exeLbl.textContent = 'Исполняемый файл (.exe или ярлык .lnk)';
+    const exeRow = document.createElement('div');
+    exeRow.className = 'slate-row';
+    const exeInput = document.createElement('input');
+    exeInput.type = 'text';
+    exeInput.className = 'slate-input';
+    exeInput.placeholder = 'D:\\Games\\Cyberpunk\\Cyberpunk2077.exe';
+    exeInput.value = pickedPath;
+    const exePickBtn = document.createElement('button');
+    exePickBtn.type = 'button';
+    exePickBtn.className = 'slate-btn';
+    exePickBtn.textContent = 'Выбрать файл…';
+    exeRow.append(exeInput, exePickBtn);
+    exeSec.append(exeLbl, exeRow);
+
+    // 2. Title + Args
+    const infoSec = document.createElement('div');
+    infoSec.className = 'slate-modal-section';
+    const titleLbl = document.createElement('div');
+    titleLbl.className = 'slate-section-label';
+    titleLbl.textContent = 'Название и параметры запуска';
+    const titleInput = document.createElement('input');
+    titleInput.type = 'text';
+    titleInput.className = 'slate-input';
+    titleInput.placeholder = 'Название игры';
+    titleInput.value = existing?.title || '';
+    titleInput.maxLength = 96;
+
+    const argsInput = document.createElement('input');
+    argsInput.type = 'text';
+    argsInput.className = 'slate-input';
+    argsInput.placeholder = 'Аргументы запуска (необязательно, например -dx11 -windowed)';
+    argsInput.value = existing?.args || '';
+    infoSec.append(titleLbl, titleInput, argsInput);
+
+    // 3. Cover picker + preview
+    const coverSec = document.createElement('div');
+    coverSec.className = 'slate-modal-section';
+    const coverLbl = document.createElement('div');
+    coverLbl.className = 'slate-section-label';
+    coverLbl.textContent = 'Обложка (хранится локально на диске)';
+
+    const coverRow = document.createElement('div');
+    coverRow.className = 'game-cover-preview-row';
+
+    const previewBox = document.createElement('div');
+    previewBox.className = 'game-cover-preview-box';
+
+    const coverBtns = document.createElement('div');
+    coverBtns.className = 'slate-row';
+    const coverPickBtn = document.createElement('button');
+    coverPickBtn.type = 'button';
+    coverPickBtn.className = 'slate-btn';
+    coverPickBtn.textContent = 'Своя обложка…';
+    const coverClearBtn = document.createElement('button');
+    coverClearBtn.type = 'button';
+    coverClearBtn.className = 'slate-btn slate-btn-sm';
+    coverClearBtn.textContent = 'Сбросить';
+    coverBtns.append(coverPickBtn, coverClearBtn);
+    coverRow.append(previewBox, coverBtns);
+    coverSec.append(coverLbl, coverRow);
+
+    const statusEl = document.createElement('div');
+    statusEl.className = 'slate-modal-status';
+
+    const footer = document.createElement('div');
+    footer.className = 'slate-row';
+    footer.style.justifyContent = 'flex-end';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'slate-btn';
+    cancelBtn.textContent = 'Отмена';
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'submit';
+    saveBtn.className = 'slate-btn slate-btn-primary';
+    saveBtn.textContent = isEdit ? 'Сохранить' : 'Добавить в библиотеку';
+    footer.append(cancelBtn, saveBtn);
+
+    body.append(exeSec, infoSec, coverSec, statusEl, footer);
+    card.append(head, body);
+    overlay.appendChild(card);
+
+    const renderPreview = () => {
+      previewBox.replaceChildren();
+      if (hasCoverFile && coverPreviewUrl) {
+        const img = document.createElement('img');
+        img.src = coverPreviewUrl;
+        img.className = 'game-cover-preview-img';
+        previewBox.appendChild(img);
+      } else if (pickedIconDataUrl) {
+        const img = document.createElement('img');
+        img.src = pickedIconDataUrl;
+        img.className = 'game-cover-preview-icon';
+        previewBox.appendChild(img);
+      } else {
+        previewBox.textContent = (titleInput.value.trim()[0] || '?').toUpperCase();
+      }
+      coverClearBtn.hidden = !hasCoverFile;
+    };
+
+    let closed = false;
+    const closeModal = (saved = false) => {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener('keydown', onEsc, true);
+      if (!saved && !isEdit && uploadedNewCoverInModal) {
+        invoke('delete_game_cover', { gameId }).catch(() => {});
+      }
+      overlay.classList.add('is-closing');
+      setTimeout(() => {
+        overlay.remove();
+        window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: false } }));
+      }, 160);
+    };
+
+    const onEsc = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal(false);
+      }
+    };
+
+    closeBtn.addEventListener('click', () => closeModal(false));
+    cancelBtn.addEventListener('click', () => closeModal(false));
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeModal(false);
+    });
+    window.addEventListener('keydown', onEsc, true);
+
+    exePickBtn.addEventListener('click', async () => {
+      if (exePickBtn.disabled) return;
+      exePickBtn.disabled = true;
+      statusEl.textContent = '';
+      try {
+        const picked = await invoke('pick_custom_game_exe');
+        if (picked && picked.path) {
+          pickedPath = picked.path;
+          exeInput.value = picked.path;
+          if (!titleInput.value.trim() && picked.suggestedName) {
+            titleInput.value = picked.suggestedName;
+          }
+          if (picked.iconDataUrl) {
+            pickedIconDataUrl = picked.iconDataUrl;
+          }
+          renderPreview();
+        }
+      } catch (err) {
+        statusEl.textContent = `Ошибка выбора файла: ${err}`;
+      } finally {
+        exePickBtn.disabled = false;
+      }
+    });
+
+    coverPickBtn.addEventListener('click', async () => {
+      if (coverPickBtn.disabled) return;
+      coverPickBtn.disabled = true;
+      statusEl.textContent = '';
+      try {
+        const dataUrl = await invoke('pick_game_cover', { gameId });
+        if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+          hasCoverFile = true;
+          removeCoverOnSave = false;
+          uploadedNewCoverInModal = true;
+          coverPreviewUrl = dataUrl;
+          customCoverCache.set(gameId, dataUrl);
+          renderPreview();
+        }
+      } catch (err) {
+        statusEl.textContent = `Ошибка выбора обложки: ${err}`;
+      } finally {
+        coverPickBtn.disabled = false;
+      }
+    });
+
+    coverClearBtn.addEventListener('click', () => {
+      hasCoverFile = false;
+      coverPreviewUrl = null;
+      removeCoverOnSave = isEdit;
+      renderPreview();
+    });
+
+    titleInput.addEventListener('input', () => {
+      if (!hasCoverFile && !pickedIconDataUrl) renderPreview();
+    });
+
+    card.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const finalPath = exeInput.value.trim().replace(/^"+|"+$/g, '');
+      const finalTitle = titleInput.value.trim();
+      const finalArgs = argsInput.value.trim();
+
+      if (!finalPath) {
+        statusEl.textContent = 'Укажите путь к исполняемому файлу или ярлыку игры.';
+        exeInput.focus();
+        return;
+      }
+      if (!finalTitle) {
+        statusEl.textContent = 'Введите название игры.';
+        titleInput.focus();
         return;
       }
 
-      cards.innerHTML = games.map(buildCard).join('');
-      bindCoverErrors();
-    } catch (error) {
-      cards.textContent = `Не удалось загрузить библиотеку: ${error}`;
-    }
-  }
+      if (removeCoverOnSave) {
+        customCoverCache.delete(gameId);
+        await invoke('delete_game_cover', { gameId }).catch(() => {});
+      }
+
+      const list = loadCustomGames();
+      const entry = {
+        id: gameId,
+        title: finalTitle,
+        path: finalPath,
+        args: finalArgs,
+        hasCustomCover: hasCoverFile,
+        iconDataUrl: pickedIconDataUrl,
+      };
+      const idx = list.findIndex((x) => x.id === gameId);
+      if (idx >= 0) {
+        list[idx] = entry;
+      } else {
+        list.push(entry);
+      }
+      saveCustomGames(list);
+      renderAllGames();
+      closeModal(true);
+    });
+
+    document.body.appendChild(overlay);
+    window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: true } }));
+    renderPreview();
+    if (!isEdit) exePickBtn.focus();
+  };
 
   cards.addEventListener('click', async (event) => {
+    const actionBtn = event.target.closest('.game-card-action-btn');
     const card = event.target.closest('.game-card');
     if (!card) return;
 
-    const btn = card.querySelector('.game-play-btn');
-    const uri = card.dataset.launchUri;
-    if (!btn || !uri) return;
+    const isCustom = card.dataset.custom === '1';
+    const gameId = card.dataset.gameId;
 
+    if (actionBtn && isCustom) {
+      event.stopPropagation();
+      const action = actionBtn.dataset.action;
+      const list = loadCustomGames();
+      const target = list.find((g) => g.id === gameId);
+      if (!target) return;
+
+      if (action === 'edit') {
+        openCustomGameModal(target);
+      } else if (action === 'delete') {
+        const next = list.filter((g) => g.id !== gameId);
+        saveCustomGames(next);
+        customCoverCache.delete(gameId);
+        invoke('delete_game_cover', { gameId }).catch(() => {});
+        renderAllGames();
+      }
+      return;
+    }
+
+    const btn = card.querySelector('.game-play-btn');
+    if (!btn) return;
     const originalText = btn.textContent;
     btn.textContent = 'Запуск...';
 
     try {
-      await invoke('launch_game', { uri, exePath: card.dataset.exePath || null });
+      if (isCustom) {
+        await invoke('launch_custom_game', {
+          path: card.dataset.exePath || '',
+          args: card.dataset.args || null,
+        });
+      } else {
+        const uri = card.dataset.launchUri;
+        if (!uri) {
+          btn.textContent = originalText;
+          return;
+        }
+        await invoke('launch_game', { uri, exePath: card.dataset.exePath || null });
+      }
       setTimeout(() => {
         btn.textContent = originalText;
       }, 2000);
     } catch (error) {
       console.error('Slate: ошибка запуска игры:', error);
-      btn.textContent = originalText;
+      btn.textContent = 'Ошибка';
+      btn.title = String(error);
+      setTimeout(() => {
+        btn.textContent = originalText;
+        btn.title = '';
+      }, 2600);
     }
   });
 
-  refreshBtn.addEventListener('click', loadGames);
+  filterBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeFilter = btn.dataset.filter || 'all';
+      filterBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+      renderAllGames();
+    });
+  });
+
+  addCustomBtn?.addEventListener('click', () => openCustomGameModal(null));
+  refreshBtn?.addEventListener('click', loadGames);
+  window.addEventListener('slate:session-restored', () => loadGames());
   loadGames();
 }
 

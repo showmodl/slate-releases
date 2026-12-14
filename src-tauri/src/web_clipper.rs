@@ -723,13 +723,21 @@ pub fn open_clipper_picker(
     let app_nav = app.clone();
     let widget_id_nav = widget_id;
 
-    tauri::WebviewWindowBuilder::new(&app, PICKER_LABEL, tauri::WebviewUrl::External(parsed_url))
+    let mut picker_builder = tauri::WebviewWindowBuilder::new(&app, PICKER_LABEL, tauri::WebviewUrl::External(parsed_url))
         .title("Slate — Выбор фрагмента")
         .inner_size(1150.0, 780.0)
         .center()
         .background_color(tauri::window::Color(18, 20, 28, 255))
         .user_agent(crate::web_panels::CHROME_USER_AGENT)
-        .initialization_script(PICKER_INIT_SCRIPT)
+        .additional_browser_args("--disable-blink-features=AutomationControlled")
+        .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Allow)
+        .initialization_script(PICKER_INIT_SCRIPT);
+
+    if let Some(data_dir) = crate::web_panels::shared_webview_data_dir(&app) {
+        picker_builder = picker_builder.data_directory(data_dir);
+    }
+
+    picker_builder
         .on_navigation(move |nav_url| {
             if nav_url.host_str() != Some(PICKER_HOST) {
                 return true;

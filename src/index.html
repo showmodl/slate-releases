@@ -32,19 +32,49 @@
         <button id="btn-widgets-drawer" class="top-icon-btn" title="Панель окон (Alt+W)" hidden>⊞</button>
       </div>
       <div class="music-bar" id="music-player">
-        <div class="track-cover" id="track-cover"></div>
         <div class="track-text">
           <span id="track-title">Нет активного трека</span>
           <span id="track-artist">Windows Media</span>
         </div>
         <div class="track-controls">
-          <button id="btn-prev" title="Предыдущий трек">⏮</button>
-          <button id="btn-play" title="Воспроизведение / Пауза">▶</button>
-          <button id="btn-next" title="Следующий трек">⏭</button>
+          <button type="button" id="btn-prev" title="Предыдущий трек" aria-label="Предыдущий трек">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="4" y="5.5" width="2.4" height="13" rx="1.2" />
+              <path d="M18.2 6.2a1.2 1.2 0 0 1 1.8 1.04v9.52a1.2 1.2 0 0 1-1.8 1.04l-8.1-4.76a1.2 1.2 0 0 1 0-2.08l8.1-4.76Z" />
+            </svg>
+          </button>
+          <button type="button" id="btn-play" class="is-play-btn" title="Воспроизведение / Пауза" aria-label="Воспроизведение / Пауза">
+            <svg class="icon-play" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M7.5 5.4a1.3 1.3 0 0 1 1.96-1.12l10.2 6.1a1.3 1.3 0 0 1 0 2.24l-10.2 6.1A1.3 1.3 0 0 1 7.5 17.6V5.4Z" />
+            </svg>
+            <svg class="icon-pause" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6.5" y="5" width="4" height="14" rx="1.6" />
+              <rect x="13.5" y="5" width="4" height="14" rx="1.6" />
+            </svg>
+          </button>
+          <button type="button" id="btn-next" title="Следующий трек" aria-label="Следующий трек">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="17.6" y="5.5" width="2.4" height="13" rx="1.2" />
+              <path d="M5.8 6.2A1.2 1.2 0 0 0 4 7.24v9.52a1.2 1.2 0 0 0 1.8 1.04l8.1-4.76a1.2 1.2 0 0 0 0-2.08L5.8 6.2Z" />
+            </svg>
+          </button>
         </div>
         <div class="audio-controls">
-          <button id="btn-mute" title="Без звука">🔊</button>
-          <input type="range" id="top-volume" min="0" max="100" value="50" title="Системная громкость" />
+          <div id="top-audio-sources" class="top-audio-sources" hidden></div>
+          <button type="button" id="btn-mute" class="audio-mute-btn" title="Без звука" aria-label="Без звука">
+            <svg class="icon-vol-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
+              <path d="M15.4 8.6a5 5 0 0 1 0 6.8" />
+              <path d="M18.2 6a8.6 8.6 0 0 1 0 12" />
+            </svg>
+            <svg class="icon-vol-muted" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
+              <path d="m16 9 5 6" />
+              <path d="m21 9-5 6" />
+            </svg>
+          </button>
+          <input type="range" id="top-volume" min="0" max="100" value="50" title="Громкость" />
+          <button type="button" id="btn-audio-mixer" class="audio-mixer-toggle-btn" title="Микшер громкости приложений" aria-expanded="false">▾</button>
           <button id="btn-audio-device" class="audio-device-btn" title="Переключить устройство вывода">🎧</button>
         </div>
       </div>
@@ -73,6 +103,25 @@
         <button id="btn-plugins" title="Плагины" hidden>🧩</button>
       </div>
     </header>
+
+    <div id="topbar-audio-mixer" class="topbar-audio-mixer" role="dialog" aria-label="Микшер громкости" hidden>
+      <div class="audio-mixer-head">
+        <span class="audio-mixer-title">Микшер громкости</span>
+        <div class="audio-mixer-mode-pills">
+          <button type="button" id="mixer-mode-auto" class="audio-mixer-pill is-active" title="Управлять активным медиа-приложением автоматически">Авто</button>
+          <button type="button" id="mixer-mode-system" class="audio-mixer-pill" title="Управлять общей громкостью Windows">Система</button>
+        </div>
+      </div>
+      <div class="audio-mixer-row is-master">
+        <button type="button" id="mixer-master-mute" class="audio-mixer-mute" title="Отключить звук системы">🔊</button>
+        <span class="audio-mixer-master-name">Система (общая)</span>
+        <input type="range" id="mixer-master-slider" class="audio-mixer-slider" min="0" max="100" value="50" />
+        <span id="mixer-master-pct" class="audio-mixer-pct">50%</span>
+      </div>
+      <div class="audio-mixer-divider"></div>
+      <div class="audio-mixer-subhead">Приложения</div>
+      <div id="mixer-apps-list" class="audio-mixer-apps-list"></div>
+    </div>
 
     <main class="workspace-area">
       <section class="workspace-view active" data-space="games">

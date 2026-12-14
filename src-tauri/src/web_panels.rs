@@ -3,7 +3,48 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use tauri::{Emitter, Manager};
 
-pub const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+pub const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
+pub fn shared_webview_data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().ok()?.join("webview_data").join("panels");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+pub fn is_auth_or_trusted_popup_url(url: &tauri::Url) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let full = url.as_str().to_ascii_lowercase();
+
+    let trusted_hosts = [
+        "accounts.google.com",
+        "google.com",
+        "chatgpt.com",
+        "openai.com",
+        "auth0.com",
+        "claude.ai",
+        "anthropic.com",
+        "appleid.apple.com",
+        "login.microsoftonline.com",
+        "live.com",
+    ];
+
+    if trusted_hosts
+        .iter()
+        .any(|h| host == *h || host.ends_with(&format!(".{h}")))
+    {
+        return true;
+    }
+
+    if host == "github.com" && (full.contains("/login") || full.contains("/sessions")) {
+        return true;
+    }
+
+    full.contains("oauth")
+        || full.contains("/auth")
+        || full.contains("login")
+        || full.contains("signin")
+        || full.contains("sso")
+}
 const WEBPANEL_PREFIX: &str = "webpanel_";
 const AI_DRAWER_PREFIX: &str = "ai-drawer-";
 const F11_TITLE_PREFIX: &str = "__SLATE_F11__:";
@@ -11,6 +52,9 @@ const HASH_TITLE_PREFIX: &str = "__SLATE_HASH__:";
 
 const BLOCK_F11_SCRIPT: &str = r#"
 (() => {
+  try {
+    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+  } catch {}
   if (window.__slateBlockF11Installed) return;
   window.__slateBlockF11Installed = true;
   window.addEventListener('keydown', (e) => {
@@ -37,7 +81,14 @@ const ADBLOCK_SCRIPT: &str = r#"
   window.__slateAdblockInstalled = true;
 
   try {
-    window.open = () => null;
+    const origOpen = window.open.bind(window);
+    window.open = function(url, ...rest) {
+      const s = String(url || '').toLowerCase();
+      if (/accounts\.google\.|oauth|\/auth|login|signin|sso|chatgpt\.com|openai\.com|claude\.ai|anthropic\.com|appleid\.apple\.com|login\.microsoftonline\.com/.test(s)) {
+        return origOpen(url, ...rest);
+      }
+      return null;
+    };
   } catch {}
 
   const ADBLOCK_CSS = `
@@ -1072,14 +1123,15 @@ fn create_child_panel(
     let app_title = app.clone();
     let id_title = id.clone();
 
-    // Chrome UA avoids OAuth/login blocks; AI panels keep Allow for Google OAuth popups,
-    // while web-clip panels deny popups to block ads.
-    let builder = tauri::webview::WebviewBuilder::new(&id, tauri::WebviewUrl::External(parsed_url))
+    // Clean Chrome UA + persistent data directory + DisableAutomationControlled avoid Google OAuth blocks.
+    // OAuth/login popups stay Allowed even when adblock is enabled on web-clip panels.
+    let mut builder = tauri::webview::WebviewBuilder::new(&id, tauri::WebviewUrl::External(parsed_url))
         .background_color(tauri::window::Color(18, 20, 28, 255))
         .user_agent(CHROME_USER_AGENT)
+        .additional_browser_args("--disable-blink-features=AutomationControlled")
         .initialization_script(&init_script)
-        .on_new_window(move |_url, _features| {
-            if is_ai || !adblock {
+        .on_new_window(move |new_url, _features| {
+            if is_ai || !adblock || is_auth_or_trusted_popup_url(&new_url) {
                 tauri::webview::NewWindowResponse::Allow
             } else {
                 tauri::webview::NewWindowResponse::Deny
@@ -1104,6 +1156,10 @@ fn create_child_panel(
                 }
             }
         });
+
+    if let Some(data_dir) = shared_webview_data_dir(app) {
+        builder = builder.data_directory(data_dir);
+    }
 
     window
         .add_child(builder, bounds.position(), bounds.size())
@@ -1483,7 +1539,7 @@ pub fn close_web_panels_except(
 
 #[cfg(test)]
 mod tests {
-    use super::build_panel_init_script;
+    use super::{build_panel_init_script, is_auth_or_trusted_popup_url};
 
     #[test]
     fn escapes_clip_selector_in_init_script() {
@@ -1513,5 +1569,15 @@ mod tests {
         assert!(!ai_script.contains("__slateSetDarkMode"));
         assert!(!ai_script.contains("__slateSetLocked"));
         assert!(!ai_script.contains("__slateSyncViewport"));
+    }
+
+    #[test]
+    fn allows_oauth_popups_even_with_adblock() {
+        let google = tauri::Url::parse("https://accounts.google.com/v3/signin/identifier").unwrap();
+        let github_auth = tauri::Url::parse("https://github.com/login/oauth/authorize").unwrap();
+        let ad = tauri::Url::parse("https://doubleclick.net/promo-popup").unwrap();
+        assert!(is_auth_or_trusted_popup_url(&google));
+        assert!(is_auth_or_trusted_popup_url(&github_auth));
+        assert!(!is_auth_or_trusted_popup_url(&ad));
     }
 }

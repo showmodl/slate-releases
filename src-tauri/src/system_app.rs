@@ -9,6 +9,8 @@ use tauri::{Emitter, Manager};
 const MAX_WALLPAPER_BYTES: u64 = 25 * 1024 * 1024;
 const ALLOWED_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
+pub const TRAY_ID: &str = "slate-main-tray";
+
 pub struct AppTrayState {
     pub minimize_to_tray: AtomicBool,
     pub is_quitting: AtomicBool,
@@ -29,10 +31,28 @@ pub fn show_main_window(app: &tauri::AppHandle) {
         let _ = main_win.show();
         let _ = main_win.set_focus();
         let _ = app.emit("slate:main-restored", ());
+        let _ = app.emit("slate:window-restored", ());
+    } else if let Some(main_wv) = app.get_webview_window("main") {
+        let _ = main_wv.unminimize();
+        let _ = main_wv.show();
+        let _ = main_wv.set_focus();
+        let _ = app.emit("slate:main-restored", ());
+        let _ = app.emit("slate:window-restored", ());
     }
 }
 
-pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+pub fn cleanup_tray(app: &tauri::AppHandle) {
+    if let Some(tray) = app.remove_tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(false);
+        drop(tray);
+    }
+}
+
+pub fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    if app.tray_by_id(TRAY_ID).is_some() {
+        return Ok(());
+    }
+
     let open_item = MenuItem::with_id(app, "open", "Открыть Slate", true, None::<&str>)?;
     let island_item =
         MenuItem::with_id(app, "island", "Динамический остров", true, None::<&str>)?;
@@ -51,7 +71,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         ],
     )?;
 
-    let mut builder = TrayIconBuilder::with_id("slate-tray")
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Slate")
         .menu(&menu)
         .show_menu_on_left_click(false);
@@ -78,6 +98,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 app.state::<AppTrayState>()
                     .is_quitting
                     .store(true, Ordering::SeqCst);
+                cleanup_tray(app);
                 app.exit(0);
             }
             _ => {}
@@ -126,7 +147,7 @@ fn validate_space_id(space_id: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
-fn encode_base64(input: &[u8]) -> String {
+pub(crate) fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
@@ -150,7 +171,7 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-fn mime_for_ext(ext: &str) -> Option<&'static str> {
+pub(crate) fn mime_for_ext(ext: &str) -> Option<&'static str> {
     match ext.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
@@ -727,7 +748,7 @@ mod win_shelf {
         Some(format!("data:image/png;base64,{}", encode_base64(&png)))
     }
 
-    pub fn launch_with_shell_execute(raw: &str) -> Result<(), String> {
+    pub fn launch_with_shell_execute_args(raw: &str, params: Option<&str>) -> Result<(), String> {
         let _com = StaComGuard::init();
         let trimmed = raw.trim().trim_matches('"').trim();
         if trimmed.is_empty() {
@@ -736,6 +757,14 @@ mod win_shelf {
 
         let op_w = to_wide_null("open");
         let file_w = to_wide_null(trimmed);
+        let params_w = params
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(to_wide_null);
+        let params_ptr = params_w
+            .as_ref()
+            .map(|v| PCWSTR(v.as_ptr()))
+            .unwrap_or_else(|| PCWSTR(PWSTR::null().0));
 
         let lower = trimmed.to_ascii_lowercase();
         let is_url = lower.starts_with("http://") || lower.starts_with("https://");
@@ -759,7 +788,7 @@ mod win_shelf {
                 HWND::default(),
                 PCWSTR(op_w.as_ptr()),
                 PCWSTR(file_w.as_ptr()),
-                PCWSTR(PWSTR::null().0),
+                params_ptr,
                 dir_ptr,
                 SW_SHOWNORMAL,
             )
@@ -789,7 +818,7 @@ mod win_shelf {
         None
     }
 
-    pub fn launch_with_shell_execute(_raw: &str) -> Result<(), String> {
+    pub fn launch_with_shell_execute_args(_raw: &str, _params: Option<&str>) -> Result<(), String> {
         Err("ShellExecuteW поддерживается только на Windows".to_string())
     }
 }
@@ -798,8 +827,16 @@ pub fn pick_files_no_dereference() -> Vec<String> {
     win_shelf::pick_files_no_dereference()
 }
 
+pub fn extract_path_icon_data_url(path: &str) -> Option<String> {
+    win_shelf::extract_icon_data_url(path)
+}
+
+pub fn launch_with_shell_execute_args(raw: &str, params: Option<&str>) -> Result<(), String> {
+    win_shelf::launch_with_shell_execute_args(raw, params)
+}
+
 pub fn launch_with_shell_execute(raw: &str) -> Result<(), String> {
-    win_shelf::launch_with_shell_execute(raw)
+    win_shelf::launch_with_shell_execute_args(raw, None)
 }
 
 #[tauri::command]

@@ -125,6 +125,9 @@ fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            system_app::show_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
@@ -149,7 +152,12 @@ pub fn run() {
             quick_capture::setup_quick_capture(app)?;
             island::setup_dynamic_island(app)?;
             startup_toast::setup_startup_toast(app)?;
-            system_app::setup_tray(app)?;
+            system_app::setup_tray(app.handle())?;
+
+            // Warm Steam & Epic registered game filter immediately on launch.
+            tauri::async_runtime::spawn_blocking(|| {
+                let _ = games::scan_games();
+            });
 
             let is_autostart = std::env::args().any(|a| a == "--autostart");
             if !is_autostart {
@@ -189,6 +197,7 @@ pub fn run() {
                     if state.is_quitting.load(Ordering::SeqCst)
                         || !state.minimize_to_tray.load(Ordering::SeqCst)
                     {
+                        system_app::cleanup_tray(window.app_handle());
                         window.app_handle().exit(0);
                     }
                 }
@@ -198,6 +207,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             games::scan_games,
             games::launch_game,
+            games::pick_custom_game_exe,
+            games::pick_game_cover,
+            games::load_game_cover,
+            games::delete_game_cover,
+            games::launch_custom_game,
+            games::set_registered_games_filter,
             toggle_fullscreen,
             web_panels::upsert_web_panel,
             web_panels::set_web_panel_visible,
@@ -221,11 +236,20 @@ pub fn run() {
             media_audio::media_control,
             media_audio::set_system_volume,
             media_audio::toggle_system_mute,
+            media_audio::get_audio_sessions,
+            media_audio::set_app_session_volume,
+            media_audio::set_app_session_mute,
+            media_audio::set_master_volume,
+            media_audio::set_master_mute,
+            media_audio::set_island_volume,
+            media_audio::toggle_island_mute,
             media_audio::list_audio_outputs,
             media_audio::set_audio_output,
             island::show_dynamic_island,
             island::hide_dynamic_island,
             island::toggle_dynamic_island,
+            island::set_dynamic_island_height,
+            island::get_dynamic_island_visible,
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,
             startup_toast::accept_startup_toast,
@@ -255,13 +279,19 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
-            if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                let state = app_handle.state::<system_app::AppTrayState>();
-                if !state.is_quitting.load(Ordering::SeqCst)
-                    && state.minimize_to_tray.load(Ordering::SeqCst)
-                {
-                    api.prevent_exit();
+            match event {
+                tauri::RunEvent::ExitRequested { api, .. } => {
+                    let state = app_handle.state::<system_app::AppTrayState>();
+                    if !state.is_quitting.load(Ordering::SeqCst)
+                        && state.minimize_to_tray.load(Ordering::SeqCst)
+                    {
+                        api.prevent_exit();
+                    }
                 }
+                tauri::RunEvent::Exit => {
+                    system_app::cleanup_tray(app_handle);
+                }
+                _ => {}
             }
         });
 }

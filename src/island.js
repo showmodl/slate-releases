@@ -1,12 +1,14 @@
 const AUTO_HIDE_MS = 3500;
-const HIDE_ANIM_MS = 260;
+const HIDE_ANIM_MS = 240;
 const ACCORDION_MS = 280;
 const POLL_MS = 850;
 const RECENT_AUDIBLE_MS = 15000;
-const BASE_ISLAND_HEIGHT = 148;
+const ISLAND_WIDTH = 452;
+const BASE_ISLAND_HEIGHT = 104;
 
 document.addEventListener('DOMContentLoaded', () => {
   const capsule = document.getElementById('island-capsule');
+  const mainEl = document.getElementById('island-main');
   const dotEl = document.getElementById('island-dot');
   const titleEl = document.getElementById('island-title');
   const artistEl = document.getElementById('island-artist');
@@ -128,16 +130,26 @@ document.addEventListener('DOMContentLoaded', () => {
     return base.length > 18 ? `${base.slice(0, 18)}…` : base;
   };
 
+  const measureCompactHeight = () => {
+    const mainH = mainEl ? mainEl.getBoundingClientRect().height : 0;
+    if (mainH > 20) {
+      return Math.max(72, Math.ceil(mainH + 26));
+    }
+    const capH = capsule ? capsule.getBoundingClientRect().height : 0;
+    return capH > 20 ? Math.max(72, Math.ceil(capH)) : BASE_ISLAND_HEIGHT;
+  };
+
   const updateAccordionLayout = () => {
     if (windowShrinkTimer !== null) {
       clearTimeout(windowShrinkTimer);
       windowShrinkTimer = null;
     }
 
+    const compactH = measureCompactHeight();
     const activePanel = isMixerOpen ? mixerPanelEl : isDevicesOpen ? devicesPanelEl : null;
     const targetHeight = activePanel
-      ? Math.min(450, Math.max(218, BASE_ISLAND_HEIGHT + activePanel.scrollHeight + 16))
-      : BASE_ISLAND_HEIGHT;
+      ? Math.min(460, Math.ceil(compactH + activePanel.scrollHeight + 12))
+      : compactH;
 
     const applyClasses = () => {
       mixerWrapEl?.classList.toggle('is-open', isMixerOpen);
@@ -148,7 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (targetHeight >= currentWindowHeight) {
       currentWindowHeight = targetHeight;
-      invoke('set_dynamic_island_height', { height: targetHeight }).catch(() => {});
+      invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: targetHeight }).catch(() => {});
       requestAnimationFrame(applyClasses);
     } else {
       applyClasses();
@@ -156,8 +168,9 @@ document.addEventListener('DOMContentLoaded', () => {
       windowShrinkTimer = setTimeout(() => {
         windowShrinkTimer = null;
         if (isMixerOpen || isDevicesOpen) return;
-        currentWindowHeight = targetHeight;
-        invoke('set_dynamic_island_height', { height: targetHeight }).catch(() => {});
+        const freshCompactH = measureCompactHeight();
+        currentWindowHeight = freshCompactH;
+        invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: freshCompactH }).catch(() => {});
       }, delay);
     }
   };
@@ -776,12 +789,20 @@ document.addEventListener('DOMContentLoaded', () => {
     deviceBtn?.classList.remove('is-expanded');
     capsule.classList.remove('island-hiding');
 
-    currentWindowHeight = BASE_ISLAND_HEIGHT;
-    invoke('set_dynamic_island_height', { height: BASE_ISLAND_HEIGHT }).catch(() => {});
+    const compactH = measureCompactHeight();
+    currentWindowHeight = compactH;
+    invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: compactH }).catch(() => {});
 
     requestAnimationFrame(() => {
       if (isVisible && !isHiding) {
         capsule.classList.add('island-visible');
+        if (!isMixerOpen && !isDevicesOpen) {
+          const syncedH = measureCompactHeight();
+          if (syncedH !== currentWindowHeight) {
+            currentWindowHeight = syncedH;
+            invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: syncedH }).catch(() => {});
+          }
+        }
       }
     });
 

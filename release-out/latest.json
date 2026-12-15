@@ -1,0 +1,11 @@
+{
+    "version":  "1.4.1",
+    "notes":  "v1.4.1: вход в Google, Epic и свои игры, категории Полки, фикс панели ИИ, трей и микшер",
+    "pub_date":  "2026-12-14T06:57:29Z",
+    "platforms":  {
+                      "windows-x86_64":  {
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUc2hkWXptZUhNOUhFelF0eU9BOTBwdTZXb2V6N1NPTGR1Vms5aTJ4OWthK1l6em9HZnREMDZ5UWFpdVU5QmFnRmlkTVN2OUJnOHVGY0RIYmluNXpvMjBibnZzU2NjdHc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMxNDQ5CWZpbGU6c2xhdGVfMS40LjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuNC4xCjFYU3BHWEpNQWFEQ1gwK0pvTnhxNmZWck9TZHB1Wk1HRThDWUthMXp0c1VqR0J0NFVBb0lKeUJ0UEpiTzZPbnFXOFlKS3NYdXF1MEFwM1RHRDh6Y0NBPT0K",
+                                             "url":  "https://github.com/showmodl/slate-releases/releases/download/v1.4.1/slate_1.4.1_x64-setup.exe"
+                                         }
+                  }
+}

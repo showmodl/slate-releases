@@ -1,0 +1,20 @@
+warning: in the working copy of 'release-out/latest.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/capabilities/default.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/src/lib.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/src/startup_toast.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/src/system_app.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/src/web_panels.rs', LF will be replaced by CRLF the next time Git touches it
+ release-out/latest.json                   |  10 [32m+[m[31m-[m
+ release-out/slate_1.4.1_x64-setup.exe     | Bin [31m2771033[m -> [32m0[m bytes
+ release-out/slate_1.4.1_x64-setup.exe.sig |   1 [31m-[m
+ src-tauri/Cargo.toml                      |   1 [32m+[m
+ src-tauri/capabilities/default.json       |   2 [31m-[m
+ src-tauri/src/lib.rs                      |  76 [32m++[m[31m--[m
+ src-tauri/src/startup_toast.rs            |  90 [32m+[m[31m----[m
+ src-tauri/src/system_app.rs               |   6 [32m+[m
+ src-tauri/src/web_panels.rs               |  31 [32m+[m[31m-[m
+ src-tauri/tauri.conf.json                 |   8 [32m+[m[31m-[m
+ src/index.html                            |   5 [32m+[m
+ src/main.js                               | 622 [32m++++++++++++++++[m[31m--------------[m
+ src/styles.css                            | 252 [32m+++++++++++[m[31m-[m
+ 13 files changed, 642 insertions(+), 462 deletions(-)

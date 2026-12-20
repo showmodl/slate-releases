@@ -26,18 +26,24 @@ impl Default for AppTrayState {
 }
 
 pub fn show_main_window(app: &tauri::AppHandle) {
+    let target_monitor = app
+        .try_state::<crate::settings::SettingsState>()
+        .and_then(|s| s.target_monitor());
     if let Some(main_win) = app.get_window("main") {
+        crate::settings::force_apply_borderless_bounds(&main_win, target_monitor.as_deref());
         let _ = main_win.unminimize();
         let _ = main_win.show();
         let _ = main_win.set_focus();
         let _ = app.emit("slate:main-restored", ());
         let _ = app.emit("slate:window-restored", ());
+        let _ = app.emit("slate:layout-changed", ());
     } else if let Some(main_wv) = app.get_webview_window("main") {
         let _ = main_wv.unminimize();
         let _ = main_wv.show();
         let _ = main_wv.set_focus();
         let _ = app.emit("slate:main-restored", ());
         let _ = app.emit("slate:window-restored", ());
+        let _ = app.emit("slate:layout-changed", ());
     }
 }
 

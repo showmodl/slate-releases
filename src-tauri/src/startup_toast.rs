@@ -10,13 +10,6 @@ const TOAST_HEIGHT_LOGICAL: f64 = 154.0;
 const TOAST_RIGHT_MARGIN_LOGICAL: f64 = 20.0;
 const TOAST_BOTTOM_MARGIN_LOGICAL: f64 = 68.0;
 
-#[cfg(windows)]
-const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-#[cfg(windows)]
-const RUN_VALUE: &str = "Slate";
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 pub struct StartupGreetingState {
     pub enabled: AtomicBool,
 }
@@ -60,76 +53,6 @@ fn save_greeting_config(app: &tauri::AppHandle, enabled: bool) -> Result<(), Str
     }
     let json = serde_json::to_string_pretty(&GreetingConfig { enabled }).map_err(|e| e.to_string())?;
     fs::write(path, json).map_err(|e| e.to_string())
-}
-
-#[cfg(windows)]
-fn autostart_command_string() -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    Ok(format!("\"{}\" --autostart", exe.to_string_lossy()))
-}
-
-#[cfg(windows)]
-fn query_registry_autostart() -> Option<String> {
-    use std::os::windows::process::CommandExt;
-
-    let out = std::process::Command::new("reg")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args(["query", RUN_KEY, "/v", RUN_VALUE])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-#[cfg(not(windows))]
-fn query_registry_autostart() -> Option<String> {
-    None
-}
-
-pub fn ensure_autostart_arg_if_enabled() {
-    if let Some(val) = query_registry_autostart() {
-        if !val.contains("--autostart") {
-            let _ = set_autostart_enabled(true);
-        }
-    }
-}
-
-#[tauri::command]
-pub fn get_autostart_enabled() -> bool {
-    query_registry_autostart().is_some()
-}
-
-#[cfg(windows)]
-#[tauri::command]
-pub fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
-    use std::os::windows::process::CommandExt;
-
-    if enabled {
-        let cmd = autostart_command_string()?;
-        let status = std::process::Command::new("reg")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &cmd, "/f"])
-            .status()
-            .map_err(|e| format!("Не удалось запустить reg add: {e}"))?;
-        if !status.success() {
-            return Err("Не удалось записать автозапуск в реестр Windows".to_string());
-        }
-        Ok(true)
-    } else {
-        let _ = std::process::Command::new("reg")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])
-            .status();
-        Ok(false)
-    }
-}
-
-#[cfg(not(windows))]
-#[tauri::command]
-pub fn set_autostart_enabled(_enabled: bool) -> Result<bool, String> {
-    Ok(false)
 }
 
 fn compute_bottom_right_physical(win: &tauri::WebviewWindow) -> Option<(i32, i32)> {
@@ -252,8 +175,6 @@ pub fn setup_startup_toast(app: &tauri::App) -> Result<(), Box<dyn std::error::E
         .enabled
         .store(initial_enabled, Ordering::Relaxed);
 
-    ensure_autostart_arg_if_enabled();
-
     let win = tauri::WebviewWindowBuilder::new(
         app,
         TOAST_LABEL,
@@ -322,16 +243,7 @@ pub fn accept_startup_toast(app: tauri::AppHandle) -> Result<(), String> {
     }
 
     let _ = app.emit("slate:fullscreen-reveal", ());
-
-    if let Some(main_win) = app.get_window("main") {
-        let _ = main_win.unminimize();
-        let _ = main_win.show();
-        if main_win.is_maximized().unwrap_or(false) {
-            let _ = main_win.unmaximize();
-        }
-        let _ = main_win.set_fullscreen(true);
-        let _ = main_win.set_focus();
-    }
+    crate::system_app::show_main_window(&app);
 
     Ok(())
 }

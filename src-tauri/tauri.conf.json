@@ -11,8 +11,12 @@
     "windows": [
       {
         "title": "Slate",
-        "width": 1150,
-        "height": 740,
+        "width": 1920,
+        "height": 1080,
+        "decorations": false,
+        "resizable": false,
+        "fullscreen": false,
+        "shadow": false,
         "visible": false
       }
     ],

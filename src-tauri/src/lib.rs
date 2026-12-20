@@ -4,6 +4,7 @@ mod media_audio;
 mod quick_capture;
 mod routines;
 mod sessions;
+mod settings;
 mod startup_toast;
 mod sys_monitor;
 mod system_app;
@@ -115,18 +116,13 @@ async fn pick_local_folder() -> Result<Option<String>, String> {
     .await
 }
 
-// tauri::Window, not WebviewWindow: once a child web panel exists the main window
-// stops counting as a "WebviewWindow" and such commands fail.
-#[tauri::command]
-fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
-    web_panels::toggle_main_fullscreen(&window)
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            system_app::show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--minimized") {
+                system_app::show_main_window(app);
+            }
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -140,54 +136,79 @@ pub fn run() {
                         quick_capture::handle_global_shortcut(app, event.state);
                     } else if island::is_island_shortcut(shortcut) {
                         island::toggle_island_shortcut(app);
+                    } else if settings::is_main_toggle_shortcut(shortcut) {
+                        settings::handle_main_toggle_shortcut(app);
                     }
                 })
                 .build(),
         )
+        .manage(settings::SettingsState::default())
         .manage(web_panels::WebPanelState::default())
         .manage(sys_monitor::MonitorState::default())
         .manage(startup_toast::StartupGreetingState::default())
         .manage(system_app::AppTrayState::default())
         .setup(|app| {
+            let initial_settings = settings::load_settings_from_disk(app.handle());
+            if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
+                *guard = initial_settings.clone();
+            }
+            app.state::<system_app::AppTrayState>()
+                .minimize_to_tray
+                .store(initial_settings.close_to_tray, Ordering::SeqCst);
+
             quick_capture::setup_quick_capture(app)?;
             island::setup_dynamic_island(app)?;
             startup_toast::setup_startup_toast(app)?;
             system_app::setup_tray(app.handle())?;
+            settings::sync_main_toggle_shortcut(app.handle(), &initial_settings.toggle_hotkey);
 
             // Warm Steam & Epic registered game filter immediately on launch.
             tauri::async_runtime::spawn_blocking(|| {
                 let _ = games::scan_games();
             });
 
-            let is_autostart = std::env::args().any(|a| a == "--autostart");
-            if !is_autostart {
-                if let Some(main_win) = app.get_window("main") {
-                    let _ = main_win.show();
-                    let _ = main_win.set_focus();
-                }
-            } else {
+            let is_minimized = std::env::args().any(|a| a == "--minimized");
+            let is_legacy_autostart = std::env::args().any(|a| a == "--autostart");
+
+            if is_minimized {
+                // Keep main window hidden in the system tray when launched with --minimized.
+            } else if is_legacy_autostart {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     std::thread::sleep(std::time::Duration::from_millis(700));
                     startup_toast::trigger_autostart_greeting(&handle);
                 });
+            } else if let Some(main_win) = app.get_window("main") {
+                settings::force_apply_borderless_bounds(
+                    &main_win,
+                    initial_settings.target_monitor.as_deref(),
+                );
+                let _ = main_win.show();
+                let _ = main_win.set_focus();
             }
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            tauri::WindowEvent::Focused(true) => {
-                if window.label() == "main" && window.is_fullscreen().unwrap_or(false) {
-                    let _ = window.set_fullscreen(true);
+            tauri::WindowEvent::Focused(true) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                if window.label() == "main" {
+                    let target = window.state::<settings::SettingsState>().target_monitor();
+                    settings::apply_borderless_bounds(window, target.as_deref());
                 }
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == "main" {
-                    let state = window.state::<system_app::AppTrayState>();
-                    if !state.is_quitting.load(Ordering::SeqCst)
-                        && state.minimize_to_tray.load(Ordering::SeqCst)
-                    {
-                        api.prevent_close();
+                    let tray_state = window.state::<system_app::AppTrayState>();
+                    if tray_state.is_quitting.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let close_to_tray = window.state::<settings::SettingsState>().close_to_tray();
+                    api.prevent_close();
+                    if close_to_tray {
                         let _ = window.hide();
+                    } else {
+                        tray_state.is_quitting.store(true, Ordering::SeqCst);
+                        system_app::cleanup_tray(window.app_handle());
+                        window.app_handle().exit(0);
                     }
                 }
             }
@@ -213,7 +234,10 @@ pub fn run() {
             games::delete_game_cover,
             games::launch_custom_game,
             games::set_registered_games_filter,
-            toggle_fullscreen,
+            settings::get_app_settings,
+            settings::update_app_settings,
+            settings::list_monitors,
+            settings::close_main_window,
             web_panels::upsert_web_panel,
             web_panels::set_web_panel_visible,
             web_panels::hide_all_web_panels,
@@ -257,8 +281,6 @@ pub fn run() {
             startup_toast::focus_main_from_toast,
             startup_toast::get_startup_greeting_enabled,
             startup_toast::set_startup_greeting_enabled,
-            startup_toast::get_autostart_enabled,
-            startup_toast::set_autostart_enabled,
             sessions::list_sessions,
             sessions::save_session_snapshot,
             sessions::load_session_snapshot,

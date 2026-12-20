@@ -47,7 +47,6 @@ pub fn is_auth_or_trusted_popup_url(url: &tauri::Url) -> bool {
 }
 const WEBPANEL_PREFIX: &str = "webpanel_";
 const AI_DRAWER_PREFIX: &str = "ai-drawer-";
-const F11_TITLE_PREFIX: &str = "__SLATE_F11__:";
 const HASH_TITLE_PREFIX: &str = "__SLATE_HASH__:";
 
 const BLOCK_F11_SCRIPT: &str = r#"
@@ -61,15 +60,6 @@ const BLOCK_F11_SCRIPT: &str = r#"
     if (e.code === 'F11' || e.key === 'F11') {
       e.preventDefault();
       e.stopPropagation();
-      if (!e.repeat && window === window.top) {
-        const prev = document.title;
-        document.title = '__SLATE_F11__:' + Date.now();
-        setTimeout(() => {
-          if (document.title.startsWith('__SLATE_F11__:')) {
-            document.title = prev;
-          }
-        }, 0);
-      }
     }
   }, true);
 })();
@@ -228,17 +218,6 @@ impl PanelBounds {
     fn size(&self) -> tauri::LogicalSize<f64> {
         tauri::LogicalSize::new(self.width, self.height)
     }
-}
-
-/// Toggles borderless fullscreen of the main Slate window, unmaximizing first on Windows.
-pub fn toggle_main_fullscreen(window: &tauri::Window) -> Result<bool, String> {
-    let is_fullscreen = window.is_fullscreen().map_err(|e| e.to_string())?;
-    let next = !is_fullscreen;
-    if next && window.is_maximized().unwrap_or(false) {
-        window.unmaximize().map_err(|e| e.to_string())?;
-    }
-    window.set_fullscreen(next).map_err(|e| e.to_string())?;
-    Ok(next)
 }
 
 fn parse_panel_url(raw: &str) -> Result<tauri::Url, String> {
@@ -1138,11 +1117,7 @@ fn create_child_panel(
             }
         })
         .on_document_title_changed(move |_wv, title| {
-            if title.starts_with(F11_TITLE_PREFIX) {
-                if let Some(main_win) = app_title.get_window("main") {
-                    let _ = toggle_main_fullscreen(&main_win);
-                }
-            } else if let Some(hash) = title.strip_prefix(HASH_TITLE_PREFIX) {
+            if let Some(hash) = title.strip_prefix(HASH_TITLE_PREFIX) {
                 let clean = hash.trim();
                 if !clean.is_empty() {
                     let _ = app_title.emit_to(
@@ -1546,7 +1521,7 @@ mod tests {
         let sel = r#"div#app > table.schedule[data-name="dtek's"]:nth-of-type(2)"#;
         let actions = r##"[{"kind":"input","selector":"#street","value":"Хрещатик"}]"##;
         let script = build_panel_init_script(Some(sel), Some(actions), true, true, true, 400.0, 40.0, false).unwrap();
-        assert!(script.contains("__SLATE_F11__:"));
+        assert!(script.contains("__slateBlockF11Installed"));
         assert!(script.contains("slate-adblock-style"));
         assert!(script.contains("__slateSetDarkMode"));
         assert!(script.contains("__slateSetLocked"));
@@ -1564,7 +1539,7 @@ mod tests {
         assert!(non_clip_script.contains("__slateSyncViewport"));
 
         let ai_script = build_panel_init_script(None, None, true, true, true, 400.0, 0.0, true).unwrap();
-        assert!(ai_script.contains("__SLATE_F11__:"));
+        assert!(ai_script.contains("__slateBlockF11Installed"));
         assert!(!ai_script.contains("slate-adblock-style"));
         assert!(!ai_script.contains("__slateSetDarkMode"));
         assert!(!ai_script.contains("__slateSetLocked"));

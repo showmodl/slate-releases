@@ -49,6 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const updateBannerLaterBtn = document.getElementById('update-banner-later');
   const updateBannerCloseBtn = document.getElementById('update-banner-close');
   const settingsBtn = document.getElementById('btn-settings');
+  const windowCloseBtn = document.getElementById('btn-window-close');
   const widgetsDrawerBtn = document.getElementById('btn-widgets-drawer');
   const routineGroupEl = document.getElementById('topbar-routine-group');
   const topRoutineRunBtn = document.getElementById('btn-topbar-routine-run');
@@ -58,6 +59,190 @@ document.addEventListener('DOMContentLoaded', () => {
   const dockPillEl = document.getElementById('dock-active-pill');
   const btnAddSpace = document.getElementById('btn-add-space');
   const workspaceArea = document.querySelector('.workspace-area');
+
+  const tauriInvoke = (cmd, args = {}) => {
+    const fn = window.__TAURI__?.core?.invoke;
+    return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve(null);
+  };
+
+  // --- Индивидуальные обои и акцентный цвет (инициализируем ДО первого рендера вкладок) ---
+  const ACCENT_PRESETS = [
+    { name: 'Индиго', hex: '#6366f1' },
+    { name: 'Кибер-циан', hex: '#06b6d4' },
+    { name: 'Изумруд', hex: '#10b981' },
+    { name: 'Янтарь', hex: '#f59e0b' },
+    { name: 'Роза', hex: '#f43f5e' },
+    { name: 'Фиолет', hex: '#a855f7' },
+    { name: 'Малина', hex: '#ec4899' },
+    { name: 'Сталь', hex: '#64748b' },
+  ];
+
+  const GRADIENT_PRESETS = [
+    {
+      id: 'slate',
+      name: 'Ночной сланец',
+      css: 'radial-gradient(ellipse 80% 50% at 50% -10%, rgba(99, 102, 241, 0.26), transparent 65%), linear-gradient(160deg, #13192c 0%, #0b0d12 100%)',
+    },
+    {
+      id: 'cosmos',
+      name: 'Глубокий космос',
+      css: 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.22), transparent 52%), radial-gradient(circle at 82% 76%, rgba(139, 92, 246, 0.22), transparent 55%), linear-gradient(160deg, #0b1120 0%, #070910 100%)',
+    },
+    {
+      id: 'neon-forest',
+      name: 'Неон-лес',
+      css: 'radial-gradient(circle at 24% 20%, rgba(16, 185, 129, 0.24), transparent 56%), linear-gradient(165deg, #0b1b16 0%, #070c0a 100%)',
+    },
+    {
+      id: 'cyber-sunset',
+      name: 'Кибер-закат',
+      css: 'radial-gradient(circle at 75% 18%, rgba(244, 63, 94, 0.24), transparent 54%), radial-gradient(circle at 22% 82%, rgba(245, 158, 11, 0.18), transparent 55%), linear-gradient(160deg, #1c101a 0%, #0b0d12 100%)',
+    },
+    {
+      id: 'graphite-ice',
+      name: 'Графитовый лёд',
+      css: 'radial-gradient(circle at 50% 0%, rgba(100, 116, 139, 0.28), transparent 62%), linear-gradient(180deg, #151b26 0%, #0a0c10 100%)',
+    },
+    {
+      id: 'dark-amethyst',
+      name: 'Тёмный аметист',
+      css: 'radial-gradient(circle at 72% 24%, rgba(168, 85, 247, 0.26), transparent 58%), linear-gradient(160deg, #191029 0%, #0b0a12 100%)',
+    },
+  ];
+
+  const wallpaperLayerA = document.getElementById('workspace-wallpaper-layer');
+  const wallpaperLayerB = document.getElementById('workspace-wallpaper-layer-b');
+  const wallpaperDimEl = document.getElementById('workspace-wallpaper-dim');
+  const wpLayers = [wallpaperLayerA, wallpaperLayerB].filter(Boolean);
+  let activeWpSlot = 0;
+  let currentBgKey = '';
+  const wallpaperCache = new Map();
+
+  function loadAllSpaceThemes() {
+    try {
+      const raw = localStorage.getItem(SPACE_THEMES_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveAllSpaceThemes(all) {
+    try {
+      localStorage.setItem(SPACE_THEMES_KEY, JSON.stringify(all));
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  function getSpaceTheme(spaceId) {
+    const all = loadAllSpaceThemes();
+    const raw = all[spaceId];
+    const hex = typeof raw?.accent === 'string' && /^#[0-9a-f]{6}$/i.test(raw.accent)
+      ? raw.accent
+      : '#6366f1';
+    const bgType =
+      raw?.bgType === 'gradient' || raw?.bgType === 'image' ? raw.bgType : 'default';
+    const gradientId = GRADIENT_PRESETS.some((g) => g.id === raw?.gradientId)
+      ? raw.gradientId
+      : 'slate';
+    const dim = Number.isFinite(Number(raw?.dim)) ? Math.max(0, Math.min(85, Number(raw.dim))) : 45;
+    const blur = Number.isFinite(Number(raw?.blur)) ? Math.max(0, Math.min(24, Number(raw.blur))) : 4;
+    return { accent: hex, bgType, gradientId, dim, blur, hasImage: Boolean(raw?.hasImage) };
+  }
+
+  function setSpaceTheme(spaceId, nextTheme) {
+    const all = loadAllSpaceThemes();
+    all[spaceId] = nextTheme;
+    saveAllSpaceThemes(all);
+  }
+
+  function hexToRgbTuple(hex) {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16) || 99;
+    const g = parseInt(clean.slice(2, 4), 16) || 102;
+    const b = parseInt(clean.slice(4, 6), 16) || 241;
+    return `${r}, ${g}, ${b}`;
+  }
+
+  async function applySpaceTheme(spaceId) {
+    const theme = getSpaceTheme(spaceId);
+    const rgb = hexToRgbTuple(theme.accent);
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--accent', theme.accent);
+    rootStyle.setProperty('--accent-rgb', rgb);
+    rootStyle.setProperty('--accent-soft', `rgba(${rgb}, 0.22)`);
+    rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
+
+    if (wpLayers.length === 0 || !wallpaperDimEl) return;
+
+    const fadeToDefault = () => {
+      currentBgKey = '';
+      wpLayers.forEach((layer) => {
+        layer.style.opacity = '0';
+      });
+      wallpaperDimEl.style.background = 'rgba(8, 10, 16, 0)';
+    };
+
+    const showCrossfade = (bgImageCss, bgKey) => {
+      wallpaperDimEl.style.background = `rgba(8, 10, 16, ${(theme.dim / 100).toFixed(2)})`;
+
+      if (bgKey === currentBgKey || wpLayers.length === 1) {
+        const cur = wpLayers[activeWpSlot];
+        if (cur.style.backgroundImage !== bgImageCss) cur.style.backgroundImage = bgImageCss;
+        cur.style.filter = `blur(${theme.blur}px)`;
+        cur.style.opacity = '1';
+        currentBgKey = bgKey;
+        return;
+      }
+
+      const prevSlot = activeWpSlot;
+      const nextSlot = 1 - activeWpSlot;
+      const nextLayer = wpLayers[nextSlot];
+      const prevLayer = wpLayers[prevSlot];
+
+      nextLayer.style.transition = 'none';
+      nextLayer.style.opacity = '0';
+      nextLayer.style.backgroundImage = bgImageCss;
+      nextLayer.style.filter = `blur(${theme.blur}px)`;
+      void nextLayer.offsetWidth;
+      nextLayer.style.transition = '';
+
+      nextLayer.style.opacity = '1';
+      prevLayer.style.opacity = '0';
+
+      activeWpSlot = nextSlot;
+      currentBgKey = bgKey;
+    };
+
+    if (theme.bgType === 'default') {
+      fadeToDefault();
+      return;
+    }
+
+    if (theme.bgType === 'gradient') {
+      const preset = GRADIENT_PRESETS.find((g) => g.id === theme.gradientId) || GRADIENT_PRESETS[0];
+      showCrossfade(preset.css, `grad:${preset.id}`);
+      return;
+    }
+
+    // Image background
+    let dataUrl = wallpaperCache.get(spaceId);
+    if (dataUrl === undefined) {
+      dataUrl = (await tauriInvoke('load_space_wallpaper', { spaceId }).catch(() => null)) || '';
+      wallpaperCache.set(spaceId, dataUrl);
+    }
+
+    if (spaceId !== activeSpaceId) return;
+
+    if (!dataUrl) {
+      fadeToDefault();
+      return;
+    }
+
+    showCrossfade(`url("${dataUrl}")`, `img:${spaceId}:${dataUrl.length}`);
+  }
 
   let activeSpaceId = 'games';
   let wsTransitionTimer = null;
@@ -252,7 +437,6 @@ document.addEventListener('DOMContentLoaded', () => {
       });
 
       input.addEventListener('keydown', (ev) => {
-        if (ev.key === 'F11' || ev.code === 'F11') return;
         ev.stopPropagation();
         if (ev.key === 'Enter') {
           ev.preventDefault();
@@ -381,22 +565,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btn) switchWorkspace(btn.dataset.target);
   });
 
-  // F11 — переключение полноэкранного режима (Tauri).
-  // Capture phase + stopPropagation ensures Slate handles F11 even when focus
-  // is inside an embedded webview/child window, and never leaks to the AI site.
-  window.addEventListener('keydown', async (e) => {
-    if (e.code === 'F11' || e.key === 'F11') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.repeat) return;
-      try {
-        await window.__TAURI__?.core?.invoke('toggle_fullscreen');
-      } catch (error) {
-        console.error('Slate: F11 fullscreen failed', error);
-      }
-    }
-  }, true);
-
   const createSpaceInput = () => {
     const existing = document.getElementById('new-space-input');
     if (existing) {
@@ -442,11 +610,6 @@ document.addEventListener('DOMContentLoaded', () => {
   btnAddSpace.addEventListener('click', createSpaceInput);
 
   // --- Живой медиаплеер SMTC, системный звук и Динамический остров ----------
-  const tauriInvoke = (cmd, args = {}) => {
-    const fn = window.__TAURI__?.core?.invoke;
-    return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve(null);
-  };
-
   let isDraggingTopVol = false;
   let mediaPollInFlight = false;
   let audioSessionsPollInFlight = false;
@@ -1317,6 +1480,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  const syncCloseBtnTooltip = (closeToTray) => {
+    if (!windowCloseBtn) return;
+    windowCloseBtn.title = closeToTray ? 'Свернуть в трей' : 'Закрыть Slate';
+  };
+
+  windowCloseBtn?.addEventListener('click', () => {
+    tauriInvoke('close_main_window').catch(() => {});
+  });
+
   (async () => {
     const settings = loadSlateSettings();
     if (typeof settings.startupGreeting === 'boolean') {
@@ -1328,12 +1500,10 @@ document.addEventListener('DOMContentLoaded', () => {
       saveSlateSettings({ startupGreeting: Boolean(enabled) });
     }
 
-    const minimizeToTray =
-      typeof settings.minimizeToTray === 'boolean' ? settings.minimizeToTray : true;
-    if (settings.minimizeToTray === undefined) {
-      saveSlateSettings({ minimizeToTray: true });
+    const appCfg = await tauriInvoke('get_app_settings').catch(() => null);
+    if (appCfg && typeof appCfg.close_to_tray === 'boolean') {
+      syncCloseBtnTooltip(appCfg.close_to_tray);
     }
-    await tauriInvoke('set_minimize_to_tray', { enabled: minimizeToTray }).catch(() => {});
   })();
 
   const openSlateModal = ({ title, maxWidth = '560px', render }) => {
@@ -1649,51 +1819,67 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const secTitle = document.createElement('div');
         secTitle.className = 'slate-section-label';
-        secTitle.textContent = 'Система';
+        secTitle.textContent = 'Система и запуск';
 
-        const autoRow = document.createElement('div');
-        autoRow.className = 'slate-check-row';
-        const autoLabel = document.createElement('label');
-        autoLabel.className = 'slate-check-label';
-        const autoCheck = document.createElement('input');
-        autoCheck.type = 'checkbox';
-        const autoText = document.createElement('span');
-        autoText.textContent = 'Запускать Slate вместе с Windows';
-        autoLabel.append(autoCheck, autoText);
-        autoRow.appendChild(autoLabel);
+        const createToggleRow = (title, desc) => {
+          const item = document.createElement('div');
+          item.className = 'slate-setting-item';
 
-        const greetRow = document.createElement('div');
-        greetRow.className = 'slate-check-row';
-        const greetLabel = document.createElement('label');
-        greetLabel.className = 'slate-check-label';
-        const greetCheck = document.createElement('input');
-        greetCheck.type = 'checkbox';
-        const greetText = document.createElement('span');
-        greetText.textContent = 'Показывать приветствие при запуске Windows';
-        greetLabel.append(greetCheck, greetText);
+          const copy = document.createElement('div');
+          copy.className = 'slate-setting-copy';
+          const titleEl = document.createElement('div');
+          titleEl.className = 'slate-setting-title';
+          titleEl.textContent = title;
+          copy.appendChild(titleEl);
+          if (desc) {
+            const descEl = document.createElement('div');
+            descEl.className = 'slate-setting-desc';
+            descEl.textContent = desc;
+            copy.appendChild(descEl);
+          }
 
-        const testToastBtn = document.createElement('button');
-        testToastBtn.className = 'slate-btn slate-btn-sm';
-        testToastBtn.textContent = 'Тест';
-        testToastBtn.title = 'Показать окно приветствия сейчас';
+          const swLabel = document.createElement('label');
+          swLabel.className = 'slate-switch';
+          const input = document.createElement('input');
+          input.type = 'checkbox';
+          const track = document.createElement('span');
+          track.className = 'slate-switch-track';
+          swLabel.append(input, track);
 
-        greetRow.append(greetLabel, testToastBtn);
+          item.append(copy, swLabel);
+          return { item, input };
+        };
 
-        const trayRow = document.createElement('div');
-        trayRow.className = 'slate-check-row';
-        const trayLabel = document.createElement('label');
-        trayLabel.className = 'slate-check-label';
-        const trayCheck = document.createElement('input');
-        trayCheck.type = 'checkbox';
-        const trayText = document.createElement('span');
-        trayText.textContent = 'Сворачивать в системный трей при закрытии';
-        trayLabel.append(trayCheck, trayText);
-        trayRow.appendChild(trayLabel);
+        const launchToggle = createToggleRow(
+          'Автоматически открывать Slate при запуске компьютера',
+          null,
+        );
+        const startMinToggle = createToggleRow(
+          'Запускать Slate в свёрнутом виде',
+          'Запускайте Slate в фоновом режиме в трее, чтобы окно не мешало.',
+        );
+        const trayToggle = createToggleRow(
+          'Сворачивать Slate в трей',
+          'Кнопка «×» сворачивает Slate в трей, не закрывая программу.',
+        );
+
+        const monitorField = document.createElement('div');
+        monitorField.className = 'slate-monitor-field';
+        const monitorLbl = document.createElement('div');
+        monitorLbl.className = 'slate-setting-title';
+        monitorLbl.textContent = 'Монитор отображения';
+        const monitorSelect = document.createElement('select');
+        monitorSelect.className = 'slate-select';
+        const primaryOpt = document.createElement('option');
+        primaryOpt.value = '';
+        primaryOpt.textContent = 'Основной монитор';
+        monitorSelect.appendChild(primaryOpt);
+        monitorField.append(monitorLbl, monitorSelect);
 
         const statusEl = document.createElement('div');
         statusEl.className = 'slate-modal-status';
 
-        sec.append(secTitle, autoRow, greetRow, trayRow);
+        sec.append(secTitle, launchToggle.item, startMinToggle.item, trayToggle.item, monitorField);
 
         const updSec = document.createElement('div');
         updSec.className = 'slate-modal-section';
@@ -1803,62 +1989,98 @@ document.addEventListener('DOMContentLoaded', () => {
           requestAnimationFrame(() => updSec.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
         }
 
-        const [autoEnabled, greetEnabled, trayEnabled] = await Promise.all([
-          tauriInvoke('get_autostart_enabled').catch(() => false),
-          tauriInvoke('get_startup_greeting_enabled').catch(() => true),
-          tauriInvoke('get_minimize_to_tray').catch(() => true),
+        const [loadedCfg, monitors] = await Promise.all([
+          tauriInvoke('get_app_settings').catch(() => null),
+          tauriInvoke('list_monitors').catch(() => []),
         ]);
-        autoCheck.checked = Boolean(autoEnabled);
-        greetCheck.checked = Boolean(greetEnabled);
-        trayCheck.checked = Boolean(trayEnabled);
 
-        trayCheck.addEventListener('change', async () => {
+        let currentCfg = {
+          launch_at_startup: Boolean(loadedCfg?.launch_at_startup),
+          start_minimized: Boolean(loadedCfg?.start_minimized),
+          close_to_tray: typeof loadedCfg?.close_to_tray === 'boolean' ? loadedCfg.close_to_tray : true,
+          target_monitor: loadedCfg?.target_monitor || null,
+          toggle_hotkey: loadedCfg?.toggle_hotkey || 'Ctrl+Alt+S',
+          minimize_on_game_launch:
+            typeof loadedCfg?.minimize_on_game_launch === 'boolean'
+              ? loadedCfg.minimize_on_game_launch
+              : true,
+        };
+
+        const syncControls = () => {
+          launchToggle.input.checked = currentCfg.launch_at_startup;
+          startMinToggle.input.checked = currentCfg.start_minimized;
+          startMinToggle.input.disabled = !currentCfg.launch_at_startup;
+          startMinToggle.item.classList.toggle('is-disabled', !currentCfg.launch_at_startup);
+          trayToggle.input.checked = currentCfg.close_to_tray;
+          monitorSelect.value = currentCfg.target_monitor || '';
+          syncCloseBtnTooltip(currentCfg.close_to_tray);
+        };
+
+        if (Array.isArray(monitors)) {
+          for (const mon of monitors) {
+            const opt = document.createElement('option');
+            opt.value = mon.id;
+            opt.textContent = `${mon.name} — ${mon.resolution}${mon.is_primary ? ' (основной)' : ''}`;
+            monitorSelect.appendChild(opt);
+          }
+          monitorField.hidden = monitors.length <= 1 && !currentCfg.target_monitor;
+        } else {
+          monitorField.hidden = true;
+        }
+
+        syncControls();
+
+        const persistCfg = async (patch, successMessage) => {
+          const prevCfg = { ...currentCfg };
+          const nextCfg = { ...currentCfg, ...patch };
           statusEl.textContent = '';
           try {
-            const next = await tauriInvoke('set_minimize_to_tray', { enabled: trayCheck.checked });
-            trayCheck.checked = Boolean(next);
-            saveSlateSettings({ minimizeToTray: Boolean(next) });
-            statusEl.textContent = next
-              ? 'Закрытие сворачивает Slate в трей'
-              : 'Закрытие полностью завершает Slate';
+            const saved = await tauriInvoke('update_app_settings', { settings: nextCfg });
+            currentCfg = saved || nextCfg;
+            syncControls();
+            statusEl.textContent = successMessage;
           } catch (err) {
-            trayCheck.checked = !trayCheck.checked;
+            currentCfg = prevCfg;
+            syncControls();
             statusEl.textContent = `Ошибка: ${err}`;
           }
+        };
+
+        launchToggle.input.addEventListener('change', () => {
+          const enabled = launchToggle.input.checked;
+          persistCfg(
+            {
+              launch_at_startup: enabled,
+              start_minimized: enabled ? currentCfg.start_minimized : false,
+            },
+            enabled ? 'Автозапуск Slate включён' : 'Автозапуск Slate выключен',
+          );
         });
 
-        autoCheck.addEventListener('change', async () => {
-          statusEl.textContent = '';
-          try {
-            const next = await tauriInvoke('set_autostart_enabled', { enabled: autoCheck.checked });
-            autoCheck.checked = Boolean(next);
-            statusEl.textContent = next
-              ? 'Автозапуск с Windows включён'
-              : 'Автозапуск с Windows отключён';
-          } catch (err) {
-            autoCheck.checked = !autoCheck.checked;
-            statusEl.textContent = `Ошибка: ${err}`;
-          }
+        startMinToggle.input.addEventListener('change', () => {
+          const enabled = startMinToggle.input.checked;
+          persistCfg(
+            { start_minimized: enabled },
+            enabled ? 'Запуск в свёрнутом виде включён' : 'Slate будет открываться сразу на экране',
+          );
         });
 
-        greetCheck.addEventListener('change', async () => {
-          statusEl.textContent = '';
-          try {
-            await tauriInvoke('set_startup_greeting_enabled', { enabled: greetCheck.checked });
-            saveSlateSettings({ startupGreeting: greetCheck.checked });
-            statusEl.textContent = greetCheck.checked
-              ? 'Приветствие при автозапуске включено'
-              : 'Приветствие при автозапуске отключено';
-          } catch (err) {
-            greetCheck.checked = !greetCheck.checked;
-            statusEl.textContent = `Ошибка: ${err}`;
-          }
+        trayToggle.input.addEventListener('change', () => {
+          const enabled = trayToggle.input.checked;
+          persistCfg(
+            { close_to_tray: enabled },
+            enabled
+              ? 'Кнопка «×» сворачивает Slate в трей'
+              : 'Кнопка «×» полностью закрывает Slate',
+          );
         });
 
-        testToastBtn.addEventListener('click', () => {
-          tauriInvoke('show_startup_toast').catch((err) => {
-            statusEl.textContent = `Ошибка показа: ${err}`;
-          });
+        monitorSelect.addEventListener('change', () => {
+          const target = monitorSelect.value || null;
+          persistCfg(
+            { target_monitor: target },
+            target ? 'Монитор отображения обновлён' : 'Выбран основной монитор',
+          );
         });
       },
     });
@@ -2183,184 +2405,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // --- Индивидуальные обои и акцентный цвет под каждую вкладку ---------
-  const ACCENT_PRESETS = [
-    { name: 'Индиго', hex: '#6366f1' },
-    { name: 'Кибер-циан', hex: '#06b6d4' },
-    { name: 'Изумруд', hex: '#10b981' },
-    { name: 'Янтарь', hex: '#f59e0b' },
-    { name: 'Роза', hex: '#f43f5e' },
-    { name: 'Фиолет', hex: '#a855f7' },
-    { name: 'Малина', hex: '#ec4899' },
-    { name: 'Сталь', hex: '#64748b' },
-  ];
-
-  const GRADIENT_PRESETS = [
-    {
-      id: 'slate',
-      name: 'Ночной сланец',
-      css: 'radial-gradient(ellipse 80% 50% at 50% -10%, rgba(99, 102, 241, 0.26), transparent 65%), linear-gradient(160deg, #13192c 0%, #0b0d12 100%)',
-    },
-    {
-      id: 'cosmos',
-      name: 'Глубокий космос',
-      css: 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.22), transparent 52%), radial-gradient(circle at 82% 76%, rgba(139, 92, 246, 0.22), transparent 55%), linear-gradient(160deg, #0b1120 0%, #070910 100%)',
-    },
-    {
-      id: 'neon-forest',
-      name: 'Неон-лес',
-      css: 'radial-gradient(circle at 24% 20%, rgba(16, 185, 129, 0.24), transparent 56%), linear-gradient(165deg, #0b1b16 0%, #070c0a 100%)',
-    },
-    {
-      id: 'cyber-sunset',
-      name: 'Кибер-закат',
-      css: 'radial-gradient(circle at 75% 18%, rgba(244, 63, 94, 0.24), transparent 54%), radial-gradient(circle at 22% 82%, rgba(245, 158, 11, 0.18), transparent 55%), linear-gradient(160deg, #1c101a 0%, #0b0d12 100%)',
-    },
-    {
-      id: 'graphite-ice',
-      name: 'Графитовый лёд',
-      css: 'radial-gradient(circle at 50% 0%, rgba(100, 116, 139, 0.28), transparent 62%), linear-gradient(180deg, #151b26 0%, #0a0c10 100%)',
-    },
-    {
-      id: 'dark-amethyst',
-      name: 'Тёмный аметист',
-      css: 'radial-gradient(circle at 72% 24%, rgba(168, 85, 247, 0.26), transparent 58%), linear-gradient(160deg, #191029 0%, #0b0a12 100%)',
-    },
-  ];
-
-  const wallpaperLayerA = document.getElementById('workspace-wallpaper-layer');
-  const wallpaperLayerB = document.getElementById('workspace-wallpaper-layer-b');
-  const wallpaperDimEl = document.getElementById('workspace-wallpaper-dim');
-  const wpLayers = [wallpaperLayerA, wallpaperLayerB].filter(Boolean);
-  let activeWpSlot = 0;
-  let currentBgKey = '';
-  const wallpaperCache = new Map();
-
-  function loadAllSpaceThemes() {
-    try {
-      const raw = localStorage.getItem(SPACE_THEMES_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function saveAllSpaceThemes(all) {
-    try {
-      localStorage.setItem(SPACE_THEMES_KEY, JSON.stringify(all));
-    } catch {
-      // ignore storage failure
-    }
-  }
-
-  function getSpaceTheme(spaceId) {
-    const all = loadAllSpaceThemes();
-    const raw = all[spaceId];
-    const hex = typeof raw?.accent === 'string' && /^#[0-9a-f]{6}$/i.test(raw.accent)
-      ? raw.accent
-      : '#6366f1';
-    const bgType =
-      raw?.bgType === 'gradient' || raw?.bgType === 'image' ? raw.bgType : 'default';
-    const gradientId = GRADIENT_PRESETS.some((g) => g.id === raw?.gradientId)
-      ? raw.gradientId
-      : 'slate';
-    const dim = Number.isFinite(Number(raw?.dim)) ? Math.max(0, Math.min(85, Number(raw.dim))) : 45;
-    const blur = Number.isFinite(Number(raw?.blur)) ? Math.max(0, Math.min(24, Number(raw.blur))) : 4;
-    return { accent: hex, bgType, gradientId, dim, blur, hasImage: Boolean(raw?.hasImage) };
-  }
-
-  function setSpaceTheme(spaceId, nextTheme) {
-    const all = loadAllSpaceThemes();
-    all[spaceId] = nextTheme;
-    saveAllSpaceThemes(all);
-  }
-
-  function hexToRgbTuple(hex) {
-    const clean = hex.replace('#', '');
-    const r = parseInt(clean.slice(0, 2), 16) || 99;
-    const g = parseInt(clean.slice(2, 4), 16) || 102;
-    const b = parseInt(clean.slice(4, 6), 16) || 241;
-    return `${r}, ${g}, ${b}`;
-  }
-
-  async function applySpaceTheme(spaceId) {
-    const theme = getSpaceTheme(spaceId);
-    const rgb = hexToRgbTuple(theme.accent);
-    const rootStyle = document.documentElement.style;
-    rootStyle.setProperty('--accent', theme.accent);
-    rootStyle.setProperty('--accent-rgb', rgb);
-    rootStyle.setProperty('--accent-soft', `rgba(${rgb}, 0.22)`);
-    rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
-
-    if (wpLayers.length === 0 || !wallpaperDimEl) return;
-
-    const fadeToDefault = () => {
-      currentBgKey = '';
-      wpLayers.forEach((layer) => {
-        layer.style.opacity = '0';
-      });
-      wallpaperDimEl.style.background = 'rgba(8, 10, 16, 0)';
-    };
-
-    const showCrossfade = (bgImageCss, bgKey) => {
-      wallpaperDimEl.style.background = `rgba(8, 10, 16, ${(theme.dim / 100).toFixed(2)})`;
-
-      if (bgKey === currentBgKey || wpLayers.length === 1) {
-        const cur = wpLayers[activeWpSlot];
-        if (cur.style.backgroundImage !== bgImageCss) cur.style.backgroundImage = bgImageCss;
-        cur.style.filter = `blur(${theme.blur}px)`;
-        cur.style.opacity = '1';
-        currentBgKey = bgKey;
-        return;
-      }
-
-      const prevSlot = activeWpSlot;
-      const nextSlot = 1 - activeWpSlot;
-      const nextLayer = wpLayers[nextSlot];
-      const prevLayer = wpLayers[prevSlot];
-
-      nextLayer.style.transition = 'none';
-      nextLayer.style.opacity = '0';
-      nextLayer.style.backgroundImage = bgImageCss;
-      nextLayer.style.filter = `blur(${theme.blur}px)`;
-      void nextLayer.offsetWidth;
-      nextLayer.style.transition = '';
-
-      nextLayer.style.opacity = '1';
-      prevLayer.style.opacity = '0';
-
-      activeWpSlot = nextSlot;
-      currentBgKey = bgKey;
-    };
-
-    if (theme.bgType === 'default') {
-      fadeToDefault();
-      return;
-    }
-
-    if (theme.bgType === 'gradient') {
-      const preset = GRADIENT_PRESETS.find((g) => g.id === theme.gradientId) || GRADIENT_PRESETS[0];
-      showCrossfade(preset.css, `grad:${preset.id}`);
-      return;
-    }
-
-    // Image background
-    let dataUrl = wallpaperCache.get(spaceId);
-    if (dataUrl === undefined) {
-      dataUrl = (await tauriInvoke('load_space_wallpaper', { spaceId }).catch(() => null)) || '';
-      wallpaperCache.set(spaceId, dataUrl);
-    }
-
-    if (spaceId !== activeSpaceId) return;
-
-    if (!dataUrl) {
-      fadeToDefault();
-      return;
-    }
-
-    showCrossfade(`url("${dataUrl}")`, `img:${spaceId}:${dataUrl.length}`);
-  }
-
   themeBtn?.addEventListener('click', () => {
     const targetSpace = activeSpaceId || 'games';
     const dockBtn = dockNav.querySelector(`.dock-btn[data-target="${targetSpace}"]`);

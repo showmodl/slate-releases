@@ -32,6 +32,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const mixerMasterSlider = document.getElementById('mixer-master-slider');
   const mixerMasterPctEl = document.getElementById('mixer-master-pct');
   const mixerAppsListEl = document.getElementById('mixer-apps-list');
+  const mixerHiddenSectionEl = document.getElementById('mixer-hidden-section');
+  const mixerHiddenToggleBtn = document.getElementById('mixer-hidden-toggle');
+  const mixerHiddenLabelEl = document.getElementById('mixer-hidden-label');
+  const mixerHiddenListEl = document.getElementById('mixer-hidden-list');
   const musicPlayerEl = document.getElementById('music-player');
   const audioDevBtn = document.getElementById('btn-audio-device');
   const islandBtn = document.getElementById('btn-island');
@@ -621,17 +625,166 @@ document.addEventListener('DOMContentLoaded', () => {
   let autoSelectedProcess = null;
   let pinnedAudioProcess = null;
   let lastTopMediaState = null;
+  let lastMediaSessions = [];
   let lastAudioMixerState = null;
+  let hiddenAudioApps = [];
+  let hiddenAudioAppsSet = new Set();
+  let isTopHiddenExpanded = false;
+  let isPointerInTopMixer = false;
+  let frozenTopMixerOrder = null;
+  let topUnfreezeTimer = null;
   let activeModalClose = null;
   const mixerRowMap = new Map();
   const topDropsMap = new Map();
   const lastAudibleAt = new Map();
   const prevAudibleSet = new Set();
   const userSilencedApps = new Set();
+  const userPausedApps = new Map();
 
   const AUDIBLE_HOLD_MS = 6000;
+  const PAUSE_GRACE_MS = 1800;
+  const UNFREEZE_DELAY_MS = 320;
   const MIXER_ANIM_MS = 220;
   const DROP_LEAVE_MS = 260;
+  const PILL_ORDER_KEY = 'slate_audio_pill_order';
+  const PILL_DRAG_THRESHOLD_PX = 5;
+
+  const normalizeAudioKey = (raw) => {
+    const trimmed = String(raw || '').trim().replace(/^["']+|["']+$/g, '');
+    if (!trimmed) return '';
+    const base = trimmed.split(/[\\/]/).pop() || trimmed;
+    return base.trim().toLowerCase().replace(/\.exe$/i, '').trim();
+  };
+  const isAudioAppHidden = (sessionOrApp, hiddenSet = hiddenAudioAppsSet) => {
+    if (!sessionOrApp || !hiddenSet || hiddenSet.size === 0) return false;
+    if (typeof sessionOrApp === 'string') {
+      const k = normalizeAudioKey(sessionOrApp);
+      return Boolean(k && hiddenSet.has(k));
+    }
+    const candidates = [
+      sessionOrApp.processName,
+      sessionOrApp.process_name,
+      sessionOrApp.appKey,
+      sessionOrApp.app_key,
+      sessionOrApp.displayName,
+      sessionOrApp.name,
+      sessionOrApp.id,
+    ];
+    for (const c of candidates) {
+      const k = normalizeAudioKey(c);
+      if (k && hiddenSet.has(k)) return true;
+    }
+    return false;
+  };
+  const isHiddenAudioApp = (sessionOrApp) => isAudioAppHidden(sessionOrApp, hiddenAudioAppsSet);
+  const stemAudioKey = (name) => normalizeAudioKey(name);
+
+  const loadPillOrder = () => {
+    try {
+      const raw = localStorage.getItem(PILL_ORDER_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const seen = new Set();
+      const out = [];
+      for (const item of parsed) {
+        const k = normalizeAudioKey(item);
+        if (k && !seen.has(k)) {
+          seen.add(k);
+          out.push(k);
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  };
+
+  let pillOrder = loadPillOrder();
+  let pillDragState = null;
+  let suppressPillClickUntil = 0;
+
+  const savePillOrder = () => {
+    try {
+      localStorage.setItem(PILL_ORDER_KEY, JSON.stringify(pillOrder));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const orderActiveSources = (sources) => {
+    let changed = false;
+    for (const s of sources) {
+      const k = normalizeAudioKey(s.processName);
+      if (k && !pillOrder.includes(k)) {
+        pillOrder.push(k);
+        changed = true;
+      }
+    }
+    if (changed) savePillOrder();
+    return [...sources].sort((a, b) => {
+      const ia = pillOrder.indexOf(normalizeAudioKey(a.processName));
+      const ib = pillOrder.indexOf(normalizeAudioKey(b.processName));
+      return (ia === -1 ? Number.MAX_SAFE_INTEGER : ia) - (ib === -1 ? Number.MAX_SAFE_INTEGER : ib);
+    });
+  };
+
+  const createEyeOffSvg = () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const p1 = document.createElementNS(ns, 'path');
+    p1.setAttribute('d', 'M10.7 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.3');
+    const p2 = document.createElementNS(ns, 'path');
+    p2.setAttribute('d', 'M6.6 6.6A17.7 17.7 0 0 0 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6');
+    const p3 = document.createElementNS(ns, 'path');
+    p3.setAttribute('d', 'M9.9 9.9a3 3 0 0 0 4.2 4.2');
+    const ln = document.createElementNS(ns, 'line');
+    ln.setAttribute('x1', '2');
+    ln.setAttribute('y1', '2');
+    ln.setAttribute('x2', '22');
+    ln.setAttribute('y2', '22');
+    svg.append(p1, p2, p3, ln);
+    return svg;
+  };
+
+  const formatHiddenAppLabel = (key) => normalizeAudioKey(key) || String(key || '').trim();
+
+  const findGsmtcForSession = (session) => {
+    if (!session) return null;
+    if (session.hasMediaSession && session.mediaSessionId) {
+      const exact = lastMediaSessions.find((m) => m.sessionId === session.mediaSessionId);
+      if (exact) return exact;
+      return {
+        sessionId: session.mediaSessionId,
+        appKey: session.processName,
+        isPlaying: Boolean(session.mediaIsPlaying),
+        playbackStatus: session.mediaIsPlaying ? 'playing' : 'paused',
+        title: session.mediaTitle || '',
+        artist: session.mediaArtist || '',
+      };
+    }
+    const targetStem = stemAudioKey(session.processName);
+    if (!targetStem) return null;
+    return lastMediaSessions.find((m) => {
+      if (isAudioAppHidden(m)) return false;
+      const msStem = stemAudioKey(m.appKey);
+      return msStem === targetStem || normalizeAudioKey(m.appKey) === normalizeAudioKey(session.processName);
+    }) || null;
+  };
+
+  const getVisibleSessions = (sessions) => {
+    const list = Array.isArray(sessions) ? sessions : [];
+    return list.filter((s) => !isAudioAppHidden(s));
+  };
 
   const createTrailingThrottle = (fn, delayMs = 45) => {
     let timer = null;
@@ -685,11 +838,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const computeAutoActiveSources = (sessions) => {
     const now = Date.now();
-    const list = Array.isArray(sessions) ? sessions : [];
+    const list = getVisibleSessions(sessions);
     const present = new Set();
+    const presentStems = new Set();
+
+    for (const ms of lastMediaSessions) {
+      if (!isAudioAppHidden(ms)) {
+        presentStems.add(stemAudioKey(ms.appKey));
+      }
+    }
 
     for (const s of list) {
       present.add(s.processName);
+      presentStems.add(stemAudioKey(s.processName));
+      const matchedMs = findGsmtcForSession(s);
+      const isPlayingNow = Boolean(s.mediaIsPlaying || matchedMs?.isPlaying);
+      const pausedAt = userPausedApps.get(s.processName);
+      if (pausedAt != null && isPlayingNow && now - pausedAt > PAUSE_GRACE_MS) {
+        userPausedApps.delete(s.processName);
+      }
+
       if (s.isAudible) {
         lastAudibleAt.set(s.processName, now);
         if (!prevAudibleSet.has(s.processName) && topAudioMode === 'auto' && !isDraggingTopVol) {
@@ -708,20 +876,28 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const proc of Array.from(userSilencedApps)) {
       if (!present.has(proc)) userSilencedApps.delete(proc);
     }
+    for (const proc of Array.from(userPausedApps.keys())) {
+      if (!present.has(proc) && !presentStems.has(stemAudioKey(proc))) {
+        userPausedApps.delete(proc);
+      }
+    }
     for (const proc of Array.from(lastAudibleAt.keys())) {
       if (!present.has(proc)) lastAudibleAt.delete(proc);
     }
 
-    return list.filter((s) => {
+    const filtered = list.filter((s) => {
       if (s.isAudible) return true;
+      if (s.isStateActive) return true;
       const lastTs = lastAudibleAt.get(s.processName) || 0;
       if (now - lastTs <= AUDIBLE_HOLD_MS) return true;
+      if (userPausedApps.has(s.processName)) return true;
       return userSilencedApps.has(s.processName);
     });
+    return orderActiveSources(filtered);
   };
 
   const getActiveTopTarget = () => {
-    const sessions = Array.isArray(lastAudioMixerState?.sessions) ? lastAudioMixerState.sessions : [];
+    const sessions = getVisibleSessions(lastAudioMixerState?.sessions);
     if (topAudioMode === 'system') {
       const mVol = Number(lastAudioMixerState?.masterVolume ?? lastTopMediaState?.systemVolume ?? 50);
       const mMuted = Boolean(lastAudioMixerState ? lastAudioMixerState.masterMuted : lastTopMediaState?.systemMuted);
@@ -735,7 +911,7 @@ document.addEventListener('DOMContentLoaded', () => {
       };
     }
 
-    if (topAudioMode === 'pinned' && pinnedAudioProcess) {
+    if (topAudioMode === 'pinned' && pinnedAudioProcess && !isHiddenAudioApp(pinnedAudioProcess)) {
       const hit = sessions.find((s) => s.processName === pinnedAudioProcess);
       if (hit) {
         return {
@@ -778,15 +954,72 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   };
 
+  const commitVisiblePillOrderFromDom = () => {
+    if (!topSourcesEl) return;
+    const pills = Array.from(
+      topSourcesEl.querySelectorAll('.top-source-drop:not(.is-more):not(.is-leaving)'),
+    );
+    const visibleKeys = pills.map((n) => n.dataset.normKey).filter(Boolean);
+    if (visibleKeys.length === 0) return;
+    for (const k of visibleKeys) {
+      if (!pillOrder.includes(k)) pillOrder.push(k);
+    }
+    const slots = visibleKeys
+      .map((k) => pillOrder.indexOf(k))
+      .sort((a, b) => a - b);
+    slots.forEach((slotIdx, i) => {
+      pillOrder[slotIdx] = visibleKeys[i];
+    });
+    savePillOrder();
+  };
+
+  const animateSiblingReorder = (pills, oldLefts, draggedEl) => {
+    const moved = [];
+    for (const p of pills) {
+      if (p === draggedEl) continue;
+      const oldLeft = oldLefts.get(p);
+      if (oldLeft == null) continue;
+      const dx = oldLeft - p.getBoundingClientRect().left;
+      if (Math.abs(dx) > 0.5) {
+        p.style.transition = 'none';
+        p.style.transform = `translateX(${dx}px)`;
+        moved.push(p);
+      }
+    }
+    if (moved.length > 0) {
+      void topSourcesEl?.offsetWidth;
+      for (const p of moved) {
+        p.style.transition = '';
+        p.style.transform = '';
+      }
+    }
+  };
+
   const createAppDropEntry = (item) => {
     const el = document.createElement('button');
     el.type = 'button';
     el.className = `top-source-drop is-entering${item.isMore ? ' is-more' : ''}`;
     el.dataset.dropKey = item.key;
 
+    const normKey = item.isMore ? '' : normalizeAudioKey(item.key);
+    if (normKey) el.dataset.normKey = normKey;
+
     let imgEl = null;
     let letterEl = null;
     let dotEl = null;
+
+    const entry = {
+      key: item.key,
+      normKey,
+      isMore: Boolean(item.isMore),
+      session: item.session || null,
+      el,
+      imgEl: null,
+      letterEl: null,
+      dotEl: null,
+      iconUrl: null,
+      removeTimer: null,
+    };
 
     if (item.isMore) {
       el.textContent = `+${item.overflowCount}`;
@@ -809,23 +1042,108 @@ document.addEventListener('DOMContentLoaded', () => {
       dotEl.className = 'top-source-drop-dot';
 
       el.append(imgEl, letterEl, dotEl);
+      entry.imgEl = imgEl;
+      entry.letterEl = letterEl;
+      entry.dotEl = dotEl;
 
       el.addEventListener('click', () => {
-        autoSelectedProcess = item.session.processName;
+        if (Date.now() < suppressPillClickUntil) return;
+        if (!entry.session) return;
+        autoSelectedProcess = entry.session.processName;
         syncTopIslandAudioUi();
+      });
+
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || !topSourcesEl) return;
+        if (pillDragState) return;
+        pillDragState = {
+          pointerId: e.pointerId,
+          el,
+          normKey: entry.normKey,
+          startX: e.clientX,
+          startY: e.clientY,
+          dragging: false,
+        };
+
+        const onMove = (ev) => {
+          if (!pillDragState || ev.pointerId !== pillDragState.pointerId) return;
+          if (!pillDragState.dragging) {
+            if (Math.hypot(ev.clientX - pillDragState.startX, ev.clientY - pillDragState.startY) < PILL_DRAG_THRESHOLD_PX) {
+              return;
+            }
+            pillDragState.dragging = true;
+            el.classList.add('is-dragging');
+            topSourcesEl.classList.add('is-reordering');
+          }
+
+          const pills = Array.from(
+            topSourcesEl.querySelectorAll('.top-source-drop:not(.is-more):not(.is-leaving)'),
+          );
+          if (pills.length >= 2) {
+            const curIdx = pills.indexOf(el);
+            if (curIdx !== -1) {
+              let swapTargetIdx = -1;
+              if (curIdx > 0) {
+                const prevRect = pills[curIdx - 1].getBoundingClientRect();
+                if (ev.clientX < prevRect.left + prevRect.width / 2) {
+                  swapTargetIdx = curIdx - 1;
+                }
+              }
+              if (swapTargetIdx === -1 && curIdx < pills.length - 1) {
+                const nextRect = pills[curIdx + 1].getBoundingClientRect();
+                if (ev.clientX > nextRect.left + nextRect.width / 2) {
+                  swapTargetIdx = curIdx + 1;
+                }
+              }
+              if (swapTargetIdx !== -1) {
+                const oldLefts = new Map(pills.map((p) => [p, p.getBoundingClientRect().left]));
+                if (swapTargetIdx < curIdx) {
+                  topSourcesEl.insertBefore(el, pills[swapTargetIdx]);
+                } else {
+                  const afterRef = pills[swapTargetIdx].nextSibling;
+                  topSourcesEl.insertBefore(el, afterRef || null);
+                }
+                const updatedPills = Array.from(
+                  topSourcesEl.querySelectorAll('.top-source-drop:not(.is-more):not(.is-leaving)'),
+                );
+                animateSiblingReorder(updatedPills, oldLefts, el);
+                commitVisiblePillOrderFromDom();
+              }
+            }
+          }
+
+          const baseRect = el.getBoundingClientRect();
+          const prevTx = Number(el.dataset.dragTx || 0);
+          const unshiftedCenter = baseRect.left - prevTx + baseRect.width / 2;
+          const clampedOffset = Math.max(-12, Math.min(12, ev.clientX - unshiftedCenter));
+          el.dataset.dragTx = String(clampedOffset);
+          el.style.transform = `translateX(${clampedOffset}px) scale(1.08)`;
+        };
+
+        const onEnd = (ev) => {
+          if (!pillDragState || ev.pointerId !== pillDragState.pointerId) return;
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onEnd);
+          window.removeEventListener('pointercancel', onEnd);
+          const wasDragging = pillDragState.dragging;
+          el.classList.remove('is-dragging');
+          el.style.transform = '';
+          delete el.dataset.dragTx;
+          topSourcesEl.classList.remove('is-reordering');
+          pillDragState = null;
+          if (wasDragging) {
+            suppressPillClickUntil = Date.now() + 150;
+            commitVisiblePillOrderFromDom();
+            syncTopIslandAudioUi();
+          }
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
       });
     }
 
-    const entry = {
-      key: item.key,
-      isMore: Boolean(item.isMore),
-      el,
-      imgEl,
-      letterEl,
-      dotEl,
-      iconUrl: null,
-      removeTimer: null,
-    };
     return entry;
   };
 
@@ -835,12 +1153,17 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const s = item.session;
+    entry.session = s;
     const isSelected = selectedTarget.isApp && selectedTarget.processName === s.processName;
     const isSilenced = s.muted || s.volume === 0 || userSilencedApps.has(s.processName);
+    const isPaused = userPausedApps.has(s.processName) && !isSilenced;
+    const isCallActive = Boolean(s.isStateActive) && !s.isAudible && !isSilenced && !isPaused;
     entry.el.classList.toggle('is-selected', isSelected);
     entry.el.classList.toggle('is-silenced', isSilenced);
-    entry.el.title = `${s.displayName} · ${s.volume}%`;
+    entry.el.classList.toggle('is-paused', isPaused);
+    entry.el.title = `${s.displayName} · ${s.volume}%${isPaused ? ' (на паузе)' : isCallActive ? ' (звонок/активен)' : ''}`;
     entry.dotEl?.classList.toggle('is-audible', Boolean(s.isAudible));
+    entry.dotEl?.classList.toggle('is-state-active', isCallActive);
 
     const firstChar = (String(s.displayName || s.processName || '?').trim()[0] || '?').toUpperCase();
     if (entry.letterEl) entry.letterEl.textContent = firstChar;
@@ -877,6 +1200,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const renderTopAutoSourceChips = (activeSources, selectedTarget) => {
     if (!topSourcesEl) return;
+
+    if (pillDragState?.dragging) {
+      for (const session of activeSources) {
+        const entry = topDropsMap.get(session.processName);
+        if (entry) {
+          updateAppDropEntry(entry, { key: session.processName, isMore: false, session }, selectedTarget);
+        }
+      }
+      return;
+    }
+
     if (topAudioMode !== 'auto' || activeSources.length === 0) {
       for (const [key, entry] of topDropsMap.entries()) {
         scheduleDropRemoval(key, entry);
@@ -905,6 +1239,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const enteringNodes = [];
+    const activeChildren = Array.from(topSourcesEl.children).filter(
+      (n) => !n.classList.contains('is-leaving'),
+    );
     desired.forEach((item, idx) => {
       let entry = topDropsMap.get(item.key);
       let isNew = false;
@@ -920,9 +1257,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       updateAppDropEntry(entry, item, selectedTarget);
 
-      const atSlot = topSourcesEl.children[idx];
+      const atSlot = activeChildren[idx];
       if (atSlot !== entry.el) {
         topSourcesEl.insertBefore(entry.el, atSlot || null);
+        activeChildren.splice(idx, 0, entry.el);
       }
       if (isNew) enteringNodes.push(entry.el);
     });
@@ -936,11 +1274,86 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  const resolveTopMediaBinding = (target = getActiveTopTarget()) => {
+    const visibleSessions = getVisibleSessions(lastAudioMixerState?.sessions);
+    if (target.isApp && target.processName) {
+      const hit = visibleSessions.find((s) => s.processName === target.processName);
+      const ms = findGsmtcForSession(hit);
+      if (ms && (ms.sessionId || ms.appKey)) {
+        return {
+          boundProc: hit.processName,
+          sessionId: ms.sessionId || null,
+          appKey: hit.processName || ms.appKey || null,
+          title: ms.title || hit.mediaTitle || '',
+          artist: ms.artist || hit.mediaArtist || '',
+          isPlaying: Boolean(ms.isPlaying),
+          hasSession: true,
+        };
+      }
+    }
+
+    const visibleMs = lastMediaSessions.filter((m) => !isAudioAppHidden(m));
+    const bestMs =
+      visibleMs.find((m) => m.isPlaying) ||
+      visibleMs.find((m) => Boolean(m.title)) ||
+      visibleMs[0] ||
+      null;
+    if (bestMs) {
+      return {
+        boundProc: bestMs.appKey || null,
+        sessionId: bestMs.sessionId || null,
+        appKey: bestMs.appKey || null,
+        title: bestMs.title || '',
+        artist: bestMs.artist || '',
+        isPlaying: Boolean(bestMs.isPlaying),
+        hasSession: true,
+      };
+    }
+
+    const state = lastTopMediaState;
+    const stateHidden = state?.activeMediaProcess && isAudioAppHidden(state.activeMediaProcess);
+    if (state && state.hasSession && !stateHidden) {
+      return {
+        boundProc: state.activeMediaProcess || null,
+        sessionId: null,
+        appKey: state.activeMediaProcess || null,
+        title: state.title || '',
+        artist: state.artist || '',
+        isPlaying: Boolean(state.isPlaying),
+        hasSession: true,
+      };
+    }
+
+    return {
+      boundProc: null,
+      sessionId: null,
+      appKey: null,
+      title: '',
+      artist: '',
+      isPlaying: false,
+      hasSession: false,
+    };
+  };
+
+  const syncTopTrackDisplay = (target = getActiveTopTarget()) => {
+    const binding = resolveTopMediaBinding(target);
+    const outputDev = lastTopMediaState?.outputDevice || 'Windows Media';
+    playBtn?.classList.toggle('is-playing', Boolean(binding.isPlaying));
+    if (binding.hasSession && binding.title) {
+      trackTitleEl.textContent = binding.title;
+      trackArtistEl.textContent = binding.artist || outputDev;
+    } else {
+      trackTitleEl.textContent = 'Нет активного трека';
+      trackArtistEl.textContent = outputDev;
+    }
+  };
+
   const syncTopIslandAudioUi = () => {
-    const sessions = Array.isArray(lastAudioMixerState?.sessions) ? lastAudioMixerState.sessions : [];
+    const sessions = getVisibleSessions(lastAudioMixerState?.sessions);
     const activeSources = computeAutoActiveSources(sessions);
     const target = getActiveTopTarget();
     renderTopAutoSourceChips(activeSources, target);
+    syncTopTrackDisplay(target);
 
     const vol = Math.max(0, Math.min(100, Number(target.volume) || 0));
     if (topVolSlider && !isDraggingTopVol) {
@@ -954,16 +1367,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const applyMediaState = (state) => {
     if (!state || typeof state !== 'object') return;
     lastTopMediaState = state;
-    const playing = Boolean(state.isPlaying);
-    playBtn?.classList.toggle('is-playing', playing);
-
-    if (state.hasSession && state.title) {
-      trackTitleEl.textContent = state.title;
-      trackArtistEl.textContent = state.artist || state.outputDevice || 'Windows Media';
-    } else {
-      trackTitleEl.textContent = 'Нет активного трека';
-      trackArtistEl.textContent = state.outputDevice || 'Windows Media';
-    }
 
     if (audioDevBtn) {
       audioDevBtn.textContent = shortenDeviceName(state.outputDevice);
@@ -979,7 +1382,13 @@ document.addEventListener('DOMContentLoaded', () => {
     mediaPollInFlight = true;
     try {
       const targetProcess = topAudioMode === 'pinned' ? pinnedAudioProcess : null;
-      const state = await tauriInvoke('get_media_state', { targetProcess });
+      const [state, sessions] = await Promise.all([
+        tauriInvoke('get_media_state', { targetProcess }),
+        tauriInvoke('get_media_sessions').catch(() => null),
+      ]);
+      if (Array.isArray(sessions)) {
+        lastMediaSessions = sessions;
+      }
       applyMediaState(state);
     } catch {
       // ignore transient error
@@ -1005,10 +1414,37 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  const markPausedToggle = (procName, wasPlaying) => {
+    if (!procName) return;
+    if (wasPlaying) {
+      userPausedApps.set(procName, Date.now());
+      lastAudibleAt.set(procName, Date.now());
+    } else {
+      userPausedApps.delete(procName);
+    }
+  };
+
   const triggerMedia = async (action) => {
     try {
-      await tauriInvoke('media_control', { action });
-      setTimeout(refreshTopMedia, 140);
+      const binding = resolveTopMediaBinding();
+      const targetAction = action === 'prev' ? 'previous' : action;
+      if (action === 'play_pause' && binding.boundProc) {
+        markPausedToggle(binding.boundProc, binding.isPlaying);
+        syncTopIslandAudioUi();
+      }
+      if (binding.sessionId || binding.appKey) {
+        await tauriInvoke('media_control_target', {
+          sessionId: binding.sessionId,
+          appKey: binding.appKey,
+          action: targetAction,
+        });
+      } else {
+        await tauriInvoke('media_control', { action });
+      }
+      setTimeout(() => {
+        refreshTopMedia();
+        pollTopAudioSessions();
+      }, 140);
     } catch {
       // ignore
     }
@@ -1093,12 +1529,62 @@ document.addEventListener('DOMContentLoaded', () => {
   const positionAudioMixer = () => {
     if (!audioMixerEl || !musicPlayerEl) return;
     const barRect = musicPlayerEl.getBoundingClientRect();
-    const popWidth = 332;
+    const popWidth = 368;
     const desiredLeft = barRect.right - popWidth + 10;
     const left = Math.max(12, Math.min(desiredLeft, window.innerWidth - popWidth - 12));
     const top = Math.round(barRect.bottom + 8);
     audioMixerEl.style.left = `${Math.round(left)}px`;
     audioMixerEl.style.top = `${top}px`;
+  };
+
+  const applyHiddenAudioApps = (list) => {
+    const seen = new Set();
+    const normalized = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      const k = normalizeAudioKey(raw);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        normalized.push(k);
+      }
+    }
+    hiddenAudioApps = normalized;
+    hiddenAudioAppsSet = seen;
+    for (const proc of Array.from(userPausedApps.keys())) {
+      if (isAudioAppHidden(proc)) userPausedApps.delete(proc);
+    }
+    for (const proc of Array.from(userSilencedApps)) {
+      if (isAudioAppHidden(proc)) userSilencedApps.delete(proc);
+    }
+    for (const proc of Array.from(lastAudibleAt.keys())) {
+      if (isAudioAppHidden(proc)) lastAudibleAt.delete(proc);
+    }
+    for (const proc of Array.from(prevAudibleSet)) {
+      if (isAudioAppHidden(proc)) prevAudibleSet.delete(proc);
+    }
+    if (Array.isArray(frozenTopMixerOrder)) {
+      frozenTopMixerOrder = frozenTopMixerOrder.filter((p) => !isAudioAppHidden(p));
+    }
+    for (const [proc, entry] of Array.from(mixerRowMap.entries())) {
+      if (isAudioAppHidden(proc)) {
+        entry?.row?.remove?.();
+        mixerRowMap.delete(proc);
+      }
+    }
+    if (autoSelectedProcess && isAudioAppHidden(autoSelectedProcess)) {
+      autoSelectedProcess = null;
+    }
+    if (pinnedAudioProcess && isAudioAppHidden(pinnedAudioProcess)) {
+      pinnedAudioProcess = null;
+      if (topAudioMode === 'pinned') topAudioMode = 'auto';
+    }
+    syncTopIslandAudioUi();
+    if (isMixerOpen) {
+      if (lastAudioMixerState) {
+        renderAudioMixer(lastAudioMixerState, { forceRebuild: true });
+      } else {
+        renderTopHiddenSection();
+      }
+    }
   };
 
   const createMixerAppRow = (session) => {
@@ -1113,7 +1599,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
     pickBtn.className = 'audio-mixer-app-pick';
-    pickBtn.title = 'Привязать к главному ползунку на панели';
+    pickBtn.title = 'Привязать к главному ползунку и управлению треком';
 
     const dot = document.createElement('span');
     dot.className = 'audio-mixer-live-dot';
@@ -1121,6 +1607,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const nameSpan = document.createElement('span');
     nameSpan.className = 'audio-mixer-app-name';
     pickBtn.append(dot, nameSpan);
+
+    const mediaBtn = document.createElement('button');
+    mediaBtn.type = 'button';
+    mediaBtn.className = 'audio-mixer-media-btn';
+    mediaBtn.hidden = true;
 
     const slider = document.createElement('input');
     slider.type = 'range';
@@ -1131,7 +1622,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const pctEl = document.createElement('span');
     pctEl.className = 'audio-mixer-pct';
 
-    row.append(appMuteBtn, pickBtn, slider, pctEl);
+    const hideBtn = document.createElement('button');
+    hideBtn.type = 'button';
+    hideBtn.className = 'audio-mixer-hide-btn';
+    hideBtn.title = 'Скрыть из микшера';
+    hideBtn.setAttribute('aria-label', 'Скрыть из микшера');
+    hideBtn.appendChild(createEyeOffSvg());
+
+    row.append(appMuteBtn, pickBtn, mediaBtn, slider, pctEl, hideBtn);
 
     const sendAppVol = createTrailingThrottle((val) => {
       tauriInvoke('set_app_session_volume', {
@@ -1141,6 +1639,40 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 45);
 
     let currentSession = session;
+
+    mediaBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const ms = findGsmtcForSession(currentSession);
+      if (!ms) return;
+      const wasPlaying = Boolean(ms.isPlaying);
+      markPausedToggle(currentSession.processName, wasPlaying);
+      mediaBtn.textContent = wasPlaying ? '▶' : '⏸';
+      mediaBtn.classList.toggle('is-playing', !wasPlaying);
+      try {
+        await tauriInvoke('media_control_target', {
+          sessionId: ms.sessionId || null,
+          appKey: currentSession.processName || ms.appKey || null,
+          action: 'play_pause',
+        });
+      } catch {
+        // ignore
+      }
+      setTimeout(() => {
+        refreshTopMedia();
+        pollTopAudioSessions();
+      }, 140);
+    });
+
+    hideBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const proc = currentSession.processName;
+      try {
+        const nextList = await tauriInvoke('hide_audio_app', { appKey: proc });
+        applyHiddenAudioApps(Array.isArray(nextList) ? nextList : [...hiddenAudioApps, normalizeAudioKey(proc)]);
+      } catch {
+        // ignore
+      }
+    });
 
     appMuteBtn.addEventListener('click', async () => {
       const nextMuted = !currentSession.muted;
@@ -1164,6 +1696,7 @@ document.addEventListener('DOMContentLoaded', () => {
       topAudioMode = 'pinned';
       pinnedAudioProcess = currentSession.processName;
       syncMixerModeButtons();
+      syncTopIslandAudioUi();
       await pollTopAudioSessions();
       await refreshTopMedia();
     });
@@ -1207,11 +1740,23 @@ document.addEventListener('DOMContentLoaded', () => {
       currentSession = next;
       const target = getActiveTopTarget();
       const isPinnedTarget = target.isApp && target.processName === next.processName;
+      const isCallActive = Boolean(next.isStateActive) && !next.isAudible && !next.muted;
+      const ms = findGsmtcForSession(next);
       row.classList.toggle('is-target', Boolean(isPinnedTarget));
-      row.classList.toggle('is-quiet', !next.isAudible && !next.muted && !isPinnedTarget);
+      row.classList.toggle('is-quiet', !next.isAudible && !next.isStateActive && !next.muted && !isPinnedTarget);
       dot.classList.toggle('is-active', Boolean(next.isActive));
+      dot.classList.toggle('is-state-active', isCallActive);
       dot.classList.toggle('is-audible', Boolean(next.isAudible));
       nameSpan.textContent = next.displayName;
+      if (ms) {
+        const playing = Boolean(ms.isPlaying);
+        mediaBtn.hidden = false;
+        mediaBtn.textContent = playing ? '⏸' : '▶';
+        mediaBtn.classList.toggle('is-playing', playing);
+        mediaBtn.title = playing ? 'Пауза' : 'Воспроизвести';
+      } else {
+        mediaBtn.hidden = true;
+      }
       if (draggingMixerProc !== next.processName) {
         slider.value = String(next.volume);
         pctEl.textContent = `${next.volume}%`;
@@ -1223,9 +1768,53 @@ document.addEventListener('DOMContentLoaded', () => {
     return { row, update };
   };
 
-  function renderAudioMixer(mixer) {
+  const renderTopHiddenSection = () => {
+    if (!mixerHiddenSectionEl || !mixerHiddenToggleBtn || !mixerHiddenLabelEl || !mixerHiddenListEl) return;
+    const count = hiddenAudioApps.length;
+    if (count === 0) {
+      isTopHiddenExpanded = false;
+      mixerHiddenSectionEl.hidden = true;
+      mixerHiddenListEl.hidden = true;
+      mixerHiddenToggleBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+
+    mixerHiddenSectionEl.hidden = false;
+    mixerHiddenLabelEl.textContent = `Скрытые (${count})`;
+    mixerHiddenToggleBtn.setAttribute('aria-expanded', isTopHiddenExpanded ? 'true' : 'false');
+    mixerHiddenListEl.hidden = !isTopHiddenExpanded;
+    if (!isTopHiddenExpanded) return;
+
+    const rows = hiddenAudioApps.map((key) => {
+      const row = document.createElement('div');
+      row.className = 'audio-mixer-hidden-row';
+      const label = document.createElement('span');
+      label.className = 'audio-mixer-hidden-name';
+      label.textContent = formatHiddenAppLabel(key);
+      label.title = key;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'audio-mixer-unhide-btn';
+      btn.textContent = 'Вернуть';
+      btn.addEventListener('click', async () => {
+        try {
+          const nextList = await tauriInvoke('unhide_audio_app', { appKey: key });
+          applyHiddenAudioApps(Array.isArray(nextList) ? nextList : hiddenAudioApps.filter((k) => k !== key));
+        } catch {
+          // ignore
+        }
+      });
+      row.append(label, btn);
+      return row;
+    });
+    mixerHiddenListEl.replaceChildren(...rows);
+  };
+
+  function renderAudioMixer(mixer, options = {}) {
     if (!mixer || typeof mixer !== 'object') return;
+    const forceRebuild = Boolean(options.forceRebuild);
     syncMixerModeButtons();
+    renderTopHiddenSection();
 
     const masterVol = Math.max(0, Math.min(100, Number(mixer.masterVolume) || 0));
     if (!isDraggingMasterMixer) {
@@ -1238,8 +1827,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (!mixerAppsListEl) return;
-    const sessions = Array.isArray(mixer.sessions) ? mixer.sessions : [];
-    if (sessions.length === 0) {
+    const visibleSessions = getVisibleSessions(mixer.sessions);
+    const shouldFreeze = !forceRebuild && isMixerOpen && frozenTopMixerOrder !== null;
+
+    if (shouldFreeze) {
+      const byProc = new Map(visibleSessions.map((s) => [s.processName, s]));
+      for (const proc of frozenTopMixerOrder) {
+        const entry = mixerRowMap.get(proc);
+        const s = byProc.get(proc);
+        if (entry && s) {
+          entry.update(s);
+        }
+      }
+      return;
+    }
+
+    if (visibleSessions.length === 0) {
+      frozenTopMixerOrder = null;
       mixerRowMap.clear();
       mixerAppsListEl.innerHTML = '<div class="audio-mixer-empty">Нет активных аудио-приложений</div>';
       return;
@@ -1248,7 +1852,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const emptyNotice = mixerAppsListEl.querySelector('.audio-mixer-empty');
     if (emptyNotice) emptyNotice.remove();
 
-    const nextKeys = new Set(sessions.map((s) => s.processName));
+    const nextKeys = new Set(visibleSessions.map((s) => s.processName));
     for (const [proc, entry] of mixerRowMap.entries()) {
       if (!nextKeys.has(proc) && draggingMixerProc !== proc) {
         entry.row.remove();
@@ -1256,7 +1860,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    sessions.forEach((session, idx) => {
+    visibleSessions.forEach((session, idx) => {
       let entry = mixerRowMap.get(session.processName);
       if (!entry) {
         entry = createMixerAppRow(session);
@@ -1271,15 +1875,32 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
     });
+
+    if (isMixerOpen) {
+      frozenTopMixerOrder = visibleSessions.map((s) => s.processName);
+    }
   }
 
   const refreshAudioMixer = () => pollTopAudioSessions();
 
+  const clearTopUnfreezeTimer = () => {
+    if (topUnfreezeTimer !== null) {
+      clearTimeout(topUnfreezeTimer);
+      topUnfreezeTimer = null;
+    }
+  };
+
   const closeAudioMixer = (immediate = false) => {
     if (!isMixerOpen) return;
     isMixerOpen = false;
+    isPointerInTopMixer = false;
     draggingMixerProc = null;
     isDraggingMasterMixer = false;
+    clearTopUnfreezeTimer();
+    topUnfreezeTimer = setTimeout(() => {
+      topUnfreezeTimer = null;
+      if (!isMixerOpen) frozenTopMixerOrder = null;
+    }, UNFREEZE_DELAY_MS);
     if (mixerHideTimer !== null) {
       clearTimeout(mixerHideTimer);
       mixerHideTimer = null;
@@ -1327,17 +1948,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const openAudioMixer = () => {
     if (!audioMixerEl) return;
+    clearTopUnfreezeTimer();
     if (mixerHideTimer !== null) {
       clearTimeout(mixerHideTimer);
       mixerHideTimer = null;
     }
     isMixerOpen = true;
+    frozenTopMixerOrder = null;
     positionAudioMixer();
     audioMixerEl.classList.remove('closing', 'is-closing');
     audioMixerEl.hidden = false;
     audioMixerBtn?.classList.add('is-open');
     audioMixerBtn?.setAttribute('aria-expanded', 'true');
-    if (lastAudioMixerState) renderAudioMixer(lastAudioMixerState);
+    if (lastAudioMixerState) renderAudioMixer(lastAudioMixerState, { forceRebuild: true });
+    else renderTopHiddenSection();
     requestAnimationFrame(() => {
       if (isMixerOpen) audioMixerEl.classList.add('open', 'is-open');
     });
@@ -1347,6 +1971,36 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('resize', onPopoverResize);
     refreshAudioMixer();
   };
+
+  audioMixerEl?.addEventListener('mouseenter', () => {
+    isPointerInTopMixer = true;
+    clearTopUnfreezeTimer();
+  });
+  audioMixerEl?.addEventListener('mouseleave', () => {
+    isPointerInTopMixer = false;
+    clearTopUnfreezeTimer();
+    topUnfreezeTimer = setTimeout(() => {
+      topUnfreezeTimer = null;
+      if (!isMixerOpen && !isPointerInTopMixer && !draggingMixerProc && !isDraggingMasterMixer) {
+        frozenTopMixerOrder = null;
+      }
+    }, UNFREEZE_DELAY_MS);
+  });
+  mixerHiddenToggleBtn?.addEventListener('click', () => {
+    isTopHiddenExpanded = !isTopHiddenExpanded;
+    renderTopHiddenSection();
+  });
+
+  tauriInvoke('get_hidden_audio_apps')
+    .then((list) => {
+      if (Array.isArray(list)) applyHiddenAudioApps(list);
+    })
+    .catch(() => {});
+  window.__TAURI__?.event?.listen?.('slate://audio-blacklist-changed', (ev) => {
+    if (Array.isArray(ev?.payload)) {
+      applyHiddenAudioApps(ev.payload);
+    }
+  });
 
   audioMixerBtn?.addEventListener('click', (e) => {
     e.stopPropagation();

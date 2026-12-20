@@ -497,16 +497,60 @@
       flex-shrink: 0;
       background: #4b5563;
     }
+    .island-mixer-dot.is-state-active {
+      background: #38bdf8;
+      box-shadow: 0 0 7px rgba(56, 189, 248, 0.78);
+    }
     .island-mixer-dot.is-audible {
       background: #34d399;
       box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
     }
+    .island-mixer-media-btn,
+    .island-mixer-hide-btn {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 10.5px;
+      line-height: 1;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+    }
+    .island-mixer-media-btn[hidden] {
+      display: none;
+    }
+    .island-mixer-media-btn:hover {
+      background: rgba(99, 102, 241, 0.28);
+      color: #ffffff;
+    }
+    .island-mixer-media-btn.is-playing {
+      color: #ffffff;
+    }
+    .island-mixer-hide-btn {
+      color: #9ca3af;
+      opacity: 0;
+    }
+    .island-mixer-row:hover .island-mixer-hide-btn,
+    .island-mixer-row:focus-within .island-mixer-hide-btn {
+      opacity: 0.78;
+    }
+    .island-mixer-hide-btn:hover {
+      opacity: 1;
+      background: rgba(255, 255, 255, 0.12);
+      color: #f9fafb;
+    }
     .island-mixer-slider {
-      width: 86px;
+      width: 72px;
       flex-shrink: 0;
     }
     .island-mixer-pct {
-      width: 32px;
+      width: 30px;
       flex-shrink: 0;
       text-align: right;
       font-size: 11px;
@@ -530,6 +574,83 @@
     }
     .island-mixer-quiet-btn:hover {
       color: #e5e7eb;
+    }
+    .island-hidden-section {
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .island-hidden-section[hidden] {
+      display: none;
+    }
+    .island-hidden-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: #9ca3af;
+      font-size: 11px;
+      padding: 2px 4px;
+      cursor: pointer;
+    }
+    .island-hidden-toggle:hover {
+      background: rgba(255, 255, 255, 0.06);
+      color: #e5e7eb;
+    }
+    .island-hidden-chevron {
+      font-size: 9.5px;
+      transition: transform 180ms ease;
+    }
+    .island-hidden-toggle[aria-expanded="true"] .island-hidden-chevron {
+      transform: rotate(180deg);
+    }
+    .island-hidden-list {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+    .island-hidden-list[hidden] {
+      display: none;
+    }
+    .island-hidden-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 3px 6px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .island-hidden-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 11px;
+      color: #9ca3af;
+    }
+    .island-hidden-unhide-btn {
+      flex-shrink: 0;
+      border: 1px solid rgba(99, 102, 241, 0.35);
+      border-radius: 5px;
+      background: rgba(99, 102, 241, 0.16);
+      color: #e5e7eb;
+      font-size: 10.5px;
+      padding: 1.5px 7px;
+      cursor: pointer;
+    }
+    .island-hidden-unhide-btn:hover {
+      background: rgba(99, 102, 241, 0.32);
+      border-color: rgba(99, 102, 241, 0.7);
+      color: #ffffff;
     }
     .island-btn:active {
       transform: scale(0.92);
@@ -618,6 +739,13 @@
             </div>
             <div class="island-mixer-list" id="island-mixer-list"></div>
             <button type="button" class="island-mixer-quiet-btn" id="island-mixer-quiet-toggle" hidden></button>
+            <div class="island-hidden-section" id="island-hidden-section" hidden>
+              <button type="button" class="island-hidden-toggle" id="island-hidden-toggle" aria-expanded="false">
+                <span id="island-hidden-label">Скрытые (0)</span>
+                <span class="island-hidden-chevron" aria-hidden="true">▾</span>
+              </button>
+              <div class="island-hidden-list" id="island-hidden-list" hidden></div>
+            </div>
           </div>
         </div>
       </div>

@@ -27,6 +27,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const mixerAutoBtn = document.getElementById('island-mixer-auto');
   const mixerListEl = document.getElementById('island-mixer-list');
   const mixerQuietToggleBtn = document.getElementById('island-mixer-quiet-toggle');
+  const hiddenSectionEl = document.getElementById('island-hidden-section');
+  const hiddenToggleBtn = document.getElementById('island-hidden-toggle');
+  const hiddenLabelEl = document.getElementById('island-hidden-label');
+  const hiddenListEl = document.getElementById('island-hidden-list');
   const devicesWrapEl = document.getElementById('island-devices-wrap');
   const devicesPanelEl = document.getElementById('island-devices-panel');
   const devicesListEl = document.getElementById('island-devices-list');
@@ -35,6 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let hideTimer = null;
   let hidingAnimTimer = null;
   let windowShrinkTimer = null;
+  let unfreezeTimer = null;
   let currentWindowHeight = BASE_ISLAND_HEIGHT;
 
   let isVisible = false;
@@ -46,18 +51,133 @@ document.addEventListener('DOMContentLoaded', () => {
   let isMixerOpen = false;
   let isDevicesOpen = false;
   let showAllQuiet = false;
+  let showHiddenApps = false;
+  let frozenMixerOrder = null;
   let inFlight = false;
   let lastTrackSig = null;
 
   let targetMode = 'auto'; // 'auto' | 'pinned' | 'system'
   let pinnedProcess = null;
   let lastMediaState = null;
+  let lastMediaSessions = [];
   let lastMixerState = null;
+  let hiddenAudioApps = [];
+  let hiddenAudioAppsSet = new Set();
   let cachedDevices = [];
 
+  const PAUSE_GRACE_MS = 1800;
+  const UNFREEZE_DELAY_MS = 320;
   const recentAudibleAt = new Map();
   const islandSilencedApps = new Set();
+  const userPausedApps = new Map();
   const rowCache = new Map();
+
+  const normalizeAudioKey = (raw) => {
+    const trimmed = String(raw || '').trim().replace(/^["']+|["']+$/g, '');
+    if (!trimmed) return '';
+    const base = trimmed.split(/[\\/]/).pop() || trimmed;
+    return base.trim().toLowerCase().replace(/\.exe$/i, '').trim();
+  };
+  const isAudioAppHidden = (sessionOrApp, hiddenSet = hiddenAudioAppsSet) => {
+    if (!sessionOrApp || !hiddenSet || hiddenSet.size === 0) return false;
+    if (typeof sessionOrApp === 'string') {
+      const k = normalizeAudioKey(sessionOrApp);
+      return Boolean(k && hiddenSet.has(k));
+    }
+    const candidates = [
+      sessionOrApp.processName,
+      sessionOrApp.process_name,
+      sessionOrApp.appKey,
+      sessionOrApp.app_key,
+      sessionOrApp.displayName,
+      sessionOrApp.name,
+      sessionOrApp.id,
+    ];
+    for (const c of candidates) {
+      const k = normalizeAudioKey(c);
+      if (k && hiddenSet.has(k)) return true;
+    }
+    return false;
+  };
+  const isHiddenAudioApp = (sessionOrApp) => isAudioAppHidden(sessionOrApp, hiddenAudioAppsSet);
+  const stemAudioKey = (name) => normalizeAudioKey(name);
+  const formatHiddenAppLabel = (key) => normalizeAudioKey(key) || String(key || '').trim();
+
+  const createEyeOffSvg = () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const p1 = document.createElementNS(ns, 'path');
+    p1.setAttribute('d', 'M10.7 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.3');
+    const p2 = document.createElementNS(ns, 'path');
+    p2.setAttribute('d', 'M6.6 6.6A17.7 17.7 0 0 0 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6');
+    const p3 = document.createElementNS(ns, 'path');
+    p3.setAttribute('d', 'M9.9 9.9a3 3 0 0 0 4.2 4.2');
+    const ln = document.createElementNS(ns, 'line');
+    ln.setAttribute('x1', '2');
+    ln.setAttribute('y1', '2');
+    ln.setAttribute('x2', '22');
+    ln.setAttribute('y2', '22');
+    svg.append(p1, p2, p3, ln);
+    return svg;
+  };
+
+  const clearUnfreezeTimer = () => {
+    if (unfreezeTimer !== null) {
+      clearTimeout(unfreezeTimer);
+      unfreezeTimer = null;
+    }
+  };
+
+  const scheduleUnfreeze = () => {
+    clearUnfreezeTimer();
+    unfreezeTimer = setTimeout(() => {
+      unfreezeTimer = null;
+      if (!isMixerOpen && !isPointerInside && !isDraggingSlider()) {
+        frozenMixerOrder = null;
+      }
+    }, UNFREEZE_DELAY_MS);
+  };
+
+  const findGsmtcForSession = (session) => {
+    if (!session) return null;
+    if (session.hasMediaSession && session.mediaSessionId) {
+      const exact = lastMediaSessions.find((m) => m.sessionId === session.mediaSessionId);
+      if (exact) return exact;
+      return {
+        sessionId: session.mediaSessionId,
+        appKey: session.processName,
+        isPlaying: Boolean(session.mediaIsPlaying),
+        playbackStatus: session.mediaIsPlaying ? 'playing' : 'paused',
+        title: session.mediaTitle || '',
+        artist: session.mediaArtist || '',
+      };
+    }
+    const targetStem = stemAudioKey(session.processName);
+    if (!targetStem) return null;
+    return lastMediaSessions.find((m) => {
+      if (isAudioAppHidden(m)) return false;
+      return stemAudioKey(m.appKey) === targetStem || normalizeAudioKey(m.appKey) === normalizeAudioKey(session.processName);
+    }) || null;
+  };
+
+  const markPausedToggle = (procName, wasPlaying) => {
+    if (!procName) return;
+    if (wasPlaying) {
+      userPausedApps.set(procName, Date.now());
+      recentAudibleAt.set(procName, Date.now());
+    } else {
+      userPausedApps.delete(procName);
+    }
+  };
 
   const invoke = (cmd, args = {}) => {
     const fn = window.__TAURI__?.core?.invoke;
@@ -239,7 +359,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const getNonGameSessions = (mixer) => {
     const list = Array.isArray(mixer?.sessions) ? mixer.sessions : [];
-    return list.filter((s) => !s.isRegisteredGame);
+    return list.filter((s) => !s.isRegisteredGame && !isAudioAppHidden(s));
   };
 
   const resolveBottomTarget = (media, mixer) => {
@@ -254,7 +374,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (targetMode === 'system') return master;
 
-    if (targetMode === 'pinned' && pinnedProcess) {
+    if (targetMode === 'pinned' && pinnedProcess && !isHiddenAudioApp(pinnedProcess)) {
       const hit = nonGames.find((s) => s.processName === pinnedProcess);
       if (hit) {
         return {
@@ -269,13 +389,15 @@ document.addEventListener('DOMContentLoaded', () => {
       pinnedProcess = null;
     }
 
-    // Auto mode: prioritize audible non-game app -> non-game active media -> recent audible -> silenced -> system
+    // Auto mode: audible -> active call/state -> active SMTC -> recent audible -> paused -> silenced -> system
     const now = Date.now();
     const smtcProc = mixer?.activeMediaProcess || null;
     const picked =
       nonGames.find((s) => s.isAudible) ||
+      nonGames.find((s) => s.isStateActive) ||
       (smtcProc ? nonGames.find((s) => s.processName === smtcProc) : null) ||
       nonGames.find((s) => now - (recentAudibleAt.get(s.processName) || 0) <= RECENT_AUDIBLE_MS) ||
+      nonGames.find((s) => userPausedApps.has(s.processName)) ||
       nonGames.find((s) => islandSilencedApps.has(s.processName)) ||
       null;
 
@@ -290,6 +412,107 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     return master;
+  };
+
+  const resolveTrackBinding = (media, mixer, activeTarget) => {
+    const nonGames = getNonGameSessions(mixer);
+    if (activeTarget && !activeTarget.isSystem && activeTarget.processName) {
+      const hit = nonGames.find((s) => s.processName === activeTarget.processName);
+      const ms = findGsmtcForSession(hit);
+      if (ms && (ms.sessionId || ms.appKey)) {
+        return {
+          boundProc: hit.processName,
+          sessionId: ms.sessionId || null,
+          appKey: hit.processName || ms.appKey || null,
+          title: ms.title || hit.mediaTitle || '',
+          artist: ms.artist || hit.mediaArtist || '',
+          isPlaying: Boolean(ms.isPlaying),
+          hasSession: true,
+        };
+      }
+    }
+
+    const visibleMs = lastMediaSessions.filter((m) => !isAudioAppHidden(m));
+    const bestMs =
+      visibleMs.find((m) => m.isPlaying) ||
+      visibleMs.find((m) => Boolean(m.title)) ||
+      visibleMs[0] ||
+      null;
+    if (bestMs) {
+      return {
+        boundProc: bestMs.appKey || null,
+        sessionId: bestMs.sessionId || null,
+        appKey: bestMs.appKey || null,
+        title: bestMs.title || '',
+        artist: bestMs.artist || '',
+        isPlaying: Boolean(bestMs.isPlaying),
+        hasSession: true,
+      };
+    }
+
+    const mediaHidden = media?.activeMediaProcess && isAudioAppHidden(media.activeMediaProcess);
+    if (media && media.hasSession && !mediaHidden) {
+      return {
+        boundProc: media.activeMediaProcess || null,
+        sessionId: null,
+        appKey: media.activeMediaProcess || null,
+        title: media.title || '',
+        artist: media.artist || '',
+        isPlaying: Boolean(media.isPlaying),
+        hasSession: true,
+      };
+    }
+
+    return {
+      boundProc: null,
+      sessionId: null,
+      appKey: null,
+      title: '',
+      artist: '',
+      isPlaying: false,
+      hasSession: false,
+    };
+  };
+
+  const applyHiddenAudioApps = (list) => {
+    const seen = new Set();
+    const normalized = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      const k = normalizeAudioKey(raw);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        normalized.push(k);
+      }
+    }
+    hiddenAudioApps = normalized;
+    hiddenAudioAppsSet = seen;
+    for (const proc of Array.from(userPausedApps.keys())) {
+      if (isAudioAppHidden(proc)) userPausedApps.delete(proc);
+    }
+    for (const proc of Array.from(islandSilencedApps)) {
+      if (isAudioAppHidden(proc)) islandSilencedApps.delete(proc);
+    }
+    for (const proc of Array.from(recentAudibleAt.keys())) {
+      if (isAudioAppHidden(proc)) recentAudibleAt.delete(proc);
+    }
+    if (Array.isArray(frozenMixerOrder)) {
+      frozenMixerOrder = frozenMixerOrder.filter((p) => !isAudioAppHidden(p));
+    }
+    for (const [proc, entry] of Array.from(rowCache.entries())) {
+      if (proc !== '__master__' && isAudioAppHidden(proc)) {
+        entry?.row?.remove?.();
+        rowCache.delete(proc);
+      }
+    }
+    if (pinnedProcess && isAudioAppHidden(pinnedProcess)) {
+      pinnedProcess = null;
+      if (targetMode === 'pinned') targetMode = 'auto';
+    }
+    if (!lastMediaState && !lastMixerState) {
+      renderHiddenSection();
+    } else {
+      renderCombined({ forceRebuild: true });
+    }
   };
 
   const updateVolumeTargetUi = (vol, targetLabel, isSystemMode) => {
@@ -430,6 +653,11 @@ document.addEventListener('DOMContentLoaded', () => {
       nameSpan.className = 'island-mixer-name';
       pickBtn.append(dot, nameSpan);
 
+      const mediaBtn = document.createElement('button');
+      mediaBtn.type = 'button';
+      mediaBtn.className = 'island-mixer-media-btn';
+      mediaBtn.hidden = true;
+
       const slider = document.createElement('input');
       slider.type = 'range';
       slider.className = 'island-mixer-slider';
@@ -439,7 +667,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const pctEl = document.createElement('span');
       pctEl.className = 'island-mixer-pct';
 
-      row.append(mBtn, pickBtn, slider, pctEl);
+      const hideBtn = document.createElement('button');
+      hideBtn.type = 'button';
+      hideBtn.className = 'island-mixer-hide-btn';
+      hideBtn.title = 'Скрыть из микшера';
+      hideBtn.setAttribute('aria-label', 'Скрыть из микшера');
+      hideBtn.appendChild(createEyeOffSvg());
+
+      row.append(mBtn, pickBtn, mediaBtn, slider, pctEl, hideBtn);
 
       let curSession = session;
 
@@ -449,6 +684,33 @@ document.addEventListener('DOMContentLoaded', () => {
           volume: val,
         }).catch(() => {});
       }, 45);
+
+      mediaBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const ms = findGsmtcForSession(curSession);
+        if (!ms) return;
+        const wasPlaying = Boolean(ms.isPlaying);
+        markPausedToggle(curSession.processName, wasPlaying);
+        mediaBtn.textContent = wasPlaying ? '▶' : '⏸';
+        mediaBtn.classList.toggle('is-playing', !wasPlaying);
+        await invoke('media_control_target', {
+          sessionId: ms.sessionId || null,
+          appKey: curSession.processName || ms.appKey || null,
+          action: 'play_pause',
+        }).catch(() => {});
+        setTimeout(refreshMedia, 140);
+      });
+
+      hideBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const proc = curSession.processName;
+        try {
+          const nextList = await invoke('hide_audio_app', { appKey: proc });
+          applyHiddenAudioApps(Array.isArray(nextList) ? nextList : [...hiddenAudioApps, normalizeAudioKey(proc)]);
+        } catch {
+          // ignore
+        }
+      });
 
       mBtn.addEventListener('click', async () => {
         const nextMuted = !curSession.muted;
@@ -511,10 +773,22 @@ document.addEventListener('DOMContentLoaded', () => {
         row,
         update(next, isTarget) {
           curSession = next;
+          const isCallActive = Boolean(next.isStateActive) && !next.isAudible && !next.muted;
+          const ms = findGsmtcForSession(next);
           row.classList.toggle('is-target', isTarget);
-          row.classList.toggle('is-quiet', !next.isAudible && !next.muted);
+          row.classList.toggle('is-quiet', !next.isAudible && !next.isStateActive && !next.muted);
           dot.classList.toggle('is-audible', Boolean(next.isAudible));
+          dot.classList.toggle('is-state-active', isCallActive);
           nameSpan.textContent = next.displayName;
+          if (ms) {
+            const playing = Boolean(ms.isPlaying);
+            mediaBtn.hidden = false;
+            mediaBtn.textContent = playing ? '⏸' : '▶';
+            mediaBtn.classList.toggle('is-playing', playing);
+            mediaBtn.title = playing ? 'Пауза' : 'Воспроизвести';
+          } else {
+            mediaBtn.hidden = true;
+          }
           if (draggingMixerProc !== next.processName) {
             slider.value = String(next.volume);
             pctEl.textContent = `${next.volume}%`;
@@ -529,11 +803,74 @@ document.addEventListener('DOMContentLoaded', () => {
     return entry.row;
   };
 
-  const renderMixerPanel = (activeTarget) => {
+  const renderHiddenSection = () => {
+    if (!hiddenSectionEl || !hiddenToggleBtn || !hiddenLabelEl || !hiddenListEl) return;
+    const count = hiddenAudioApps.length;
+    if (count === 0) {
+      showHiddenApps = false;
+      hiddenSectionEl.hidden = true;
+      hiddenListEl.hidden = true;
+      hiddenToggleBtn.setAttribute('aria-expanded', 'false');
+      return;
+    }
+
+    hiddenSectionEl.hidden = false;
+    hiddenLabelEl.textContent = `Скрытые (${count})`;
+    hiddenToggleBtn.setAttribute('aria-expanded', showHiddenApps ? 'true' : 'false');
+    hiddenListEl.hidden = !showHiddenApps;
+    if (!showHiddenApps) return;
+
+    const rows = hiddenAudioApps.map((key) => {
+      const row = document.createElement('div');
+      row.className = 'island-hidden-row';
+      const label = document.createElement('span');
+      label.className = 'island-hidden-name';
+      label.textContent = formatHiddenAppLabel(key);
+      label.title = key;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'island-hidden-unhide-btn';
+      btn.textContent = 'Вернуть';
+      btn.addEventListener('click', async () => {
+        try {
+          const nextList = await invoke('unhide_audio_app', { appKey: key });
+          applyHiddenAudioApps(Array.isArray(nextList) ? nextList : hiddenAudioApps.filter((k) => k !== key));
+        } catch {
+          // ignore
+        }
+      });
+      row.append(label, btn);
+      return row;
+    });
+    hiddenListEl.replaceChildren(...rows);
+  };
+
+  const renderMixerPanel = (activeTarget, options = {}) => {
     if (!isMixerOpen || !mixerListEl) return;
+    const forceRebuild = Boolean(options.forceRebuild);
     mixerAutoBtn?.classList.toggle('is-active', targetMode === 'auto');
 
     const nonGames = getNonGameSessions(lastMixerState);
+    const masterVol = Math.max(0, Math.min(100, Number(lastMixerState?.masterVolume ?? lastMediaState?.systemVolume) || 0));
+    const masterMuted = Boolean(lastMixerState ? lastMixerState.masterMuted : lastMediaState?.systemMuted);
+
+    const shouldFreeze = !forceRebuild && frozenMixerOrder !== null;
+    if (shouldFreeze) {
+      const masterEntry = rowCache.get('__master__');
+      if (masterEntry) masterEntry.update(masterVol, masterMuted, targetMode === 'system');
+      const byProc = new Map(nonGames.map((s) => [s.processName, s]));
+      for (const proc of frozenMixerOrder) {
+        const entry = rowCache.get(proc);
+        const s = byProc.get(proc);
+        if (entry && s) {
+          entry.update(s, !activeTarget.isSystem && activeTarget.processName === proc);
+        }
+      }
+      return;
+    }
+
+    renderHiddenSection();
+
     const now = Date.now();
     const smtcProc = lastMixerState?.activeMediaProcess || null;
 
@@ -543,10 +880,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const wasRecent = now - (recentAudibleAt.get(s.processName) || 0) <= RECENT_AUDIBLE_MS;
       const isSignificant =
         s.isAudible ||
+        s.isStateActive ||
         wasRecent ||
         s.processName === smtcProc ||
         s.muted ||
         islandSilencedApps.has(s.processName) ||
+        userPausedApps.has(s.processName) ||
         activeTarget.processName === s.processName;
       if (isSignificant || showAllQuiet) {
         significant.push(s);
@@ -566,9 +905,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    const masterVol = Math.max(0, Math.min(100, Number(lastMixerState?.masterVolume ?? lastMediaState?.systemVolume) || 0));
-    const masterMuted = Boolean(lastMixerState ? lastMixerState.masterMuted : lastMediaState?.systemMuted);
-
     const nodes = [buildMasterMixerRow(masterVol, masterMuted)];
     for (const s of significant) {
       nodes.push(buildAppMixerRow(s, activeTarget.isSystem ? null : activeTarget.processName));
@@ -582,13 +918,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!draggingMixerProc && !isDraggingMaster) {
       mixerListEl.replaceChildren(...nodes);
+      frozenMixerOrder = significant.length > 0 ? significant.map((s) => s.processName) : null;
     }
     if (isMixerOpen) {
       updateAccordionLayout();
     }
   };
 
-  const renderCombined = () => {
+  const renderCombined = (options = {}) => {
     const media = lastMediaState;
     const mixer = lastMixerState;
     if (!media && !mixer) return;
@@ -596,7 +933,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const now = Date.now();
     const nonGames = getNonGameSessions(mixer);
     const presentSet = new Set(nonGames.map((s) => s.processName));
+    const presentStems = new Set(nonGames.map((s) => stemAudioKey(s.processName)));
+    for (const ms of lastMediaSessions) {
+      if (!isAudioAppHidden(ms)) {
+        presentStems.add(stemAudioKey(ms.appKey));
+      }
+    }
+
     for (const s of nonGames) {
+      const matchedMs = findGsmtcForSession(s);
+      const isPlayingNow = Boolean(s.mediaIsPlaying || matchedMs?.isPlaying);
+      const pausedAt = userPausedApps.get(s.processName);
+      if (pausedAt != null && isPlayingNow && now - pausedAt > PAUSE_GRACE_MS) {
+        userPausedApps.delete(s.processName);
+      }
       if (s.isAudible) {
         recentAudibleAt.set(s.processName, now);
       }
@@ -607,34 +957,40 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const proc of Array.from(islandSilencedApps)) {
       if (!presentSet.has(proc)) islandSilencedApps.delete(proc);
     }
-
-    if (media) {
-      const playing = Boolean(media.isPlaying);
-      dotEl.classList.toggle('is-playing', playing);
-      playBtn.classList.toggle('is-playing', playing);
-
-      if (media.hasSession && media.title) {
-        titleEl.textContent = media.title;
-        artistEl.textContent = media.artist || media.outputDevice || 'Windows Media';
-      } else {
-        titleEl.textContent = 'Ничего не играет';
-        artistEl.textContent = media.outputDevice || 'Windows Media';
-      }
-
-      if (deviceLabelEl && media.outputDevice && cachedDevices.length === 0) {
-        deviceLabelEl.textContent = shortenDeviceLabel(media.outputDevice);
-        if (deviceBtn) deviceBtn.title = `Устройство вывода: ${media.outputDevice}`;
+    for (const proc of Array.from(userPausedApps.keys())) {
+      if (!presentSet.has(proc) && !presentStems.has(stemAudioKey(proc))) {
+        userPausedApps.delete(proc);
       }
     }
 
     const target = resolveBottomTarget(media, mixer);
+    const binding = resolveTrackBinding(media, mixer, target);
+
+    const playing = Boolean(binding.isPlaying);
+    dotEl.classList.toggle('is-playing', playing);
+    playBtn.classList.toggle('is-playing', playing);
+
+    const outputDev = media?.outputDevice || 'Windows Media';
+    if (binding.hasSession && binding.title) {
+      titleEl.textContent = binding.title;
+      artistEl.textContent = binding.artist || outputDev;
+    } else {
+      titleEl.textContent = 'Ничего не играет';
+      artistEl.textContent = outputDev;
+    }
+
+    if (deviceLabelEl && media?.outputDevice && cachedDevices.length === 0) {
+      deviceLabelEl.textContent = shortenDeviceLabel(media.outputDevice);
+      if (deviceBtn) deviceBtn.title = `Устройство вывода: ${media.outputDevice}`;
+    }
+
     if (!isDraggingVol) {
       volSlider.value = String(target.volume);
       updateVolumeTargetUi(target.volume, target.label, target.isSystem);
     }
     muteBtn.classList.toggle('is-muted', Boolean(target.muted || target.volume === 0));
 
-    renderMixerPanel(target);
+    renderMixerPanel(target, options);
   };
 
   const renderDevicesPanel = (devices) => {
@@ -718,10 +1074,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!isVisible || inFlight) return;
     inFlight = true;
     try {
-      const [media, mixer] = await Promise.all([
+      const [media, mixer, sessions] = await Promise.all([
         invoke('get_media_state'),
         invoke('get_audio_sessions'),
+        invoke('get_media_sessions').catch(() => null),
       ]);
+      if (Array.isArray(sessions)) {
+        lastMediaSessions = sessions;
+      }
       if (media) {
         const nextSig = media.hasSession && media.title ? `${media.title}::${media.artist || ''}` : '';
         if (lastTrackSig !== null && nextSig && nextSig !== lastTrackSig) {
@@ -754,6 +1114,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const nextVis = Boolean(visible);
     if (!nextVis) {
       clearTimers();
+      clearUnfreezeTimer();
       isVisible = false;
       isHiding = false;
       isPointerInside = false;
@@ -762,6 +1123,7 @@ document.addEventListener('DOMContentLoaded', () => {
       draggingMixerProc = null;
       isMixerOpen = false;
       isDevicesOpen = false;
+      frozenMixerOrder = null;
       lastTrackSig = null;
       mixerWrapEl?.classList.remove('is-open');
       devicesWrapEl?.classList.remove('is-open');
@@ -815,6 +1177,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const onPointerEnterCapsule = () => {
     isPointerInside = true;
     clearAutoHideTimer();
+    clearUnfreezeTimer();
     if (isHiding) {
       if (hidingAnimTimer !== null) {
         clearTimeout(hidingAnimTimer);
@@ -829,6 +1192,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const onPointerLeaveIsland = () => {
     if (!isPointerInside) return;
     isPointerInside = false;
+    scheduleUnfreeze();
     armAutoHideTimer();
   };
 
@@ -842,7 +1206,22 @@ document.addEventListener('DOMContentLoaded', () => {
   const sendMediaAction = async (action) => {
     armAutoHideTimer();
     try {
-      await invoke('media_control', { action });
+      const target = resolveBottomTarget(lastMediaState, lastMixerState);
+      const binding = resolveTrackBinding(lastMediaState, lastMixerState, target);
+      const targetAction = action === 'prev' ? 'previous' : action;
+      if (action === 'play_pause' && binding.boundProc) {
+        markPausedToggle(binding.boundProc, binding.isPlaying);
+        renderCombined();
+      }
+      if (binding.sessionId || binding.appKey) {
+        await invoke('media_control_target', {
+          sessionId: binding.sessionId,
+          appKey: binding.appKey,
+          action: targetAction,
+        });
+      } else {
+        await invoke('media_control', { action });
+      }
       setTimeout(refreshMedia, 140);
     } catch {
       // ignore
@@ -897,13 +1276,16 @@ document.addEventListener('DOMContentLoaded', () => {
       isMixerOpen = false;
       draggingMixerProc = null;
       isDraggingMaster = false;
+      scheduleUnfreeze();
       updateAccordionLayout();
       armAutoHideTimer();
     } else {
+      clearUnfreezeTimer();
       isDevicesOpen = false;
       isMixerOpen = true;
+      frozenMixerOrder = null;
       clearAutoHideTimer();
-      renderCombined();
+      renderCombined({ forceRebuild: true });
       updateAccordionLayout();
     }
   });
@@ -915,6 +1297,7 @@ document.addEventListener('DOMContentLoaded', () => {
       armAutoHideTimer();
     } else {
       isMixerOpen = false;
+      scheduleUnfreeze();
       isDevicesOpen = true;
       clearAutoHideTimer();
       updateAccordionLayout();
@@ -931,7 +1314,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   mixerQuietToggleBtn?.addEventListener('click', () => {
     showAllQuiet = !showAllQuiet;
-    renderCombined();
+    renderCombined({ forceRebuild: true });
+  });
+
+  hiddenToggleBtn?.addEventListener('click', () => {
+    showHiddenApps = !showHiddenApps;
+    renderHiddenSection();
+    if (isMixerOpen) updateAccordionLayout();
   });
 
   volSlider.addEventListener('pointerdown', () => {
@@ -972,7 +1361,18 @@ document.addEventListener('DOMContentLoaded', () => {
     listen('slate:island-visibility', (event) => {
       setIslandVisible(Boolean(event?.payload?.visible));
     });
+    listen('slate://audio-blacklist-changed', (event) => {
+      if (Array.isArray(event?.payload)) {
+        applyHiddenAudioApps(event.payload);
+      }
+    });
   }
+
+  invoke('get_hidden_audio_apps')
+    .then((list) => {
+      if (Array.isArray(list)) applyHiddenAudioApps(list);
+    })
+    .catch(() => {});
 
   invoke('get_dynamic_island_visible')
     .then((visible) => {

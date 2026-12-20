@@ -146,7 +146,7 @@ pub fn normalize_hidden_audio_key(raw: &str) -> Option<String> {
     if stem.is_empty() {
         None
     } else {
-        Some(format!("{stem}.exe"))
+        Some(stem.to_string())
     }
 }
 
@@ -569,7 +569,11 @@ pub fn hide_audio_app(
         .lock()
         .map_err(|_| "SettingsState lock poisoned".to_string())?
         .clone();
-    if !updated.hidden_audio_apps.iter().any(|existing| existing == &key) {
+    if !updated
+        .hidden_audio_apps
+        .iter()
+        .any(|existing| normalize_hidden_audio_key(existing).as_deref() == Some(key.as_str()))
+    {
         updated.hidden_audio_apps.push(key);
         updated.hidden_audio_apps = normalize_hidden_audio_list(updated.hidden_audio_apps);
         save_settings_atomic(&app, &updated)?;
@@ -600,7 +604,9 @@ pub fn unhide_audio_app(
         .map_err(|_| "SettingsState lock poisoned".to_string())?
         .clone();
     let prev_len = updated.hidden_audio_apps.len();
-    updated.hidden_audio_apps.retain(|existing| existing != &key);
+    updated
+        .hidden_audio_apps
+        .retain(|existing| normalize_hidden_audio_key(existing).as_deref() != Some(key.as_str()));
     if updated.hidden_audio_apps.len() != prev_len {
         save_settings_atomic(&app, &updated)?;
         if let Ok(mut guard) = state.0.lock() {
@@ -692,11 +698,11 @@ mod tests {
     fn normalizes_and_deduplicates_hidden_audio_apps() {
         assert_eq!(
             normalize_hidden_audio_key("NVContainer"),
-            Some("nvcontainer.exe".to_string())
+            Some("nvcontainer".to_string())
         );
         assert_eq!(
             normalize_hidden_audio_key(r#" "C:\Program Files\MSI\LEDKeeper2.EXE" "#),
-            Some("ledkeeper2.exe".to_string())
+            Some("ledkeeper2".to_string())
         );
         assert_eq!(normalize_hidden_audio_key("   "), None);
 
@@ -709,7 +715,7 @@ mod tests {
         ]);
         assert_eq!(
             cleaned,
-            vec!["nvcontainer.exe".to_string(), "ledkeeper2.exe".to_string()]
+            vec!["nvcontainer".to_string(), "ledkeeper2".to_string()]
         );
     }
 

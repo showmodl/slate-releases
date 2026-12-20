@@ -655,6 +655,14 @@
     .island-btn:active {
       transform: scale(0.92);
     }
+    body.slate-sleeping,
+    body.slate-sleeping *,
+    body.slate-sleeping *::before,
+    body.slate-sleeping *::after {
+      animation: none !important;
+      animation-play-state: paused !important;
+      transition: none !important;
+    }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
@@ -665,7 +673,7 @@
   </style>
   <script type="module" src="island.js" defer></script>
 </head>
-<body>
+<body class="slate-sleeping">
   <div class="island-stage">
     <div class="island-capsule" id="island-capsule">
       <div class="island-main" id="island-main">

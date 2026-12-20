@@ -1,4 +1,4 @@
-import './games.js';
+import { ensureGamesInitialized } from './games.js';
 import { initAiDrawer } from './ai-drawer.js';
 import { initWidgetsDrawer } from './widgets-drawer.js';
 import { formatDeadlineCountdown } from './widgets-extra.js';
@@ -68,6 +68,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const fn = window.__TAURI__?.core?.invoke;
     return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve(null);
   };
+
+  let isMainSleeping = false;
+  let clockIntervalId = null;
+  let topMediaIntervalId = null;
+  let topAudioSessionsIntervalId = null;
+  let lastUpdateCheckAt = Date.now();
 
   // --- Индивидуальные обои и акцентный цвет (инициализируем ДО первого рендера вкладок) ---
   const ACCENT_PRESETS = [
@@ -356,6 +362,9 @@ document.addEventListener('DOMContentLoaded', () => {
     localStorage.setItem(LAST_WORKSPACE_KEY, spaceId);
     syncTopbarForSpace(spaceId);
     applySpaceTheme(spaceId);
+    if (spaceId === 'games' && !isMainSleeping) {
+      ensureGamesInitialized();
+    }
 
     window.dispatchEvent(
       new CustomEvent('slate:workspace-changed', {
@@ -522,7 +531,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   updateClock();
-  setInterval(updateClock, 1000);
 
   // Активируем модульную сетку для «Учёбы» и «Работы»
   initAllWorkspaces();
@@ -551,6 +559,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   initWidgetsDrawer(() => activeSpaceId);
+
+  // Холодный старт сразу на «Играх» — строим библиотеку немедленно (остальные вкладки — лениво).
+  if (activeSpaceId === 'games') {
+    ensureGamesInitialized();
+  }
 
   topRoutineRunBtn?.addEventListener('click', () => {
     if (activeSpaceId && activeSpaceId !== 'games') {
@@ -1378,7 +1391,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const refreshTopMedia = async () => {
-    if (document.visibilityState !== 'visible' || mediaPollInFlight) return;
+    if (isMainSleeping || document.visibilityState !== 'visible' || mediaPollInFlight) return;
     mediaPollInFlight = true;
     try {
       const targetProcess = topAudioMode === 'pinned' ? pinnedAudioProcess : null;
@@ -1398,7 +1411,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const pollTopAudioSessions = async () => {
-    if (document.visibilityState !== 'visible' || audioSessionsPollInFlight) return;
+    if (isMainSleeping || document.visibilityState !== 'visible' || audioSessionsPollInFlight) return;
     audioSessionsPollInFlight = true;
     try {
       const mixer = await tauriInvoke('get_audio_sessions');
@@ -2397,6 +2410,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const runUpdateCheck = async ({ silent = false } = {}) => {
     if (updateState.checking || updateState.installing) return;
+    lastUpdateCheckAt = Date.now();
     updateState.checking = true;
     if (!silent) {
       updateState.isError = false;
@@ -3402,8 +3416,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   setTimeout(checkAllWorkspaceDeadlines, 3500);
   setInterval(checkAllWorkspaceDeadlines, 20000);
-  setTimeout(() => runUpdateCheck({ silent: true }), 5000);
-  setInterval(() => runUpdateCheck({ silent: true }), UPDATE_CHECK_INTERVAL_MS);
+  setTimeout(() => {
+    if (!isMainSleeping) runUpdateCheck({ silent: true });
+  }, 5000);
+  setInterval(() => {
+    if (!isMainSleeping) runUpdateCheck({ silent: true });
+  }, UPDATE_CHECK_INTERVAL_MS);
 
   const syncCustomGamesFilterOnInit = () => {
     try {
@@ -3428,14 +3446,99 @@ document.addEventListener('DOMContentLoaded', () => {
   syncCustomGamesFilterOnInit();
   window.addEventListener('slate:session-restored', syncCustomGamesFilterOnInit);
 
+  const startMainActiveTimers = () => {
+    if (clockIntervalId === null) {
+      clockIntervalId = setInterval(updateClock, 1000);
+    }
+    if (topMediaIntervalId === null) {
+      topMediaIntervalId = setInterval(refreshTopMedia, 1500);
+    }
+    if (topAudioSessionsIntervalId === null) {
+      topAudioSessionsIntervalId = setInterval(pollTopAudioSessions, 700);
+    }
+  };
+
+  const stopMainActiveTimers = () => {
+    if (clockIntervalId !== null) {
+      clearInterval(clockIntervalId);
+      clockIntervalId = null;
+    }
+    if (topMediaIntervalId !== null) {
+      clearInterval(topMediaIntervalId);
+      topMediaIntervalId = null;
+    }
+    if (topAudioSessionsIntervalId !== null) {
+      clearInterval(topAudioSessionsIntervalId);
+      topAudioSessionsIntervalId = null;
+    }
+  };
+
+  const setMainSleeping = (sleeping) => {
+    const next = Boolean(sleeping);
+    if (next === isMainSleeping) {
+      if (next) stopMainActiveTimers();
+      else if (document.visibilityState === 'visible') startMainActiveTimers();
+      return;
+    }
+    isMainSleeping = next;
+    document.body.classList.toggle('slate-sleeping', isMainSleeping);
+
+    if (isMainSleeping) {
+      stopMainActiveTimers();
+      if (isMixerOpen) closeAudioMixer(true);
+      window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: true } }));
+    } else {
+      window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: false } }));
+      updateClock();
+      checkAllWorkspaceDeadlines();
+      if (activeSpaceId === 'games') {
+        ensureGamesInitialized();
+      }
+      if (document.visibilityState === 'visible') {
+        startMainActiveTimers();
+      }
+      refreshTopMedia();
+      pollTopAudioSessions();
+      if (Date.now() - lastUpdateCheckAt >= UPDATE_CHECK_INTERVAL_MS) {
+        runUpdateCheck({ silent: true });
+      }
+    }
+  };
+
+  // Keep all Tauri event subscriptions alive during sleep so Quick Capture,
+  // audio blacklist sync, and cross-window events continue working in tray.
+  window.__TAURI__?.event?.listen?.('slate://main-sleep', () => setMainSleeping(true));
+  window.__TAURI__?.event?.listen?.('slate://main-wake', () => setMainSleeping(false));
+
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'hidden') {
+      stopMainActiveTimers();
+    } else {
+      // Окно показано: состояние сна мог выставить ранний get_main_sleep_state до setup() в Rust.
+      if (isMainSleeping) setMainSleeping(false);
+      updateClock();
+      startMainActiveTimers();
       refreshTopMedia();
       pollTopAudioSessions();
     }
   });
-  refreshTopMedia();
-  pollTopAudioSessions();
-  setInterval(refreshTopMedia, 1500);
-  setInterval(pollTopAudioSessions, 700);
+
+  if (document.visibilityState === 'visible') {
+    startMainActiveTimers();
+  }
+
+  tauriInvoke('get_main_sleep_state')
+    .then((sleeping) => {
+      if (sleeping && document.visibilityState !== 'visible') {
+        setMainSleeping(true);
+      } else {
+        if (isMainSleeping) setMainSleeping(false);
+        refreshTopMedia();
+        pollTopAudioSessions();
+      }
+    })
+    .catch(() => {
+      refreshTopMedia();
+      pollTopAudioSessions();
+    });
 });

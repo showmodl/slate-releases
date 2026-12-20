@@ -1,9 +1,10 @@
-console.log('Slate: games.js запущен');
 const { invoke } = window.__TAURI__.core;
 
 const CUSTOM_GAMES_KEY = 'slate_custom_games';
+let gamesInitialized = false;
 
 function initGames() {
+  console.log('Slate: games.js запущен');
   const grid = document.getElementById('grid-games');
   if (!grid) return;
 
@@ -155,14 +156,14 @@ function initGames() {
 
     if (game.cover_url && !isEmbeddedIcon) {
       coverInner = `
-        <img src="${escapeHtml(game.cover_url)}" alt="${title}" loading="lazy" />
+        <img src="${escapeHtml(game.cover_url)}" alt="${title}" loading="lazy" decoding="async" />
         <div class="game-cover-fallback" style="display:none">${firstLetter}</div>
       `;
     } else if (isEmbeddedIcon || game.icon_url) {
       const iconSrc = isEmbeddedIcon ? game.cover_url : game.icon_url;
       coverInner = `
         <div class="game-exe-icon-wrap">
-          <img class="game-exe-icon" src="${escapeHtml(iconSrc)}" alt="${title}" loading="lazy" />
+          <img class="game-exe-icon" src="${escapeHtml(iconSrc)}" alt="${title}" loading="lazy" decoding="async" />
         </div>
         <div class="game-cover-fallback" style="display:none">${firstLetter}</div>
       `;
@@ -599,8 +600,10 @@ function initGames() {
   loadGames();
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initGames);
-} else {
+export function ensureGamesInitialized() {
+  if (gamesInitialized) return;
+  const grid = document.getElementById('grid-games');
+  if (!grid) return;
+  gamesInitialized = true;
   initGames();
 }

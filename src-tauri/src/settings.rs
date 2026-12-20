@@ -4,15 +4,19 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const DEFAULT_TOGGLE_HOTKEY: &str = "Ctrl+Alt+S";
+const DISPLAY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 
 static MAIN_TOGGLE_SHORTCUT: OnceLock<Mutex<Option<Shortcut>>> = OnceLock::new();
+static DISPLAY_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
+static DISPLAY_SETTLE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn toggle_shortcut_slot() -> &'static Mutex<Option<Shortcut>> {
     MAIN_TOGGLE_SHORTCUT.get_or_init(|| Mutex::new(None))
@@ -415,6 +419,118 @@ pub fn apply_borderless_bounds(window: &tauri::Window, target_monitor: Option<&s
     }
 }
 
+struct SettleGuard;
+
+impl Drop for SettleGuard {
+    fn drop(&mut self) {
+        DISPLAY_SETTLE_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Schedules a single generation-debounced physical-pixel bounds re-check after 200 ms.
+/// Safe to call from bursts of `WM_DISPLAYCHANGE`, `ScaleFactorChanged`, or wake events.
+pub fn schedule_borderless_settle(app: tauri::AppHandle) {
+    DISPLAY_SETTLE_GEN.fetch_add(1, Ordering::SeqCst);
+    if DISPLAY_SETTLE_ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    let spawned = std::thread::Builder::new()
+        .name("slate-display-settle".to_string())
+        .spawn(move || {
+            let _guard = SettleGuard;
+            loop {
+                let gen_before = DISPLAY_SETTLE_GEN.load(Ordering::SeqCst);
+                std::thread::sleep(DISPLAY_SETTLE_DELAY);
+                if DISPLAY_SETTLE_GEN.load(Ordering::SeqCst) != gen_before {
+                    continue;
+                }
+                if !crate::media_audio::is_main_window_visible() {
+                    return;
+                }
+                if let Some(main_win) = app.get_window("main") {
+                    let target = app
+                        .try_state::<SettingsState>()
+                        .and_then(|s| s.target_monitor());
+                    apply_borderless_bounds(&main_win, target.as_deref());
+                }
+                return;
+            }
+        });
+    if spawned.is_err() {
+        DISPLAY_SETTLE_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(windows)]
+mod display_hook {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::OnceLock;
+    use tauri::Manager;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, WM_DISPLAYCHANGE,
+        WNDPROC,
+    };
+
+    static MAIN_APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+    static ORIG_MAIN_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn main_display_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let orig_ptr = ORIG_MAIN_WNDPROC.load(Ordering::SeqCst);
+        let result = if orig_ptr != 0 {
+            let orig_fn: WNDPROC = unsafe { std::mem::transmute(orig_ptr) };
+            unsafe { CallWindowProcW(orig_fn, hwnd, msg, wparam, lparam) }
+        } else {
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        };
+
+        if msg == WM_DISPLAYCHANGE && crate::media_audio::is_main_window_visible() {
+            if let Some(app) = MAIN_APP_HANDLE.get() {
+                if let Some(main_win) = app.get_window("main") {
+                    let target = app
+                        .try_state::<super::SettingsState>()
+                        .and_then(|s| s.target_monitor());
+                    super::apply_borderless_bounds(&main_win, target.as_deref());
+                }
+                super::schedule_borderless_settle(app.clone());
+            }
+        }
+
+        result
+    }
+
+    pub fn install(app: &tauri::AppHandle, main_win: &tauri::Window) {
+        let _ = MAIN_APP_HANDLE.set(app.clone());
+        if ORIG_MAIN_WNDPROC.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        if let Ok(raw_hwnd) = main_win.hwnd() {
+            let hwnd = HWND(raw_hwnd.0 as _);
+            let prev = unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, main_display_wndproc as *const () as isize)
+            };
+            if prev != 0 {
+                ORIG_MAIN_WNDPROC.store(prev, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod display_hook {
+    pub fn install(_app: &tauri::AppHandle, _main_win: &tauri::Window) {}
+}
+
+pub fn install_display_change_hook(app: &tauri::AppHandle, main_win: &tauri::Window) {
+    display_hook::install(app, main_win);
+}
+
 pub fn parse_toggle_shortcut(raw: &str) -> Option<Shortcut> {
     let cleaned = raw.trim();
     if cleaned.is_empty() {
@@ -470,7 +586,7 @@ pub fn is_main_toggle_shortcut(shortcut: &Shortcut) -> bool {
 pub fn handle_main_toggle_shortcut(app: &tauri::AppHandle) {
     if let Some(main_win) = app.get_window("main") {
         if main_win.is_visible().unwrap_or(false) && !main_win.is_minimized().unwrap_or(false) {
-            let _ = main_win.hide();
+            crate::system_app::hide_main_window_to_tray(app);
             return;
         }
     }
@@ -537,8 +653,9 @@ pub fn update_app_settings(
     }
     if monitor_changed {
         if let Some(main_win) = app.get_window("main") {
-            if main_win.is_visible().unwrap_or(false) {
+            if crate::media_audio::is_main_window_visible() {
                 force_apply_borderless_bounds(&main_win, full.target_monitor.as_deref());
+                schedule_borderless_settle(app.clone());
                 let _ = app.emit("slate:layout-changed", ());
             }
         }
@@ -657,9 +774,7 @@ pub fn close_main_window(
     tray_state: tauri::State<'_, crate::system_app::AppTrayState>,
 ) -> Result<(), String> {
     if settings_state.close_to_tray() {
-        if let Some(main_win) = app.get_window("main") {
-            let _ = main_win.hide();
-        }
+        crate::system_app::hide_main_window_to_tray(&app);
     } else {
         tray_state.is_quitting.store(true, Ordering::SeqCst);
         crate::system_app::cleanup_tray(&app);

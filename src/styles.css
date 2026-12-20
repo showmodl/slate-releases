@@ -3462,3 +3462,12 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
   border-color: rgba(var(--accent-rgb), 0.65);
   color: #ffffff;
 }
+
+/* ---------- Deep sleep in tray (pauses decorative animations) ---------- */
+
+body.slate-sleeping,
+body.slate-sleeping *,
+body.slate-sleeping *::before,
+body.slate-sleeping *::after {
+  animation-play-state: paused !important;
+}

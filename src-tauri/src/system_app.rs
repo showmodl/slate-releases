@@ -25,7 +25,18 @@ impl Default for AppTrayState {
     }
 }
 
+pub fn hide_main_window_to_tray(app: &tauri::AppHandle) {
+    crate::media_audio::set_main_visible_flag(false);
+    let _ = app.emit("slate://main-sleep", ());
+    if let Some(main_win) = app.get_window("main") {
+        let _ = main_win.hide();
+    } else if let Some(main_wv) = app.get_webview_window("main") {
+        let _ = main_wv.hide();
+    }
+}
+
 pub fn show_main_window(app: &tauri::AppHandle) {
+    crate::media_audio::set_main_visible_flag(true);
     let target_monitor = app
         .try_state::<crate::settings::SettingsState>()
         .and_then(|s| s.target_monitor());
@@ -34,6 +45,8 @@ pub fn show_main_window(app: &tauri::AppHandle) {
         let _ = main_win.unminimize();
         let _ = main_win.show();
         let _ = main_win.set_focus();
+        crate::settings::schedule_borderless_settle(app.clone());
+        let _ = app.emit("slate://main-wake", ());
         let _ = app.emit("slate:main-restored", ());
         let _ = app.emit("slate:window-restored", ());
         let _ = app.emit("slate:layout-changed", ());
@@ -41,6 +54,7 @@ pub fn show_main_window(app: &tauri::AppHandle) {
         let _ = main_wv.unminimize();
         let _ = main_wv.show();
         let _ = main_wv.set_focus();
+        let _ = app.emit("slate://main-wake", ());
         let _ = app.emit("slate:main-restored", ());
         let _ = app.emit("slate:window-restored", ());
         let _ = app.emit("slate:layout-changed", ());

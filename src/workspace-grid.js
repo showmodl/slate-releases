@@ -255,7 +255,8 @@ function rectsOverlapPx(a, b) {
 }
 
 function syncAllWebPanels() {
-  const isPageVisible = document.visibilityState === 'visible';
+  const isPageVisible =
+    document.visibilityState === 'visible' && !document.body.classList.contains('slate-sleeping');
   const dockRect = document.querySelector('.bottom-dock')?.getBoundingClientRect();
   const dockLimit = dockRect && dockRect.height > 0 ? dockRect.top - 8 : window.innerHeight;
 
@@ -3238,9 +3239,13 @@ function bindClipperEvents() {
 }
 
 function startAutoRefreshLoop() {
-  if (autoRefreshTimerId !== null) return;
+  if (autoRefreshTimerId !== null || document.body.classList.contains('slate-sleeping')) return;
   autoRefreshTimerId = setInterval(() => {
-    if (document.visibilityState !== 'visible' || isLayoutDragging) return;
+    if (
+      document.visibilityState !== 'visible' ||
+      document.body.classList.contains('slate-sleeping') ||
+      isLayoutDragging
+    ) return;
     const now = Date.now();
 
     for (const state of spaces.values()) {
@@ -3386,3 +3391,15 @@ window.addEventListener('resize', () => {
   }, 320);
 });
 document.addEventListener('visibilitychange', scheduleWebPanelsSync);
+window.addEventListener('slate:sleep-changed', (e) => {
+  if (e.detail?.sleeping) {
+    if (autoRefreshTimerId !== null) {
+      clearInterval(autoRefreshTimerId);
+      autoRefreshTimerId = null;
+    }
+    hideAllWebPanels();
+  } else {
+    startAutoRefreshLoop();
+    scheduleWebPanelsSync();
+  }
+});

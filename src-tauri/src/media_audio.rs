@@ -1,4 +1,236 @@
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const POLLER_ACTIVE_INTERVAL: Duration = Duration::from_millis(650);
+const CACHE_MAX_AGE: Duration = Duration::from_millis(1400);
+
+static MAIN_VISIBLE: AtomicBool = AtomicBool::new(false);
+static ISLAND_VISIBLE: AtomicBool = AtomicBool::new(false);
+static POLLER_STARTED: AtomicBool = AtomicBool::new(false);
+
+struct PollerWake {
+    generation: Mutex<u64>,
+    cvar: Condvar,
+}
+
+static POLLER_WAKE: OnceLock<PollerWake> = OnceLock::new();
+
+fn poller_wake() -> &'static PollerWake {
+    POLLER_WAKE.get_or_init(|| PollerWake {
+        generation: Mutex::new(0),
+        cvar: Condvar::new(),
+    })
+}
+
+pub fn is_main_window_visible() -> bool {
+    MAIN_VISIBLE.load(Ordering::SeqCst)
+}
+
+pub fn is_island_window_visible() -> bool {
+    ISLAND_VISIBLE.load(Ordering::SeqCst)
+}
+
+pub fn is_any_audio_ui_visible() -> bool {
+    is_main_window_visible() || is_island_window_visible()
+}
+
+pub fn wake_audio_poller() {
+    let wake = poller_wake();
+    if let Ok(mut g) = wake.generation.lock() {
+        *g = g.wrapping_add(1);
+    }
+    wake.cvar.notify_all();
+}
+
+pub fn set_main_visible_flag(visible: bool) {
+    let wake = poller_wake();
+    if let Ok(mut g) = wake.generation.lock() {
+        MAIN_VISIBLE.store(visible, Ordering::SeqCst);
+        *g = g.wrapping_add(1);
+    } else {
+        MAIN_VISIBLE.store(visible, Ordering::SeqCst);
+    }
+    if !visible && !is_any_audio_ui_visible() {
+        invalidate_audio_cache();
+    }
+    wake.cvar.notify_all();
+}
+
+pub fn set_island_visible_flag(visible: bool) {
+    let wake = poller_wake();
+    if let Ok(mut g) = wake.generation.lock() {
+        ISLAND_VISIBLE.store(visible, Ordering::SeqCst);
+        *g = g.wrapping_add(1);
+    } else {
+        ISLAND_VISIBLE.store(visible, Ordering::SeqCst);
+    }
+    if !visible && !is_any_audio_ui_visible() {
+        invalidate_audio_cache();
+    }
+    wake.cvar.notify_all();
+}
+
+pub fn should_skip_audio_pid(pid: u32, self_pid: u32) -> bool {
+    pid == 0 || pid == self_pid
+}
+
+fn normalize_exe_path(path: &str) -> String {
+    path.trim().replace('/', "\\").to_ascii_lowercase()
+}
+
+fn current_exe_normalized() -> Option<&'static str> {
+    static CURRENT_EXE: OnceLock<Option<String>> = OnceLock::new();
+    CURRENT_EXE
+        .get_or_init(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.to_str().map(normalize_exe_path))
+                .filter(|s| !s.is_empty())
+        })
+        .as_deref()
+}
+
+#[derive(Clone)]
+struct CachedAudioSnapshot {
+    mixer: AudioMixerState,
+    media_default: MediaState,
+    media_sessions: Vec<MediaSessionInfo>,
+    updated_at: Instant,
+}
+
+static AUDIO_CACHE: OnceLock<Mutex<Option<CachedAudioSnapshot>>> = OnceLock::new();
+
+fn audio_cache_slot() -> &'static Mutex<Option<CachedAudioSnapshot>> {
+    AUDIO_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn invalidate_audio_cache() {
+    if let Ok(mut guard) = audio_cache_slot().lock() {
+        *guard = None;
+    }
+}
+
+fn store_audio_cache(
+    mixer: AudioMixerState,
+    media_default: MediaState,
+    media_sessions: Vec<MediaSessionInfo>,
+) {
+    if let Ok(mut guard) = audio_cache_slot().lock() {
+        *guard = Some(CachedAudioSnapshot {
+            mixer,
+            media_default,
+            media_sessions,
+            updated_at: Instant::now(),
+        });
+    }
+}
+
+fn read_fresh_audio_cache(max_age: Duration) -> Option<CachedAudioSnapshot> {
+    let guard = audio_cache_slot().lock().ok()?;
+    let snap = guard.as_ref()?;
+    if snap.updated_at.elapsed() <= max_age {
+        Some(snap.clone())
+    } else {
+        None
+    }
+}
+
+fn after_audio_mutation() {
+    invalidate_audio_cache();
+    if is_any_audio_ui_visible() {
+        wake_audio_poller();
+    }
+}
+
+pub fn start_audio_poller() {
+    if POLLER_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("slate-audio-poller".to_string())
+        .spawn(|| {
+            let wake = poller_wake();
+            let mut seen_gen = 0_u64;
+            loop {
+                if !is_any_audio_ui_visible() {
+                    invalidate_audio_cache();
+                    let mut guard = match wake.generation.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    while !is_any_audio_ui_visible() {
+                        guard = match wake.cvar.wait(guard) {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                    }
+                    seen_gen = *guard;
+                    drop(guard);
+                }
+
+                // All COM/WinRT objects are created and dropped inside collect_unified_snapshot()
+                // so zero audio handles remain open when sleeping in tray.
+                if let Ok((mixer, media_default, media_sessions)) =
+                    win_impl::collect_unified_snapshot()
+                {
+                    if is_any_audio_ui_visible() {
+                        store_audio_cache(mixer, media_default, media_sessions);
+                    } else {
+                        invalidate_audio_cache();
+                    }
+                }
+
+                let guard = match wake.generation.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                if !is_any_audio_ui_visible() {
+                    drop(guard);
+                    continue;
+                }
+                if *guard == seen_gen {
+                    let (next_guard, _) = match wake.cvar.wait_timeout(guard, POLLER_ACTIVE_INTERVAL)
+                    {
+                        Ok(res) => res,
+                        Err(p) => p.into_inner(),
+                    };
+                    seen_gen = *next_guard;
+                } else {
+                    seen_gen = *guard;
+                }
+            }
+        });
+}
+
+fn pick_smtc_summary(
+    sessions: &[MediaSessionInfo],
+    current_id: Option<&str>,
+) -> (bool, String, String, bool, String) {
+    let chosen = sessions
+        .iter()
+        .find(|s| s.is_playing)
+        .or_else(|| current_id.and_then(|cid| sessions.iter().find(|s| s.session_id == cid)))
+        .or_else(|| sessions.iter().find(|s| !s.title.trim().is_empty()))
+        .or_else(|| sessions.first());
+    let Some(s) = chosen else {
+        return (false, String::new(), String::new(), false, String::new());
+    };
+    let has_session = s.is_playing || !s.title.trim().is_empty() || !s.artist.trim().is_empty();
+    (
+        has_session,
+        s.title.clone(),
+        s.artist.clone(),
+        s.is_playing,
+        s.session_id.clone(),
+    )
+}
+
+#[tauri::command]
+pub fn get_main_sleep_state() -> bool {
+    !is_main_window_visible()
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -516,6 +748,7 @@ mod win_impl {
         };
         let count = unsafe { sessions.GetCount() }.unwrap_or(0);
         let self_pid = std::process::id();
+        let self_exe = super::current_exe_normalized();
 
         let mut all = Vec::new();
         for i in 0..count {
@@ -531,12 +764,18 @@ mod win_impl {
                 continue;
             }
             let pid = unsafe { ctrl2.GetProcessId() }.unwrap_or(0);
-            if pid == 0 || pid == self_pid {
+            if super::should_skip_audio_pid(pid, self_pid) {
                 continue;
             }
             let Some((proc_stem, full_path)) = process_info_by_pid(pid) else {
                 continue;
             };
+            if let Some(own_exe) = self_exe
+                && !full_path.is_empty()
+                && super::normalize_exe_path(&full_path) == own_exe
+            {
+                continue;
+            }
             let Ok(volume) = ctrl.cast::<ISimpleAudioVolume>() else {
                 continue;
             };
@@ -795,10 +1034,13 @@ mod win_impl {
         })
     }
 
-    pub fn collect_audio_mixer_state() -> Result<AudioMixerState, String> {
+    pub fn collect_unified_snapshot(
+    ) -> Result<(AudioMixerState, MediaState, Vec<MediaSessionInfo>), String> {
         let _com = ComGuard::init()?;
-        let (gsmtc_sessions, _current_id) = read_all_gsmtc_sessions();
-        let (system_volume, system_muted, _) = read_audio_summary();
+        let (gsmtc_sessions, current_id) = read_all_gsmtc_sessions();
+        let (has_session, title, artist, is_playing, _source_app_id) =
+            super::pick_smtc_summary(&gsmtc_sessions, current_id.as_deref());
+        let (system_volume, system_muted, output_device) = read_audio_summary();
         let endpoint_peak = default_endpoint_volume()
             .ok()
             .map(|(dev, _)| read_master_peak(&dev))
@@ -850,9 +1092,11 @@ mod win_impl {
             let muted = unsafe { primary.volume.GetMute() }
                 .map(BOOL::as_bool)
                 .unwrap_or(false);
-            let raw_disp = group
-                .iter()
-                .find_map(|s| s.raw_display.as_deref().filter(|t| !t.trim().is_empty() && !t.trim().starts_with('@')));
+            let raw_disp = group.iter().find_map(|s| {
+                s.raw_display
+                    .as_deref()
+                    .filter(|t| !t.trim().is_empty() && !t.trim().starts_with('@'))
+            });
             let is_registered_game = group.iter().any(|s| {
                 let full_opt = (!s.full_path.trim().is_empty()).then_some(s.full_path.as_str());
                 crate::games::is_process_registered_game(&proc_stem, full_opt)
@@ -891,13 +1135,35 @@ mod win_impl {
         sort_app_sessions(&mut sessions, active_media_process.as_deref());
         let master_peak = endpoint_peak.max(max_session_peak).clamp(0.0, 1.0);
 
-        Ok(AudioMixerState {
+        let (volume, muted, volume_target, is_app_volume) = active_media_process
+            .as_deref()
+            .and_then(|proc_name| sessions.iter().find(|s| s.process_name == proc_name))
+            .map(|s| (u32::from(s.volume), s.muted, s.display_name.clone(), true))
+            .unwrap_or_else(|| (system_volume, system_muted, "Система".to_string(), false));
+
+        let mixer = AudioMixerState {
             master_volume: system_volume.min(100) as u8,
             master_muted: system_muted,
             master_peak,
-            active_media_process,
+            active_media_process: active_media_process.clone(),
             sessions,
-        })
+        };
+        let media_default = MediaState {
+            has_session,
+            title,
+            artist,
+            is_playing,
+            volume,
+            muted,
+            system_volume,
+            system_muted,
+            volume_target,
+            is_app_volume,
+            active_media_process,
+            output_device,
+        };
+
+        Ok((mixer, media_default, gsmtc_sessions))
     }
 
     pub fn apply_app_session_volume(process_name: &str, volume: u8) -> Result<(), String> {
@@ -1229,6 +1495,15 @@ mod win_impl {
         })
     }
 
+    pub fn collect_unified_snapshot(
+    ) -> Result<(AudioMixerState, MediaState, Vec<MediaSessionInfo>), String> {
+        Ok((
+            collect_audio_mixer_state()?,
+            collect_media_state(None)?,
+            collect_media_sessions()?,
+        ))
+    }
+
     pub fn collect_audio_mixer_state() -> Result<AudioMixerState, String> {
         Ok(AudioMixerState {
             master_volume: 0,
@@ -1294,6 +1569,41 @@ mod win_impl {
 
 #[tauri::command]
 pub async fn get_media_state(target_process: Option<String>) -> Result<MediaState, String> {
+    if is_any_audio_ui_visible()
+        && let Some(snap) = read_fresh_audio_cache(CACHE_MAX_AGE)
+    {
+        if let Some(target_raw) = target_process.as_deref() {
+            let target = normalize_process_stem(target_raw);
+            if !target.is_empty() {
+                let mut state = snap.media_default;
+                if let Some(s) = snap.mixer.sessions.iter().find(|s| s.process_name == target) {
+                    state.volume = u32::from(s.volume);
+                    state.muted = s.muted;
+                    state.volume_target = s.display_name.clone();
+                    state.is_app_volume = true;
+                } else {
+                    state.volume = state.system_volume;
+                    state.muted = state.system_muted;
+                    state.volume_target = "Система".to_string();
+                    state.is_app_volume = false;
+                }
+                return Ok(state);
+            }
+        }
+        return Ok(snap.media_default);
+    }
+
+    if target_process.is_none() {
+        let (mixer, media_default, media_sessions) =
+            tauri::async_runtime::spawn_blocking(win_impl::collect_unified_snapshot)
+                .await
+                .map_err(|e| e.to_string())??;
+        if is_any_audio_ui_visible() {
+            store_audio_cache(mixer, media_default.clone(), media_sessions);
+        }
+        return Ok(media_default);
+    }
+
     tauri::async_runtime::spawn_blocking(move || {
         win_impl::collect_media_state(target_process.as_deref())
     })
@@ -1303,47 +1613,70 @@ pub async fn get_media_state(target_process: Option<String>) -> Result<MediaStat
 
 #[tauri::command]
 pub async fn get_audio_sessions() -> Result<AudioMixerState, String> {
-    tauri::async_runtime::spawn_blocking(win_impl::collect_audio_mixer_state)
-        .await
-        .map_err(|e| e.to_string())?
+    if is_any_audio_ui_visible()
+        && let Some(snap) = read_fresh_audio_cache(CACHE_MAX_AGE)
+    {
+        return Ok(snap.mixer);
+    }
+    let (mixer, media_default, media_sessions) =
+        tauri::async_runtime::spawn_blocking(win_impl::collect_unified_snapshot)
+            .await
+            .map_err(|e| e.to_string())??;
+    if is_any_audio_ui_visible() {
+        store_audio_cache(mixer.clone(), media_default, media_sessions);
+    }
+    Ok(mixer)
 }
 
 #[tauri::command]
 pub async fn set_app_session_volume(process_name: String, volume: u8) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         win_impl::apply_app_session_volume(&process_name, volume)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn set_app_session_mute(process_name: String, muted: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         win_impl::apply_app_session_mute(&process_name, muted)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn set_master_volume(volume: u8) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         win_impl::apply_system_volume(u32::from(volume)).map(|_| ())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn set_master_mute(muted: bool) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || win_impl::apply_master_mute(muted))
+    let res = tauri::async_runtime::spawn_blocking(move || win_impl::apply_master_mute(muted))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn get_media_sessions() -> Result<Vec<MediaSessionInfo>, String> {
+    if is_any_audio_ui_visible()
+        && let Some(snap) = read_fresh_audio_cache(CACHE_MAX_AGE)
+    {
+        return Ok(snap.media_sessions);
+    }
     tauri::async_runtime::spawn_blocking(win_impl::collect_media_sessions)
         .await
         .map_err(|e| e.to_string())?
@@ -1351,9 +1684,11 @@ pub async fn get_media_sessions() -> Result<Vec<MediaSessionInfo>, String> {
 
 #[tauri::command]
 pub async fn media_control(action: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || win_impl::run_media_control(&action))
+    let res = tauri::async_runtime::spawn_blocking(move || win_impl::run_media_control(&action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
@@ -1362,41 +1697,52 @@ pub async fn media_control_target(
     app_key: Option<String>,
     action: String,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let res = tauri::async_runtime::spawn_blocking(move || {
         win_impl::run_media_control_target(session_id.as_deref(), app_key.as_deref(), &action)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn set_system_volume(level: u32) -> Result<u32, String> {
-    tauri::async_runtime::spawn_blocking(move || win_impl::apply_system_volume(level))
+    let res = tauri::async_runtime::spawn_blocking(move || win_impl::apply_system_volume(level))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn toggle_system_mute() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(win_impl::flip_system_mute)
+    let res = tauri::async_runtime::spawn_blocking(win_impl::flip_system_mute)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn set_island_volume(level: u32, force_system: Option<bool>) -> Result<u32, String> {
     let force = force_system.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || win_impl::apply_island_volume(level, force))
-        .await
-        .map_err(|e| e.to_string())?
+    let res =
+        tauri::async_runtime::spawn_blocking(move || win_impl::apply_island_volume(level, force))
+            .await
+            .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
 pub async fn toggle_island_mute(force_system: Option<bool>) -> Result<bool, String> {
     let force = force_system.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || win_impl::flip_island_mute(force))
+    let res = tauri::async_runtime::spawn_blocking(move || win_impl::flip_island_mute(force))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[tauri::command]
@@ -1408,9 +1754,12 @@ pub async fn list_audio_outputs() -> Result<Vec<AudioOutputDevice>, String> {
 
 #[tauri::command]
 pub async fn set_audio_output(device_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || win_impl::switch_audio_output(&device_id))
-        .await
-        .map_err(|e| e.to_string())?
+    let res =
+        tauri::async_runtime::spawn_blocking(move || win_impl::switch_audio_output(&device_id))
+            .await
+            .map_err(|e| e.to_string())?;
+    after_audio_mutation();
+    res
 }
 
 #[cfg(all(test, windows))]
@@ -1554,5 +1903,31 @@ mod tests {
         assert_eq!(list[0].process_name, "chrome");
         assert_eq!(list[1].process_name, "spotify");
         assert_eq!(list[2].process_name, "discord");
+    }
+
+    #[test]
+    fn excludes_zero_and_self_pid_from_audio_sessions() {
+        assert!(super::should_skip_audio_pid(0, 1234));
+        assert!(super::should_skip_audio_pid(1234, 1234));
+        assert!(!super::should_skip_audio_pid(5678, 1234));
+    }
+
+    #[test]
+    fn visibility_flags_gate_audio_poller_activity() {
+        super::set_main_visible_flag(false);
+        super::set_island_visible_flag(false);
+        assert!(!super::is_any_audio_ui_visible());
+
+        super::set_island_visible_flag(true);
+        assert!(super::is_any_audio_ui_visible());
+
+        super::set_island_visible_flag(false);
+        assert!(!super::is_any_audio_ui_visible());
+
+        super::set_main_visible_flag(true);
+        assert!(super::is_any_audio_ui_visible());
+
+        super::set_main_visible_flag(false);
+        assert!(!super::is_any_audio_ui_visible());
     }
 }

@@ -261,6 +261,7 @@ export function initAiDrawer() {
       isModalOpen ||
       isResizing ||
       document.visibilityState !== 'visible' ||
+      document.body.classList.contains('slate-sleeping') ||
       state.provider === 'local'
     ) {
       hideAllCloudWebViews();
@@ -674,6 +675,14 @@ export function initAiDrawer() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {
       hideAllCloudWebViews();
+    } else if (isOpen && !document.body.classList.contains('slate-sleeping')) {
+      syncDrawerWebView();
+    }
+  });
+
+  window.addEventListener('slate:sleep-changed', (e) => {
+    if (e.detail?.sleeping) {
+      hideAllCloudWebViews();
     } else if (isOpen) {
       syncDrawerWebView();
     }
@@ -823,13 +832,9 @@ export function initAiDrawer() {
     }
   });
 
-  // Initial setup
+  // Initial setup — keep AI WebView2 strictly lazy until user explicitly opens the drawer.
   applyProviderUi();
   syncCssWidth();
   renderLocalHistory();
   if (portToggleBtn) portToggleBtn.textContent = `:${getAiPort()}`;
-
-  if (state.pinned) {
-    requestAnimationFrame(() => openDrawer());
-  }
 }

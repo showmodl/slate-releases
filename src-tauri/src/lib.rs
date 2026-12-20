@@ -14,7 +14,7 @@ mod web_panels;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 fn clean_input_path(raw: &str) -> Result<&str, String> {
@@ -168,32 +168,43 @@ pub fn run() {
                 let _ = games::scan_games();
             });
 
+            if let Some(main_win) = app.get_window("main") {
+                settings::install_display_change_hook(app.handle(), &main_win);
+            }
+
             let is_minimized = std::env::args().any(|a| a == "--minimized");
             let is_legacy_autostart = std::env::args().any(|a| a == "--autostart");
 
             if is_minimized {
                 // Keep main window hidden in the system tray when launched with --minimized.
+                media_audio::set_main_visible_flag(false);
             } else if is_legacy_autostart {
+                media_audio::set_main_visible_flag(false);
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     std::thread::sleep(std::time::Duration::from_millis(700));
                     startup_toast::trigger_autostart_greeting(&handle);
                 });
             } else if let Some(main_win) = app.get_window("main") {
+                media_audio::set_main_visible_flag(true);
                 settings::force_apply_borderless_bounds(
                     &main_win,
                     initial_settings.target_monitor.as_deref(),
                 );
                 let _ = main_win.show();
                 let _ = main_win.set_focus();
+                settings::schedule_borderless_settle(app.handle().clone());
+                let _ = app.emit("slate://main-wake", ());
             }
+            media_audio::start_audio_poller();
             Ok(())
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(true) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
-                if window.label() == "main" {
+                if window.label() == "main" && media_audio::is_main_window_visible() {
                     let target = window.state::<settings::SettingsState>().target_monitor();
                     settings::apply_borderless_bounds(window, target.as_deref());
+                    settings::schedule_borderless_settle(window.app_handle().clone());
                 }
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
@@ -205,11 +216,17 @@ pub fn run() {
                     let close_to_tray = window.state::<settings::SettingsState>().close_to_tray();
                     api.prevent_close();
                     if close_to_tray {
-                        let _ = window.hide();
+                        system_app::hide_main_window_to_tray(window.app_handle());
                     } else {
                         tray_state.is_quitting.store(true, Ordering::SeqCst);
                         system_app::cleanup_tray(window.app_handle());
                         window.app_handle().exit(0);
+                    }
+                } else if window.label() == "dynamic_island" {
+                    let tray_state = window.state::<system_app::AppTrayState>();
+                    if !tray_state.is_quitting.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = island::hide_island_for_app(window.app_handle());
                     }
                 }
             }
@@ -222,6 +239,8 @@ pub fn run() {
                         system_app::cleanup_tray(window.app_handle());
                         window.app_handle().exit(0);
                     }
+                } else if window.label() == "dynamic_island" {
+                    island::set_island_visible(window.app_handle(), false);
                 }
             }
             _ => {}
@@ -262,6 +281,7 @@ pub fn run() {
             quick_capture::submit_quick_capture,
             media_audio::get_media_state,
             media_audio::get_media_sessions,
+            media_audio::get_main_sleep_state,
             media_audio::media_control,
             media_audio::media_control_target,
             media_audio::set_system_volume,

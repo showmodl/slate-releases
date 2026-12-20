@@ -39,9 +39,14 @@ document.addEventListener('DOMContentLoaded', () => {
   let hideTimer = null;
   let hidingAnimTimer = null;
   let windowShrinkTimer = null;
+  let followUpRefreshTimer = null;
   let unfreezeTimer = null;
+  let revealRafId = null;
+  let accordionRafId = null;
   let currentWindowHeight = BASE_ISLAND_HEIGHT;
 
+  let islandSleeping = true;
+  let wakeSessionSeq = 0;
   let isVisible = false;
   let isHiding = false;
   let isPointerInside = false;
@@ -55,6 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let frozenMixerOrder = null;
   let inFlight = false;
   let lastTrackSig = null;
+  const activeThrottles = [];
 
   let targetMode = 'auto'; // 'auto' | 'pinned' | 'system'
   let pinnedProcess = null;
@@ -195,7 +201,7 @@ document.addEventListener('DOMContentLoaded', () => {
         fn(...args);
       }
     };
-    return {
+    const handle = {
       schedule(...args) {
         latestArgs = args;
         if (timer === null) {
@@ -212,7 +218,16 @@ document.addEventListener('DOMContentLoaded', () => {
         latestArgs = null;
         fn(...args);
       },
+      cancel() {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        latestArgs = null;
+      },
     };
+    activeThrottles.push(handle);
+    return handle;
   };
 
   const isDraggingSlider = () => Boolean(isDraggingVol || isDraggingMaster || draggingMixerProc);
@@ -224,6 +239,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (hideTimer !== null) {
       clearTimeout(hideTimer);
       hideTimer = null;
+    }
+  };
+
+  const clearRafs = () => {
+    if (revealRafId !== null) {
+      cancelAnimationFrame(revealRafId);
+      revealRafId = null;
+    }
+    if (accordionRafId !== null) {
+      cancelAnimationFrame(accordionRafId);
+      accordionRafId = null;
     }
   };
 
@@ -241,6 +267,26 @@ document.addEventListener('DOMContentLoaded', () => {
       clearTimeout(windowShrinkTimer);
       windowShrinkTimer = null;
     }
+    if (followUpRefreshTimer !== null) {
+      clearTimeout(followUpRefreshTimer);
+      followUpRefreshTimer = null;
+    }
+    clearRafs();
+    for (const t of activeThrottles) {
+      t.cancel();
+    }
+  };
+
+  const scheduleFollowUpRefresh = (delayMs) => {
+    if (islandSleeping || !isVisible) return;
+    if (followUpRefreshTimer !== null) {
+      clearTimeout(followUpRefreshTimer);
+      followUpRefreshTimer = null;
+    }
+    followUpRefreshTimer = setTimeout(() => {
+      followUpRefreshTimer = null;
+      refreshMedia();
+    }, delayMs);
   };
 
   const shortenDeviceLabel = (name) => {
@@ -260,6 +306,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const updateAccordionLayout = () => {
+    if (islandSleeping || !isVisible) return;
     if (windowShrinkTimer !== null) {
       clearTimeout(windowShrinkTimer);
       windowShrinkTimer = null;
@@ -272,6 +319,8 @@ document.addEventListener('DOMContentLoaded', () => {
       : compactH;
 
     const applyClasses = () => {
+      accordionRafId = null;
+      if (islandSleeping || !isVisible) return;
       mixerWrapEl?.classList.toggle('is-open', isMixerOpen);
       devicesWrapEl?.classList.toggle('is-open', isDevicesOpen);
       volTargetBtn?.classList.toggle('is-expanded', isMixerOpen);
@@ -281,13 +330,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (targetHeight >= currentWindowHeight) {
       currentWindowHeight = targetHeight;
       invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: targetHeight }).catch(() => {});
-      requestAnimationFrame(applyClasses);
+      if (accordionRafId !== null) cancelAnimationFrame(accordionRafId);
+      accordionRafId = requestAnimationFrame(applyClasses);
     } else {
       applyClasses();
       const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ACCORDION_MS + 12;
       windowShrinkTimer = setTimeout(() => {
         windowShrinkTimer = null;
-        if (isMixerOpen || isDevicesOpen) return;
+        if (islandSleeping || !isVisible || isMixerOpen || isDevicesOpen) return;
         const freshCompactH = measureCompactHeight();
         currentWindowHeight = freshCompactH;
         invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: freshCompactH }).catch(() => {});
@@ -296,21 +346,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const finishHideIsland = () => {
-    isHiding = false;
-    isVisible = false;
-    isPointerInside = false;
-    isDraggingVol = false;
-    isDraggingMaster = false;
-    draggingMixerProc = null;
-    isMixerOpen = false;
-    isDevicesOpen = false;
-    clearTimers();
-    mixerWrapEl?.classList.remove('is-open');
-    devicesWrapEl?.classList.remove('is-open');
-    volTargetBtn?.classList.remove('is-expanded');
-    deviceBtn?.classList.remove('is-expanded');
-    capsule.classList.remove('island-visible', 'is-visible', 'island-hiding');
-    currentWindowHeight = BASE_ISLAND_HEIGHT;
+    enterIslandSleep();
     invoke('hide_dynamic_island').catch(() => {});
   };
 
@@ -508,6 +544,9 @@ document.addEventListener('DOMContentLoaded', () => {
       pinnedProcess = null;
       if (targetMode === 'pinned') targetMode = 'auto';
     }
+    if (islandSleeping || !isVisible) {
+      return;
+    }
     if (!lastMediaState && !lastMixerState) {
       renderHiddenSection();
     } else {
@@ -609,7 +648,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const val = Math.max(0, Math.min(100, Number(slider.value) || 0));
         finish();
         throttled.flush(val);
-        setTimeout(refreshMedia, 60);
+        scheduleFollowUpRefresh(60);
       });
 
       entry = {
@@ -698,7 +737,7 @@ document.addEventListener('DOMContentLoaded', () => {
           appKey: curSession.processName || ms.appKey || null,
           action: 'play_pause',
         }).catch(() => {});
-        setTimeout(refreshMedia, 140);
+        scheduleFollowUpRefresh(140);
       });
 
       hideBtn.addEventListener('click', async (e) => {
@@ -766,7 +805,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const val = Math.max(0, Math.min(100, Number(slider.value) || 0));
         finish();
         throttled.flush(val);
-        setTimeout(refreshMedia, 60);
+        scheduleFollowUpRefresh(60);
       });
 
       entry = {
@@ -926,6 +965,11 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const renderCombined = (options = {}) => {
+    if (islandSleeping || !isVisible) {
+      dotEl?.classList.remove('is-playing');
+      playBtn?.classList.remove('is-playing');
+      return;
+    }
     const media = lastMediaState;
     const mixer = lastMixerState;
     if (!media && !mixer) return;
@@ -1071,14 +1115,16 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const refreshMedia = async () => {
-    if (!isVisible || inFlight) return;
+    if (islandSleeping || !isVisible || inFlight) return;
     inFlight = true;
+    const seq = wakeSessionSeq;
     try {
       const [media, mixer, sessions] = await Promise.all([
         invoke('get_media_state'),
         invoke('get_audio_sessions'),
         invoke('get_media_sessions').catch(() => null),
       ]);
+      if (islandSleeping || !isVisible || seq !== wakeSessionSeq) return;
       if (Array.isArray(sessions)) {
         lastMediaSessions = sessions;
       }
@@ -1100,8 +1146,11 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const refreshOutputs = async () => {
+    if (islandSleeping || !isVisible) return;
+    const seq = wakeSessionSeq;
     try {
       const devices = await invoke('list_audio_outputs');
+      if (islandSleeping || !isVisible || seq !== wakeSessionSeq) return;
       if (!Array.isArray(devices)) return;
       cachedDevices = devices;
       renderDevicesPanel(devices);
@@ -1110,31 +1159,44 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  const setIslandVisible = (visible) => {
-    const nextVis = Boolean(visible);
-    if (!nextVis) {
-      clearTimers();
-      clearUnfreezeTimer();
-      isVisible = false;
-      isHiding = false;
-      isPointerInside = false;
-      isDraggingVol = false;
-      isDraggingMaster = false;
-      draggingMixerProc = null;
-      isMixerOpen = false;
-      isDevicesOpen = false;
-      frozenMixerOrder = null;
-      lastTrackSig = null;
-      mixerWrapEl?.classList.remove('is-open');
-      devicesWrapEl?.classList.remove('is-open');
-      volTargetBtn?.classList.remove('is-expanded');
-      deviceBtn?.classList.remove('is-expanded');
-      capsule.classList.remove('island-visible', 'is-visible', 'island-hiding');
-      currentWindowHeight = BASE_ISLAND_HEIGHT;
+  function enterIslandSleep() {
+    wakeSessionSeq += 1;
+    islandSleeping = true;
+    isVisible = false;
+    isHiding = false;
+    isPointerInside = false;
+    isDraggingVol = false;
+    isDraggingMaster = false;
+    draggingMixerProc = null;
+    isMixerOpen = false;
+    isDevicesOpen = false;
+    frozenMixerOrder = null;
+    lastTrackSig = null;
+    clearTimers();
+    clearUnfreezeTimer();
+    document.body.classList.add('slate-sleeping');
+    dotEl?.classList.remove('is-playing');
+    playBtn?.classList.remove('is-playing');
+    mixerWrapEl?.classList.remove('is-open');
+    devicesWrapEl?.classList.remove('is-open');
+    volTargetBtn?.classList.remove('is-expanded');
+    deviceBtn?.classList.remove('is-expanded');
+    capsule.classList.remove('island-visible', 'is-visible', 'island-hiding');
+    currentWindowHeight = BASE_ISLAND_HEIGHT;
+  }
+
+  function wakeIsland() {
+    if (!islandSleeping && isVisible) {
+      if (pollTimer === null && document.visibilityState === 'visible') {
+        pollTimer = setInterval(refreshMedia, POLL_MS);
+      }
+      armAutoHideTimer();
       return;
     }
-
+    wakeSessionSeq += 1;
     clearTimers();
+    clearUnfreezeTimer();
+    islandSleeping = false;
     isVisible = true;
     isHiding = false;
     isPointerInside = false;
@@ -1144,6 +1206,7 @@ document.addEventListener('DOMContentLoaded', () => {
     isMixerOpen = false;
     isDevicesOpen = false;
     lastTrackSig = null;
+    document.body.classList.remove('slate-sleeping');
 
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
@@ -1155,8 +1218,9 @@ document.addEventListener('DOMContentLoaded', () => {
     currentWindowHeight = compactH;
     invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: compactH }).catch(() => {});
 
-    requestAnimationFrame(() => {
-      if (isVisible && !isHiding) {
+    revealRafId = requestAnimationFrame(() => {
+      revealRafId = null;
+      if (!islandSleeping && isVisible && !isHiding) {
         capsule.classList.add('island-visible');
         if (!isMixerOpen && !isDevicesOpen) {
           const syncedH = measureCompactHeight();
@@ -1172,7 +1236,7 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshOutputs();
     pollTimer = setInterval(refreshMedia, POLL_MS);
     armAutoHideTimer();
-  };
+  }
 
   const onPointerEnterCapsule = () => {
     isPointerInside = true;
@@ -1222,7 +1286,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         await invoke('media_control', { action });
       }
-      setTimeout(refreshMedia, 140);
+      scheduleFollowUpRefresh(140);
     } catch {
       // ignore
     }
@@ -1232,6 +1296,12 @@ document.addEventListener('DOMContentLoaded', () => {
   playBtn.addEventListener('click', () => sendMediaAction('play_pause'));
   nextBtn.addEventListener('click', () => sendMediaAction('next'));
   closeBtn.addEventListener('click', () => beginAutoHide(true));
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !islandSleeping && isVisible) {
+      e.preventDefault();
+      beginAutoHide(true);
+    }
+  });
 
   const sendBottomVolume = (val) => {
     const target = resolveBottomTarget(lastMediaState, lastMixerState);
@@ -1265,7 +1335,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         await invoke('toggle_system_mute');
       }
-      setTimeout(refreshMedia, 80);
+      scheduleFollowUpRefresh(80);
     } catch {
       // ignore
     }
@@ -1353,13 +1423,32 @@ document.addEventListener('DOMContentLoaded', () => {
     const val = Math.max(0, Math.min(100, Number(volSlider.value) || 0));
     endAllSliderDrags();
     throttledBottomVol.flush(val);
-    setTimeout(refreshMedia, 60);
+    scheduleFollowUpRefresh(60);
   });
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      clearRafs();
+    } else if (!islandSleeping && isVisible) {
+      if (pollTimer !== null) clearInterval(pollTimer);
+      refreshMedia();
+      pollTimer = setInterval(refreshMedia, POLL_MS);
+      armAutoHideTimer();
+    }
+  });
+
+  // Keep Tauri listeners alive permanently during sleep so wake & blacklist sync work instantly.
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen === 'function') {
+    listen('slate://island-sleep', () => enterIslandSleep());
+    listen('slate://island-wake', () => wakeIsland());
     listen('slate:island-visibility', (event) => {
-      setIslandVisible(Boolean(event?.payload?.visible));
+      if (event?.payload?.visible) wakeIsland();
+      else enterIslandSleep();
     });
     listen('slate://audio-blacklist-changed', (event) => {
       if (Array.isArray(event?.payload)) {
@@ -1367,6 +1456,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  enterIslandSleep();
 
   invoke('get_hidden_audio_apps')
     .then((list) => {
@@ -1376,8 +1467,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   invoke('get_dynamic_island_visible')
     .then((visible) => {
-      if (visible && !isVisible) {
-        setIslandVisible(true);
+      if (visible) {
+        wakeIsland();
+      } else {
+        enterIslandSleep();
       }
     })
     .catch(() => {});

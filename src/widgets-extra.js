@@ -1615,10 +1615,23 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
         onIntervalComplete();
       } else if (left !== ctrl.remainingSec) {
         ctrl.remainingSec = left;
-        syncUi();
+        if (!document.body.classList.contains('slate-sleeping')) {
+          syncUi();
+        }
       }
     }, 250);
   };
+
+  if (ctrl.onSleepChanged) {
+    window.removeEventListener('slate:sleep-changed', ctrl.onSleepChanged);
+  }
+  ctrl.onSleepChanged = (e) => {
+    if (!e.detail?.sleeping && ctrl.running) {
+      ctrl.remainingSec = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
+      syncUi();
+    }
+  };
+  window.addEventListener('slate:sleep-changed', ctrl.onSleepChanged);
 
   ctrl.startFocus = () => {
     if (widget.data.mode !== 'focus') {
@@ -1758,7 +1771,7 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
   let inFlight = false;
   const pollStats = async () => {
     if (inFlight || !bodyEl.isConnected) return;
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || document.body.classList.contains('slate-sleeping')) return;
     const view = bodyEl.closest('.workspace-view');
     if (view && !view.classList.contains('active')) return;
 
@@ -1810,12 +1823,37 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
     }
   };
 
-  const onWake = () => { pollStats(); };
-  const intervalId = setInterval(pollStats, 2000);
+  let intervalId = null;
+  const startPoll = () => {
+    if (intervalId !== null || document.body.classList.contains('slate-sleeping')) return;
+    intervalId = setInterval(pollStats, 2000);
+  };
+  const stopPoll = () => {
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+  };
+  const onWake = () => {
+    if (document.body.classList.contains('slate-sleeping')) return;
+    startPoll();
+    pollStats();
+  };
+  const onSleepChanged = (e) => {
+    if (e.detail?.sleeping) {
+      stopPoll();
+    } else {
+      startPoll();
+      pollStats();
+    }
+  };
+
   window.addEventListener('slate:workspace-changed', onWake);
   document.addEventListener('visibilitychange', onWake);
+  window.addEventListener('slate:sleep-changed', onSleepChanged);
 
-  monitorControllers.set(widget.id, { intervalId, onWake });
+  monitorControllers.set(widget.id, { stopPoll, onWake, onSleepChanged });
+  startPoll();
   pollStats();
 }
 
@@ -1867,8 +1905,10 @@ function premarkPassedThresholds(targetMs, thresholds) {
 export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const prevCtrl = deadlineControllers.get(widget.id);
   if (prevCtrl) {
-    clearInterval(prevCtrl.intervalId);
+    prevCtrl.stopTick?.();
+    if (prevCtrl.intervalId != null) clearInterval(prevCtrl.intervalId);
     window.removeEventListener('slate:deadlines-fired', prevCtrl.onFired);
+    if (prevCtrl.onSleepChanged) window.removeEventListener('slate:sleep-changed', prevCtrl.onSleepChanged);
     deadlineControllers.delete(widget.id);
   }
 
@@ -2204,8 +2244,28 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   };
 
   window.addEventListener('slate:deadlines-fired', onFired);
-  const intervalId = setInterval(updateTick, 1000);
-  deadlineControllers.set(widget.id, { intervalId, onFired });
+  let intervalId = null;
+  const startTick = () => {
+    if (intervalId !== null || document.body.classList.contains('slate-sleeping')) return;
+    intervalId = setInterval(updateTick, 1000);
+  };
+  const stopTick = () => {
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+  };
+  const onSleepChanged = (e) => {
+    if (e.detail?.sleeping) {
+      stopTick();
+    } else {
+      updateTick();
+      startTick();
+    }
+  };
+  window.addEventListener('slate:sleep-changed', onSleepChanged);
+  startTick();
+  deadlineControllers.set(widget.id, { stopTick, onFired, onSleepChanged });
 
   syncNotifUi();
   renderList();
@@ -2220,21 +2280,29 @@ export function cleanupWidgetResources(widgetId) {
 
   const dl = deadlineControllers.get(widgetId);
   if (dl) {
-    clearInterval(dl.intervalId);
+    dl.stopTick?.();
+    if (dl.intervalId != null) clearInterval(dl.intervalId);
     window.removeEventListener('slate:deadlines-fired', dl.onFired);
+    if (dl.onSleepChanged) window.removeEventListener('slate:sleep-changed', dl.onSleepChanged);
     deadlineControllers.delete(widgetId);
   }
 
   const mon = monitorControllers.get(widgetId);
   if (mon) {
-    clearInterval(mon.intervalId);
+    mon.stopPoll?.();
+    if (mon.intervalId != null) clearInterval(mon.intervalId);
     window.removeEventListener('slate:workspace-changed', mon.onWake);
     document.removeEventListener('visibilitychange', mon.onWake);
+    if (mon.onSleepChanged) window.removeEventListener('slate:sleep-changed', mon.onSleepChanged);
     monitorControllers.delete(widgetId);
   }
 
   const ctrl = pomoControllers.get(widgetId);
   if (!ctrl) return;
+  if (ctrl.onSleepChanged) {
+    window.removeEventListener('slate:sleep-changed', ctrl.onSleepChanged);
+    ctrl.onSleepChanged = null;
+  }
   if (ctrl.intervalId !== null) {
     clearInterval(ctrl.intervalId);
     ctrl.intervalId = null;

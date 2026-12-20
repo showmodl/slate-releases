@@ -935,9 +935,7 @@ fn maybe_hide_main_on_game_launch(app: &tauri::AppHandle) {
         .map(|s| s.minimize_on_game_launch())
         .unwrap_or(true);
     if should_minimize {
-        if let Some(main_win) = app.get_window("main") {
-            let _ = main_win.hide();
-        }
+        crate::system_app::hide_main_window_to_tray(app);
     }
 }
 

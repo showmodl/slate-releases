@@ -206,7 +206,8 @@ pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::
         let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
     }
     apply_no_activate_styles(&win);
-    ISLAND_VISIBLE.store(false, Ordering::Relaxed);
+    ISLAND_VISIBLE.store(false, Ordering::SeqCst);
+    crate::media_audio::set_island_visible_flag(false);
 
     if let Err(err) = app.global_shortcut().register(primary_shortcut()) {
         eprintln!("Slate Island: Alt+M unavailable ({err}), trying Ctrl+Shift+M");
@@ -218,6 +219,20 @@ pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+pub fn set_island_visible(app: &tauri::AppHandle, visible: bool) {
+    ISLAND_VISIBLE.store(visible, Ordering::SeqCst);
+    crate::media_audio::set_island_visible_flag(visible);
+    if visible {
+        let _ = app.emit("slate://island-wake", ());
+    } else {
+        let _ = app.emit("slate://island-sleep", ());
+    }
+    let _ = app.emit(
+        "slate:island-visibility",
+        IslandVisibilityPayload { visible },
+    );
+}
+
 fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         return Ok(());
@@ -225,30 +240,26 @@ fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
     let pos = compute_top_center_physical(&win, ISLAND_WIDTH_LOGICAL);
     apply_no_activate_styles(&win);
     show_window_noactivate(&win, pos);
-    ISLAND_VISIBLE.store(true, Ordering::Relaxed);
-    let _ = app.emit(
-        "slate:island-visibility",
-        IslandVisibilityPayload { visible: true },
-    );
+    set_island_visible(app, true);
     Ok(())
 }
 
-fn hide_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
+pub fn hide_island_for_app(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         return Ok(());
     };
     hide_window_win32(&win);
     resize_island_noactivate(&win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
-    ISLAND_VISIBLE.store(false, Ordering::Relaxed);
-    let _ = app.emit(
-        "slate:island-visibility",
-        IslandVisibilityPayload { visible: false },
-    );
+    set_island_visible(app, false);
     Ok(())
 }
 
+fn hide_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
+    hide_island_for_app(app)
+}
+
 pub fn toggle_island_shortcut(app: &tauri::AppHandle) {
-    let _ = if ISLAND_VISIBLE.load(Ordering::Relaxed) {
+    let _ = if ISLAND_VISIBLE.load(Ordering::SeqCst) {
         hide_island_internal(app)
     } else {
         show_island_internal(app)
@@ -267,7 +278,7 @@ pub fn hide_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn toggle_dynamic_island(app: tauri::AppHandle) -> Result<bool, String> {
-    if ISLAND_VISIBLE.load(Ordering::Relaxed) {
+    if ISLAND_VISIBLE.load(Ordering::SeqCst) {
         hide_island_internal(&app)?;
         Ok(false)
     } else {
@@ -282,6 +293,9 @@ pub fn set_dynamic_island_height(
     height: f64,
     width: Option<f64>,
 ) -> Result<(), String> {
+    if !ISLAND_VISIBLE.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let target_w = width.unwrap_or(ISLAND_WIDTH_LOGICAL).clamp(320.0, 560.0);
     let target_h = height.clamp(ISLAND_MIN_HEIGHT_LOGICAL, 460.0);
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
@@ -293,5 +307,5 @@ pub fn set_dynamic_island_height(
 
 #[tauri::command]
 pub fn get_dynamic_island_visible() -> bool {
-    ISLAND_VISIBLE.load(Ordering::Relaxed)
+    ISLAND_VISIBLE.load(Ordering::SeqCst)
 }

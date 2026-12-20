@@ -1283,7 +1283,11 @@ pub fn upsert_web_panel(
 ) -> Result<(), String> {
     let mut entries = state.lock_entries()?;
 
-    if !visible || !(width > 1.0 && height > 1.0) {
+    if !visible
+        || !(width > 1.0 && height > 1.0)
+        || !crate::media_audio::is_main_window_visible()
+        || !window.is_visible().unwrap_or(false)
+    {
         if let Some(wv) = app.get_webview(&id) {
             wv.hide().map_err(|e| e.to_string())?;
         }

@@ -1862,6 +1862,10 @@ document.addEventListener('DOMContentLoaded', () => {
           'Сворачивать Slate в трей',
           'Кнопка «×» сворачивает Slate в трей, не закрывая программу.',
         );
+        const gameMinToggle = createToggleRow(
+          'Сворачивать Slate в трей при запуске игры',
+          'Игры открываются сразу поверх экрана без Alt+Tab.',
+        );
 
         const monitorField = document.createElement('div');
         monitorField.className = 'slate-monitor-field';
@@ -1879,7 +1883,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const statusEl = document.createElement('div');
         statusEl.className = 'slate-modal-status';
 
-        sec.append(secTitle, launchToggle.item, startMinToggle.item, trayToggle.item, monitorField);
+        sec.append(
+          secTitle,
+          launchToggle.item,
+          startMinToggle.item,
+          trayToggle.item,
+          gameMinToggle.item,
+          monitorField,
+        );
 
         const updSec = document.createElement('div');
         updSec.className = 'slate-modal-section';
@@ -2012,6 +2023,7 @@ document.addEventListener('DOMContentLoaded', () => {
           startMinToggle.input.disabled = !currentCfg.launch_at_startup;
           startMinToggle.item.classList.toggle('is-disabled', !currentCfg.launch_at_startup);
           trayToggle.input.checked = currentCfg.close_to_tray;
+          gameMinToggle.input.checked = currentCfg.minimize_on_game_launch;
           monitorSelect.value = currentCfg.target_monitor || '';
           syncCloseBtnTooltip(currentCfg.close_to_tray);
         };
@@ -2072,6 +2084,16 @@ document.addEventListener('DOMContentLoaded', () => {
             enabled
               ? 'Кнопка «×» сворачивает Slate в трей'
               : 'Кнопка «×» полностью закрывает Slate',
+          );
+        });
+
+        gameMinToggle.input.addEventListener('change', () => {
+          const enabled = gameMinToggle.input.checked;
+          persistCfg(
+            { minimize_on_game_launch: enabled },
+            enabled
+              ? 'Slate сворачивается в трей при запуске игры'
+              : 'Slate остаётся открытым при запуске игры',
           );
         });
 
@@ -2729,24 +2751,28 @@ document.addEventListener('DOMContentLoaded', () => {
   setTimeout(() => runUpdateCheck({ silent: true }), 5000);
   setInterval(() => runUpdateCheck({ silent: true }), UPDATE_CHECK_INTERVAL_MS);
 
-  try {
-    const customRaw = localStorage.getItem('slate_custom_games');
-    const customList = customRaw ? JSON.parse(customRaw) : [];
-    if (Array.isArray(customList) && customList.length > 0) {
+  const syncCustomGamesFilterOnInit = () => {
+    try {
+      const customRaw = localStorage.getItem('slate_custom_games');
+      const customList = customRaw ? JSON.parse(customRaw) : [];
       const exeNames = [];
       const installDirs = [];
-      for (const g of customList) {
-        if (g?.path) {
-          exeNames.push(g.path);
-          const sep = Math.max(g.path.lastIndexOf('\\'), g.path.lastIndexOf('/'));
-          if (sep > 2) installDirs.push(g.path.slice(0, sep));
+      if (Array.isArray(customList)) {
+        for (const g of customList) {
+          if (g?.path) {
+            exeNames.push(g.path);
+            const sep = Math.max(g.path.lastIndexOf('\\'), g.path.lastIndexOf('/'));
+            if (sep > 2) installDirs.push(g.path.slice(0, sep));
+          }
         }
       }
       tauriInvoke('set_registered_games_filter', { exeNames, installDirs }).catch(() => {});
+    } catch {
+      // ignore malformed custom games
     }
-  } catch {
-    // ignore malformed custom games
-  }
+  };
+  syncCustomGamesFilterOnInit();
+  window.addEventListener('slate:session-restored', syncCustomGamesFilterOnInit);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

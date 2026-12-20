@@ -17,6 +17,17 @@ pub struct MediaState {
     pub output_device: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaSessionInfo {
+    pub session_id: String,
+    pub app_key: String,
+    pub is_playing: bool,
+    pub playback_status: String,
+    pub title: String,
+    pub artist: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppAudioSession {
@@ -25,10 +36,16 @@ pub struct AppAudioSession {
     pub volume: u8,
     pub muted: bool,
     pub is_active: bool,
+    pub is_state_active: bool,
     pub peak: f32,
     pub is_audible: bool,
     pub is_registered_game: bool,
     pub icon_data_url: Option<String>,
+    pub has_media_session: bool,
+    pub media_session_id: Option<String>,
+    pub media_is_playing: bool,
+    pub media_title: Option<String>,
+    pub media_artist: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -103,45 +120,128 @@ pub fn sort_app_sessions(sessions: &mut [AppAudioSession], active_media_proc: Op
     });
 }
 
-pub fn aumid_matches_process(aumid: &str, proc_stem: &str) -> bool {
-    let norm_aumid = aumid.trim().to_ascii_lowercase();
-    let norm_proc = proc_stem
+pub fn derive_app_key_from_aumid(aumid: &str) -> String {
+    let norm = aumid.trim().trim_matches('"').trim().to_ascii_lowercase();
+    if norm.is_empty() {
+        return String::new();
+    }
+
+    if norm.contains("yandex") {
+        return if norm.contains("music") {
+            "yandexmusic".to_string()
+        } else {
+            "browser".to_string()
+        };
+    }
+    if norm.contains("operagx") {
+        return "opera".to_string();
+    }
+    if norm.contains("opera") {
+        return "opera".to_string();
+    }
+    if norm.contains("msedge") || norm.contains("microsoftedge") || norm.contains("microsoft.edge") {
+        return "msedge".to_string();
+    }
+    if norm.contains("308046b0af4a39cb") || norm.contains("firefox") {
+        return "firefox".to_string();
+    }
+    if norm.contains("brave") {
+        return "brave".to_string();
+    }
+    if norm.contains("vivaldi") {
+        return "vivaldi".to_string();
+    }
+    if norm.contains("chrome") {
+        return "chrome".to_string();
+    }
+    if norm.contains("spotify") {
+        return "spotify".to_string();
+    }
+    if norm.contains("telegram") {
+        return "telegram".to_string();
+    }
+    if norm.contains("discord") {
+        return "discord".to_string();
+    }
+    if norm.contains("applemusic") {
+        return "applemusic".to_string();
+    }
+    if norm.contains("itunes") {
+        return "itunes".to_string();
+    }
+    if norm.contains("zunemusic") {
+        return "microsoft.media.player".to_string();
+    }
+    if norm.contains("foobar") {
+        return "foobar2000".to_string();
+    }
+    if norm.contains("aimp") {
+        return "aimp".to_string();
+    }
+    if norm.contains("vlc") {
+        return "vlc".to_string();
+    }
+
+    // Generic UWP/MSIX package AUMID: Publisher.AppName_hash!App
+    if let Some((pkg_family, tail)) = norm.split_once('!') {
+        let tail_clean = tail.trim().strip_suffix(".exe").unwrap_or(tail.trim());
+        if !tail_clean.is_empty() && tail_clean != "app" && tail_clean != "store" && !tail_clean.contains('.') {
+            return tail_clean.to_string();
+        }
+        let pkg_name = pkg_family.split('_').next().unwrap_or(pkg_family);
+        let candidate = pkg_name.rsplit('.').next().unwrap_or(pkg_name).trim();
+        if !candidate.is_empty() {
+            return candidate.to_string();
+        }
+    }
+
+    // Win32 exe path or direct filename
+    let base = norm.rsplit(['\\', '/']).next().unwrap_or(&norm);
+    base.strip_suffix(".exe").unwrap_or(base).trim().to_string()
+}
+
+pub fn match_gsmtc_to_audio_app(aumid: &str, proc_name: &str) -> bool {
+    let norm_aumid = aumid.trim().trim_matches('"').trim().to_ascii_lowercase();
+    let proc_base = proc_name
         .trim()
-        .strip_suffix(".exe")
-        .unwrap_or(proc_stem.trim())
+        .trim_matches('"')
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(proc_name.trim())
+        .trim()
         .to_ascii_lowercase();
+    let norm_proc = proc_base.strip_suffix(".exe").unwrap_or(&proc_base).trim();
     if norm_aumid.is_empty() || norm_proc.is_empty() {
         return false;
     }
 
-    let aumid_stem = norm_aumid
-        .rsplit(['\\', '/', '!'])
-        .next()
-        .unwrap_or(&norm_aumid)
-        .strip_suffix(".exe")
-        .unwrap_or(&norm_aumid);
-    if aumid_stem == norm_proc {
+    if derive_app_key_from_aumid(&norm_aumid) == norm_proc {
         return true;
     }
-    if norm_proc.len() >= 3 && norm_aumid.contains(&norm_proc) {
-        return true;
+
+    for seg in norm_aumid.split(['\\', '/', '!']) {
+        let seg_stem = seg.trim().strip_suffix(".exe").unwrap_or(seg.trim());
+        if !seg_stem.is_empty() && seg_stem == norm_proc {
+            return true;
+        }
     }
 
     const ALIASES: &[(&[&str], &[&str])] = &[
         (&["spotify"], &["spotify"]),
-        (&["msedge", "microsoftedge", "edge"], &["msedge"]),
+        (&["msedge", "microsoftedge", "microsoft.edge"], &["msedge"]),
         (&["chrome"], &["chrome"]),
         (&["firefox", "308046b0af4a39cb"], &["firefox"]),
         (&["yandex"], &["browser", "yandex", "yandexmusic"]),
         (&["telegram"], &["telegram"]),
         (&["discord"], &["discord"]),
         (&["vlc"], &["vlc"]),
-        (&["opera"], &["opera"]),
+        (&["opera", "operagx"], &["opera", "operagx"]),
         (&["brave"], &["brave"]),
         (&["vivaldi"], &["vivaldi"]),
         (&["aimp"], &["aimp"]),
         (&["foobar"], &["foobar2000"]),
         (&["itunes", "applemusic"], &["itunes", "applemusic"]),
+        (&["zunemusic"], &["microsoft.media.player", "music.ui"]),
     ];
 
     for (aumid_keys, proc_keys) in ALIASES {
@@ -151,7 +251,20 @@ pub fn aumid_matches_process(aumid: &str, proc_stem: &str) -> bool {
             return true;
         }
     }
+
+    if norm_proc.len() >= 3
+        && norm_aumid
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| tok == norm_proc)
+    {
+        return true;
+    }
     false
+}
+
+#[cfg(test)]
+pub fn aumid_matches_process(aumid: &str, proc_stem: &str) -> bool {
+    match_gsmtc_to_audio_app(aumid, proc_stem)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -165,8 +278,9 @@ pub struct AudioOutputDevice {
 #[cfg(windows)]
 mod win_impl {
     use super::{
-        aumid_matches_process, normalize_process_stem, resolve_session_display_name,
-        sort_app_sessions, AppAudioSession, AudioMixerState, AudioOutputDevice, MediaState,
+        derive_app_key_from_aumid, match_gsmtc_to_audio_app, normalize_process_stem,
+        resolve_session_display_name, sort_app_sessions, AppAudioSession, AudioMixerState,
+        AudioOutputDevice, MediaSessionInfo, MediaState,
     };
     use core::ffi::c_void;
     use std::collections::HashMap;
@@ -340,7 +454,7 @@ mod win_impl {
         }
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
         let _guard = HandleGuard(handle);
-        let mut buf = vec![0u16; 512];
+        let mut buf = vec![0u16; 1024];
         let mut len = buf.len() as u32;
         unsafe {
             QueryFullProcessImageNameW(
@@ -468,7 +582,7 @@ mod win_impl {
         if !source_app_id.trim().is_empty() {
             let matched: Vec<MatchedAudioSession> = all
                 .iter()
-                .filter(|s| aumid_matches_process(source_app_id, &s.proc_stem))
+                .filter(|s| match_gsmtc_to_audio_app(source_app_id, &s.proc_stem))
                 .map(|s| MatchedAudioSession {
                     volume: s.volume.clone(),
                     is_active: s.is_active,
@@ -517,30 +631,34 @@ mod win_impl {
         Some((pct, muted, friendly, primary.proc_stem.clone()))
     }
 
-    fn read_smtc_info() -> (bool, String, String, bool, String) {
-        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-            return (false, String::new(), String::new(), false, String::new());
-        };
-        let Ok(manager) = op.get() else {
-            return (false, String::new(), String::new(), false, String::new());
-        };
-        let Ok(session) = manager.GetCurrentSession() else {
-            return (false, String::new(), String::new(), false, String::new());
-        };
-
-        let source_app_id = session
-            .SourceAppUserModelId()
-            .map(|h| h.to_string_lossy())
-            .unwrap_or_default();
-
-        let is_playing = session
+    fn read_single_gsmtc_session(
+        session: &windows::Media::Control::GlobalSystemMediaTransportControlsSession,
+    ) -> Option<MediaSessionInfo> {
+        let session_id = session.SourceAppUserModelId().ok()?.to_string_lossy();
+        if session_id.trim().is_empty() {
+            return None;
+        }
+        let (playback_status, is_playing) = match session
             .GetPlaybackInfo()
-            .and_then(|info| info.PlaybackStatus())
-            .is_ok_and(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+            .ok()
+            .and_then(|info| info.PlaybackStatus().ok())
+        {
+            Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) => {
+                ("playing", true)
+            }
+            Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused) => {
+                ("paused", false)
+            }
+            Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped) => {
+                ("stopped", false)
+            }
+            _ => ("other", false),
+        };
 
         let (title, artist) = session
             .TryGetMediaPropertiesAsync()
-            .and_then(|prop_op| prop_op.get())
+            .ok()
+            .and_then(|prop_op| prop_op.get().ok())
             .map(|props| {
                 let t = props
                     .Title()
@@ -554,8 +672,92 @@ mod win_impl {
             })
             .unwrap_or_default();
 
-        let has_session = is_playing || !title.trim().is_empty() || !artist.trim().is_empty();
-        (has_session, title, artist, is_playing, source_app_id)
+        Some(MediaSessionInfo {
+            app_key: derive_app_key_from_aumid(&session_id),
+            session_id,
+            is_playing,
+            playback_status: playback_status.to_string(),
+            title,
+            artist,
+        })
+    }
+
+    fn read_all_gsmtc_sessions() -> (Vec<MediaSessionInfo>, Option<String>) {
+        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+            return (Vec::new(), None);
+        };
+        let Ok(manager) = op.get() else {
+            return (Vec::new(), None);
+        };
+        let current_id = manager
+            .GetCurrentSession()
+            .ok()
+            .and_then(|s| s.SourceAppUserModelId().ok())
+            .map(|h| h.to_string_lossy());
+
+        let mut list = Vec::new();
+        if let Ok(sessions_vec) = manager.GetSessions() {
+            let count = sessions_vec.Size().unwrap_or(0);
+            for i in 0..count {
+                let Ok(session) = sessions_vec.GetAt(i) else {
+                    continue;
+                };
+                if let Some(info) = read_single_gsmtc_session(&session) {
+                    list.push(info);
+                }
+            }
+        }
+
+        if list.is_empty() {
+            if let Ok(current) = manager.GetCurrentSession() {
+                if let Some(info) = read_single_gsmtc_session(&current) {
+                    list.push(info);
+                }
+            }
+        }
+
+        list.sort_by(|a, b| {
+            let a_cur = current_id.as_deref() == Some(a.session_id.as_str());
+            let b_cur = current_id.as_deref() == Some(b.session_id.as_str());
+            b.is_playing
+                .cmp(&a.is_playing)
+                .then_with(|| b_cur.cmp(&a_cur))
+                .then_with(|| (!b.title.trim().is_empty()).cmp(&(!a.title.trim().is_empty())))
+        });
+
+        (list, current_id)
+    }
+
+    pub fn collect_media_sessions() -> Result<Vec<MediaSessionInfo>, String> {
+        let _com = ComGuard::init()?;
+        let (list, _) = read_all_gsmtc_sessions();
+        Ok(list)
+    }
+
+    fn read_smtc_info() -> (bool, String, String, bool, String) {
+        let (sessions, current_id) = read_all_gsmtc_sessions();
+        let chosen = sessions
+            .iter()
+            .find(|s| s.is_playing)
+            .or_else(|| {
+                current_id
+                    .as_deref()
+                    .and_then(|cid| sessions.iter().find(|s| s.session_id == cid))
+            })
+            .or_else(|| sessions.iter().find(|s| !s.title.trim().is_empty()))
+            .or_else(|| sessions.first());
+        let Some(s) = chosen else {
+            return (false, String::new(), String::new(), false, String::new());
+        };
+        let has_session =
+            s.is_playing || !s.title.trim().is_empty() || !s.artist.trim().is_empty();
+        (
+            has_session,
+            s.title.clone(),
+            s.artist.clone(),
+            s.is_playing,
+            s.session_id.clone(),
+        )
     }
 
     pub fn collect_media_state(target_process: Option<&str>) -> Result<MediaState, String> {
@@ -595,7 +797,7 @@ mod win_impl {
 
     pub fn collect_audio_mixer_state() -> Result<AudioMixerState, String> {
         let _com = ComGuard::init()?;
-        let (_has, _t, _a, _p, source_app_id) = read_smtc_info();
+        let (gsmtc_sessions, _current_id) = read_all_gsmtc_sessions();
         let (system_volume, system_muted, _) = read_audio_summary();
         let endpoint_peak = default_endpoint_volume()
             .ok()
@@ -608,7 +810,8 @@ mod win_impl {
             grouped.entry(s.proc_stem.clone()).or_default().push(s);
         }
 
-        let mut smtc_match: Option<String> = None;
+        let mut playing_media_match: Option<String> = None;
+        let mut any_media_match: Option<String> = None;
         let mut first_active: Option<String> = None;
         let mut max_session_peak: f32 = 0.0;
         let mut sessions = Vec::with_capacity(grouped.len());
@@ -620,11 +823,16 @@ mod win_impl {
                 max_session_peak = max_peak;
             }
 
-            if !source_app_id.trim().is_empty()
-                && smtc_match.is_none()
-                && aumid_matches_process(&source_app_id, &proc_stem)
-            {
-                smtc_match = Some(proc_stem.clone());
+            let matched_media = gsmtc_sessions
+                .iter()
+                .find(|ms| match_gsmtc_to_audio_app(&ms.session_id, &proc_stem));
+            if let Some(ms) = matched_media {
+                if ms.is_playing && playing_media_match.is_none() {
+                    playing_media_match = Some(proc_stem.clone());
+                }
+                if any_media_match.is_none() {
+                    any_media_match = Some(proc_stem.clone());
+                }
             }
             if any_active && first_active.is_none() {
                 first_active = Some(proc_stem.clone());
@@ -645,9 +853,10 @@ mod win_impl {
             let raw_disp = group
                 .iter()
                 .find_map(|s| s.raw_display.as_deref().filter(|t| !t.trim().is_empty() && !t.trim().starts_with('@')));
-            let is_registered_game = group
-                .iter()
-                .any(|s| crate::games::is_process_registered_game(&proc_stem, Some(&s.full_path)));
+            let is_registered_game = group.iter().any(|s| {
+                let full_opt = (!s.full_path.trim().is_empty()).then_some(s.full_path.as_str());
+                crate::games::is_process_registered_game(&proc_stem, full_opt)
+            });
             let icon_path = group
                 .iter()
                 .map(|s| s.full_path.as_str())
@@ -661,14 +870,24 @@ mod win_impl {
                 volume: vol,
                 muted,
                 is_active: any_active,
+                is_state_active: any_active,
                 peak: max_peak,
                 is_audible: max_peak > 0.0015,
                 is_registered_game,
                 icon_data_url,
+                has_media_session: matched_media.is_some(),
+                media_session_id: matched_media.map(|m| m.session_id.clone()),
+                media_is_playing: matched_media.is_some_and(|m| m.is_playing),
+                media_title: matched_media
+                    .map(|m| m.title.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                media_artist: matched_media
+                    .map(|m| m.artist.trim().to_string())
+                    .filter(|s| !s.is_empty()),
             });
         }
 
-        let active_media_process = smtc_match.or(first_active);
+        let active_media_process = playing_media_match.or(any_media_match).or(first_active);
         sort_app_sessions(&mut sessions, active_media_process.as_deref());
         let master_peak = endpoint_peak.max(max_session_peak).clamp(0.0, 1.0);
 
@@ -755,8 +974,7 @@ mod win_impl {
         if !force_system {
             let (_has, _t, _a, _p, source_app_id) = read_smtc_info();
             let group = collect_sessions_for_target(&source_app_id, None);
-            if !group.is_empty() {
-                let primary = group.iter().find(|s| s.is_active).or_else(|| group.first()).unwrap();
+            if let Some(primary) = group.iter().find(|s| s.is_active).or_else(|| group.first()) {
                 let next = !unsafe { primary.volume.GetMute() }
                     .map(BOOL::as_bool)
                     .unwrap_or(false);
@@ -769,26 +987,124 @@ mod win_impl {
         flip_system_mute()
     }
 
-    pub fn run_media_control(action: &str) -> Result<(), String> {
+    fn gsmtc_session_is_playing(
+        session: &windows::Media::Control::GlobalSystemMediaTransportControlsSession,
+    ) -> bool {
+        session
+            .GetPlaybackInfo()
+            .ok()
+            .and_then(|i| i.PlaybackStatus().ok())
+            .is_some_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+    }
+
+    pub fn run_media_control_target(
+        session_id: Option<&str>,
+        app_key: Option<&str>,
+        action: &str,
+    ) -> Result<(), String> {
+        let act = action.trim().to_ascii_lowercase();
+        if !matches!(
+            act.as_str(),
+            "play_pause" | "play" | "pause" | "next" | "previous" | "prev"
+        ) {
+            return Err(format!("Unknown media action: {action}"));
+        }
+
         let _com = ComGuard::init()?;
-        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .map_err(|e| e.to_string())?
-            .get()
-            .map_err(|e| e.to_string())?;
-        let Ok(session) = manager.GetCurrentSession() else {
+        let Ok(op_mgr) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+            return Ok(());
+        };
+        let Ok(manager) = op_mgr.get() else {
             return Ok(());
         };
 
-        let op = match action {
-            "play_pause" => session.TryTogglePlayPauseAsync(),
-            "next" => session.TrySkipNextAsync(),
-            "prev" => session.TrySkipPreviousAsync(),
-            other => return Err(format!("Unknown media action: {other}")),
-        }
-        .map_err(|e| e.to_string())?;
+        let sid = session_id.map(str::trim).filter(|s| !s.is_empty());
+        let akey = app_key.map(str::trim).filter(|s| !s.is_empty());
+        let prefer_paused = act == "play";
 
-        let _ = op.get().map_err(|e| e.to_string())?;
+        let target_session = if sid.is_some() || akey.is_some() {
+            let mut exact_matches = Vec::new();
+            let mut ci_matches = Vec::new();
+            if let Ok(sessions_vec) = manager.GetSessions() {
+                let count = sessions_vec.Size().unwrap_or(0);
+                for i in 0..count {
+                    let Ok(s) = sessions_vec.GetAt(i) else {
+                        continue;
+                    };
+                    let Ok(h) = s.SourceAppUserModelId() else {
+                        continue;
+                    };
+                    let aumid = h.to_string_lossy();
+                    if let Some(target_sid) = sid {
+                        if aumid == target_sid {
+                            exact_matches.push(s);
+                        } else if aumid.eq_ignore_ascii_case(target_sid) {
+                            ci_matches.push(s);
+                        }
+                    } else if let Some(target_app) = akey {
+                        if match_gsmtc_to_audio_app(&aumid, target_app) {
+                            exact_matches.push(s);
+                        }
+                    }
+                }
+            }
+            let candidates = if !exact_matches.is_empty() {
+                exact_matches
+            } else {
+                ci_matches
+            };
+            if candidates.is_empty() {
+                return Ok(());
+            }
+            let preferred_idx = if prefer_paused {
+                candidates
+                    .iter()
+                    .position(|s| !gsmtc_session_is_playing(s))
+            } else {
+                candidates.iter().position(gsmtc_session_is_playing)
+            }
+            .unwrap_or(0);
+            candidates.into_iter().nth(preferred_idx)
+        } else {
+            manager.GetCurrentSession().ok().or_else(|| {
+                let sessions_vec = manager.GetSessions().ok()?;
+                let count = sessions_vec.Size().unwrap_or(0);
+                let mut first = None;
+                for i in 0..count {
+                    let Ok(s) = sessions_vec.GetAt(i) else {
+                        continue;
+                    };
+                    if gsmtc_session_is_playing(&s) {
+                        return Some(s);
+                    }
+                    if first.is_none() {
+                        first = Some(s);
+                    }
+                }
+                first
+            })
+        };
+
+        let Some(session) = target_session else {
+            return Ok(());
+        };
+
+        let op_res = match act.as_str() {
+            "play_pause" => session.TryTogglePlayPauseAsync(),
+            "play" => session.TryPlayAsync(),
+            "pause" => session.TryPauseAsync(),
+            "next" => session.TrySkipNextAsync(),
+            "previous" | "prev" => session.TrySkipPreviousAsync(),
+            _ => return Err(format!("Unknown media action: {action}")),
+        };
+        if let Ok(op) = op_res {
+            let _ = op.get();
+        }
         Ok(())
+    }
+
+    pub fn run_media_control(action: &str) -> Result<(), String> {
+        run_media_control_target(None, None, action)
     }
 
     pub fn apply_system_volume(level: u32) -> Result<u32, String> {
@@ -894,7 +1210,7 @@ mod win_impl {
 
 #[cfg(not(windows))]
 mod win_impl {
-    use super::{AudioMixerState, AudioOutputDevice, MediaState};
+    use super::{AudioMixerState, AudioOutputDevice, MediaSessionInfo, MediaState};
 
     pub fn collect_media_state(_target_process: Option<&str>) -> Result<MediaState, String> {
         Ok(MediaState {
@@ -932,6 +1248,18 @@ mod win_impl {
     }
 
     pub fn apply_master_mute(_muted: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn collect_media_sessions() -> Result<Vec<MediaSessionInfo>, String> {
+        Ok(Vec::new())
+    }
+
+    pub fn run_media_control_target(
+        _session_id: Option<&str>,
+        _app_key: Option<&str>,
+        _action: &str,
+    ) -> Result<(), String> {
         Ok(())
     }
 
@@ -1015,10 +1343,30 @@ pub async fn set_master_mute(muted: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn get_media_sessions() -> Result<Vec<MediaSessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(win_impl::collect_media_sessions)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn media_control(action: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || win_impl::run_media_control(&action))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn media_control_target(
+    session_id: Option<String>,
+    app_key: Option<String>,
+    action: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        win_impl::run_media_control_target(session_id.as_deref(), app_key.as_deref(), &action)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1086,15 +1434,55 @@ mod tests {
 
     #[test]
     fn matches_smtc_aumid_to_process_names() {
+        // Spotify Store & Desktop
         assert!(super::aumid_matches_process(
             "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
             "Spotify"
         ));
-        assert!(super::aumid_matches_process("MSEdge", "msedge"));
+        assert!(super::match_gsmtc_to_audio_app(
+            "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify",
+            "spotify.exe"
+        ));
+        assert!(super::match_gsmtc_to_audio_app(
+            r"C:\Users\me\AppData\Roaming\Spotify\Spotify.exe",
+            "spotify.exe"
+        ));
+
+        // Browsers: Opera / OperaGX / Chrome / Edge / Firefox / Yandex
+        assert!(super::match_gsmtc_to_audio_app(
+            "OperaSoftware.OperaGXStable.123",
+            "opera.exe"
+        ));
+        assert!(super::match_gsmtc_to_audio_app("Opera", "opera.exe"));
+        assert!(super::match_gsmtc_to_audio_app("Google.Chrome.ABC", "chrome.exe"));
         assert!(super::aumid_matches_process("Chrome", "chrome"));
+        assert!(super::aumid_matches_process("MSEdge", "msedge"));
+        assert!(super::match_gsmtc_to_audio_app(
+            "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App",
+            "msedge.exe"
+        ));
         assert!(super::aumid_matches_process("308046B0AF4A39CB", "firefox"));
+        assert!(super::match_gsmtc_to_audio_app("Mozilla.Firefox", "firefox.exe"));
         assert!(super::aumid_matches_process("Yandex.Browser.ABC", "browser"));
+
+        // Telegram Store & Desktop
+        assert!(super::match_gsmtc_to_audio_app(
+            "Telegram.TelegramDesktop_t4vj0pshhgkwm!Telegram.TelegramDesktop.Store",
+            "telegram.exe"
+        ));
+        assert!(super::match_gsmtc_to_audio_app("Telegram.exe", "telegram.exe"));
+
+        // Generic Store AUMID derivation & negative cases
+        assert_eq!(
+            super::derive_app_key_from_aumid("SomeVendor.CoolPlayer_abc123!App"),
+            "coolplayer"
+        );
+        assert!(super::match_gsmtc_to_audio_app(
+            "SomeVendor.CoolPlayer_abc123!App",
+            "coolplayer.exe"
+        ));
         assert!(!super::aumid_matches_process("Spotify.exe", "chrome"));
+        assert!(!super::match_gsmtc_to_audio_app("MSEdge", "knowledge.exe"));
     }
 
     #[test]
@@ -1116,10 +1504,16 @@ mod tests {
                 volume: 80,
                 muted: false,
                 is_active: false,
+                is_state_active: false,
                 peak: 0.0,
                 is_audible: false,
                 is_registered_game: false,
                 icon_data_url: None,
+                has_media_session: false,
+                media_session_id: None,
+                media_is_playing: false,
+                media_title: None,
+                media_artist: None,
             },
             super::AppAudioSession {
                 process_name: "chrome".into(),
@@ -1127,10 +1521,16 @@ mod tests {
                 volume: 100,
                 muted: false,
                 is_active: true,
+                is_state_active: true,
                 peak: 0.25,
                 is_audible: true,
                 is_registered_game: false,
                 icon_data_url: None,
+                has_media_session: true,
+                media_session_id: Some("Chrome".into()),
+                media_is_playing: true,
+                media_title: Some("Track".into()),
+                media_artist: Some("Artist".into()),
             },
             super::AppAudioSession {
                 process_name: "spotify".into(),
@@ -1138,10 +1538,16 @@ mod tests {
                 volume: 65,
                 muted: false,
                 is_active: true,
+                is_state_active: true,
                 peak: 0.0,
                 is_audible: false,
                 is_registered_game: false,
                 icon_data_url: None,
+                has_media_session: true,
+                media_session_id: Some("Spotify.exe".into()),
+                media_is_playing: false,
+                media_title: Some("Paused".into()),
+                media_artist: None,
             },
         ];
         super::sort_app_sessions(&mut list, Some("spotify"));

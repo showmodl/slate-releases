@@ -55,20 +55,13 @@ function initGames() {
     } catch (err) {
       console.warn('Slate: не удалось сохранить список игр:', err);
     }
-    syncRegisteredGamesFilter(scannedGames, list);
+    syncRegisteredGamesFilter(list);
   };
 
-  const syncRegisteredGamesFilter = (scanned, customList) => {
+  const syncRegisteredGamesFilter = (customList) => {
     const exeNames = [];
     const installDirs = [];
 
-    for (const g of scanned || []) {
-      if (g?.exe_path) {
-        exeNames.push(g.exe_path);
-        const sep = Math.max(g.exe_path.lastIndexOf('\\'), g.exe_path.lastIndexOf('/'));
-        if (sep > 2) installDirs.push(g.exe_path.slice(0, sep));
-      }
-    }
     for (const g of customList || []) {
       if (g?.path) {
         exeNames.push(g.path);
@@ -250,11 +243,10 @@ function initGames() {
   async function loadGames() {
     const customList = loadCustomGames();
     hydrateCustomCovers(customList);
-    syncRegisteredGamesFilter(scannedGames, customList);
+    syncRegisteredGamesFilter(customList);
     try {
       const result = await invoke('scan_games');
       scannedGames = Array.isArray(result) ? result : [];
-      syncRegisteredGamesFilter(scannedGames, customList);
     } catch (error) {
       console.error('Slate: ошибка сканирования игр:', error);
     }

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
@@ -40,6 +41,8 @@ pub struct AppSettings {
     pub toggle_hotkey: String,
     #[serde(default = "default_true", alias = "minimizeOnGameLaunch")]
     pub minimize_on_game_launch: bool,
+    #[serde(default, alias = "hiddenAudioApps")]
+    pub hidden_audio_apps: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -51,6 +54,40 @@ impl Default for AppSettings {
             target_monitor: None,
             toggle_hotkey: default_toggle_hotkey(),
             minimize_on_game_launch: true,
+            hidden_audio_apps: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct UpdateAppSettingsInput {
+    #[serde(alias = "launchAtStartup")]
+    pub launch_at_startup: bool,
+    #[serde(alias = "startMinimized")]
+    pub start_minimized: bool,
+    #[serde(default = "default_true", alias = "closeToTray")]
+    pub close_to_tray: bool,
+    #[serde(alias = "targetMonitor")]
+    pub target_monitor: Option<String>,
+    #[serde(default = "default_toggle_hotkey", alias = "toggleHotkey")]
+    pub toggle_hotkey: String,
+    #[serde(default = "default_true", alias = "minimizeOnGameLaunch")]
+    pub minimize_on_game_launch: bool,
+    #[serde(default, alias = "hiddenAudioApps")]
+    pub hidden_audio_apps: Option<Vec<String>>,
+}
+
+impl Default for UpdateAppSettingsInput {
+    fn default() -> Self {
+        Self {
+            launch_at_startup: false,
+            start_minimized: false,
+            close_to_tray: true,
+            target_monitor: None,
+            toggle_hotkey: default_toggle_hotkey(),
+            minimize_on_game_launch: true,
+            hidden_audio_apps: None,
         }
     }
 }
@@ -75,6 +112,13 @@ impl SettingsState {
     pub fn close_to_tray(&self) -> bool {
         self.0.lock().map(|s| s.close_to_tray).unwrap_or(true)
     }
+
+    pub fn minimize_on_game_launch(&self) -> bool {
+        self.0
+            .lock()
+            .map(|s| s.minimize_on_game_launch)
+            .unwrap_or(true)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -85,6 +129,38 @@ pub struct MonitorInfo {
     pub width: u32,
     pub height: u32,
     pub is_primary: bool,
+}
+
+pub fn normalize_hidden_audio_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let basename = trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_lowercase();
+    let stem = basename.strip_suffix(".exe").unwrap_or(&basename).trim();
+    if stem.is_empty() {
+        None
+    } else {
+        Some(format!("{stem}.exe"))
+    }
+}
+
+pub fn normalize_hidden_audio_list(items: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen = HashSet::new();
+    for item in items {
+        if let Some(key) = normalize_hidden_audio_key(&item) {
+            if seen.insert(key.clone()) {
+                out.push(key);
+            }
+        }
+    }
+    out
 }
 
 fn normalize_settings(settings: &mut AppSettings) {
@@ -98,6 +174,8 @@ fn normalize_settings(settings: &mut AppSettings) {
             settings.target_monitor = None;
         }
     }
+    settings.hidden_audio_apps =
+        normalize_hidden_audio_list(std::mem::take(&mut settings.hidden_audio_apps));
 }
 
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -409,39 +487,128 @@ pub fn update_app_settings(
     app: tauri::AppHandle,
     state: tauri::State<'_, SettingsState>,
     tray_state: tauri::State<'_, crate::system_app::AppTrayState>,
-    mut settings: AppSettings,
+    settings: UpdateAppSettingsInput,
 ) -> Result<AppSettings, String> {
-    normalize_settings(&mut settings);
-    save_settings_atomic(&app, &settings)?;
-    sync_autostart_registry(settings.launch_at_startup, settings.start_minimized)?;
+    let (prev_hidden, prev_hotkey, prev_monitor) = {
+        let guard = state
+            .0
+            .lock()
+            .map_err(|_| "SettingsState lock poisoned".to_string())?;
+        (
+            guard.hidden_audio_apps.clone(),
+            guard.toggle_hotkey.clone(),
+            guard.target_monitor.clone(),
+        )
+    };
+
+    let mut full = AppSettings {
+        launch_at_startup: settings.launch_at_startup,
+        start_minimized: settings.start_minimized,
+        close_to_tray: settings.close_to_tray,
+        target_monitor: settings.target_monitor,
+        toggle_hotkey: settings.toggle_hotkey,
+        minimize_on_game_launch: settings.minimize_on_game_launch,
+        hidden_audio_apps: settings.hidden_audio_apps.unwrap_or_else(|| prev_hidden.clone()),
+    };
+    normalize_settings(&mut full);
+    save_settings_atomic(&app, &full)?;
+    sync_autostart_registry(full.launch_at_startup, full.start_minimized)?;
     tray_state
         .minimize_to_tray
-        .store(settings.close_to_tray, Ordering::SeqCst);
+        .store(full.close_to_tray, Ordering::SeqCst);
 
-    let (hotkey_changed, monitor_changed) = {
+    let blacklist_changed = prev_hidden != full.hidden_audio_apps;
+    let hotkey_changed = prev_hotkey != full.toggle_hotkey;
+    let monitor_changed = prev_monitor != full.target_monitor;
+
+    {
         let mut guard = state
             .0
             .lock()
             .map_err(|_| "SettingsState lock poisoned".to_string())?;
-        let hk_changed = guard.toggle_hotkey != settings.toggle_hotkey;
-        let mon_changed = guard.target_monitor != settings.target_monitor;
-        *guard = settings.clone();
-        (hk_changed, mon_changed)
-    };
+        *guard = full.clone();
+    }
 
+    if blacklist_changed {
+        let _ = app.emit("slate://audio-blacklist-changed", &full.hidden_audio_apps);
+    }
     if hotkey_changed {
-        sync_main_toggle_shortcut(&app, &settings.toggle_hotkey);
+        sync_main_toggle_shortcut(&app, &full.toggle_hotkey);
     }
     if monitor_changed {
         if let Some(main_win) = app.get_window("main") {
             if main_win.is_visible().unwrap_or(false) {
-                force_apply_borderless_bounds(&main_win, settings.target_monitor.as_deref());
+                force_apply_borderless_bounds(&main_win, full.target_monitor.as_deref());
                 let _ = app.emit("slate:layout-changed", ());
             }
         }
     }
 
-    Ok(settings)
+    Ok(full)
+}
+
+#[tauri::command]
+pub fn get_hidden_audio_apps(state: tauri::State<'_, SettingsState>) -> Vec<String> {
+    state
+        .0
+        .lock()
+        .map(|s| s.hidden_audio_apps.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn hide_audio_app(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SettingsState>,
+    app_key: String,
+) -> Result<Vec<String>, String> {
+    let key = normalize_hidden_audio_key(&app_key)
+        .ok_or_else(|| "Пустое имя аудио-приложения".to_string())?;
+    let mut updated = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?
+        .clone();
+    if !updated.hidden_audio_apps.iter().any(|existing| existing == &key) {
+        updated.hidden_audio_apps.push(key);
+        updated.hidden_audio_apps = normalize_hidden_audio_list(updated.hidden_audio_apps);
+        save_settings_atomic(&app, &updated)?;
+        if let Ok(mut guard) = state.0.lock() {
+            guard.hidden_audio_apps = updated.hidden_audio_apps.clone();
+        }
+        let _ = app.emit("slate://audio-blacklist-changed", &updated.hidden_audio_apps);
+    }
+    Ok(updated.hidden_audio_apps)
+}
+
+#[tauri::command]
+pub fn unhide_audio_app(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SettingsState>,
+    app_key: String,
+) -> Result<Vec<String>, String> {
+    let Some(key) = normalize_hidden_audio_key(&app_key) else {
+        return Ok(state
+            .0
+            .lock()
+            .map(|s| s.hidden_audio_apps.clone())
+            .unwrap_or_default());
+    };
+    let mut updated = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?
+        .clone();
+    let prev_len = updated.hidden_audio_apps.len();
+    updated.hidden_audio_apps.retain(|existing| existing != &key);
+    if updated.hidden_audio_apps.len() != prev_len {
+        save_settings_atomic(&app, &updated)?;
+        if let Ok(mut guard) = state.0.lock() {
+            guard.hidden_audio_apps = updated.hidden_audio_apps.clone();
+        }
+        let _ = app.emit("slate://audio-blacklist-changed", &updated.hidden_audio_apps);
+    }
+    Ok(updated.hidden_audio_apps)
 }
 
 #[tauri::command]
@@ -497,7 +664,10 @@ pub fn close_main_window(
 
 #[cfg(test)]
 mod tests {
-    use super::{friendly_monitor_name, parse_toggle_shortcut, AppSettings};
+    use super::{
+        friendly_monitor_name, normalize_hidden_audio_key, normalize_hidden_audio_list,
+        parse_toggle_shortcut, AppSettings,
+    };
 
     #[test]
     fn defaults_and_partial_json_deserialize_safely() {
@@ -508,12 +678,39 @@ mod tests {
         assert!(def.target_monitor.is_none());
         assert_eq!(def.toggle_hotkey, "Ctrl+Alt+S");
         assert!(def.minimize_on_game_launch);
+        assert!(def.hidden_audio_apps.is_empty());
 
         let partial: AppSettings = serde_json::from_str(r#"{"launch_at_startup":true}"#).unwrap();
         assert!(partial.launch_at_startup);
         assert!(partial.close_to_tray);
         assert_eq!(partial.toggle_hotkey, "Ctrl+Alt+S");
         assert!(partial.minimize_on_game_launch);
+        assert!(partial.hidden_audio_apps.is_empty());
+    }
+
+    #[test]
+    fn normalizes_and_deduplicates_hidden_audio_apps() {
+        assert_eq!(
+            normalize_hidden_audio_key("NVContainer"),
+            Some("nvcontainer.exe".to_string())
+        );
+        assert_eq!(
+            normalize_hidden_audio_key(r#" "C:\Program Files\MSI\LEDKeeper2.EXE" "#),
+            Some("ledkeeper2.exe".to_string())
+        );
+        assert_eq!(normalize_hidden_audio_key("   "), None);
+
+        let cleaned = normalize_hidden_audio_list(vec![
+            "NVContainer".into(),
+            "nvcontainer.exe".into(),
+            "  LEDKeeper2.EXE  ".into(),
+            "".into(),
+            r"C:\Temp\ledkeeper2.exe".into(),
+        ]);
+        assert_eq!(
+            cleaned,
+            vec!["nvcontainer.exe".to_string(), "ledkeeper2.exe".to_string()]
+        );
     }
 
     #[test]

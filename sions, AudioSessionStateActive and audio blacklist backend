@@ -1,0 +1,13 @@
+warning: in the working copy of 'src-tauri/src/games.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/src/lib.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/src/media_audio.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src-tauri/src/settings.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/games.js', LF will be replaced by CRLF the next time Git touches it
+ src-tauri/Cargo.toml         |   1 [32m+[m
+ src-tauri/src/games.rs       | 434 [32m++++++++++++++++++++++++++[m[31m--------[m
+ src-tauri/src/lib.rs         |   8 [32m+[m[31m-[m
+ src-tauri/src/media_audio.rs | 544 [32m+++++++++++++++++++++++++++++++++++++[m[31m------[m
+ src-tauri/src/settings.rs    | 227 [32m++++++++++++++++[m[31m--[m
+ src/games.js                 |  14 [32m+[m[31m-[m
+ src/main.js                  |  52 [32m+++[m[31m--[m
+ 7 files changed, 1069 insertions(+), 211 deletions(-)

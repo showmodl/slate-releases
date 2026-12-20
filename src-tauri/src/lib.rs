@@ -162,7 +162,8 @@ pub fn run() {
             system_app::setup_tray(app.handle())?;
             settings::sync_main_toggle_shortcut(app.handle(), &initial_settings.toggle_hotkey);
 
-            // Warm Steam & Epic registered game filter immediately on launch.
+            // Load persisted custom games filter immediately, then warm Steam & Epic scan in background.
+            games::init_custom_games_filter_from_disk(app.handle());
             tauri::async_runtime::spawn_blocking(|| {
                 let _ = games::scan_games();
             });
@@ -236,6 +237,9 @@ pub fn run() {
             games::set_registered_games_filter,
             settings::get_app_settings,
             settings::update_app_settings,
+            settings::get_hidden_audio_apps,
+            settings::hide_audio_app,
+            settings::unhide_audio_app,
             settings::list_monitors,
             settings::close_main_window,
             web_panels::upsert_web_panel,
@@ -257,7 +261,9 @@ pub fn run() {
             quick_capture::hide_quick_capture,
             quick_capture::submit_quick_capture,
             media_audio::get_media_state,
+            media_audio::get_media_sessions,
             media_audio::media_control,
+            media_audio::media_control_target,
             media_audio::set_system_volume,
             media_audio::toggle_system_mute,
             media_audio::get_audio_sessions,

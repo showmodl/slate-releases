@@ -1,7 +1,8 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
@@ -10,13 +11,59 @@ use tauri_plugin_opener::OpenerExt;
 
 const MAX_GAME_COVER_BYTES: u64 = 15 * 1024 * 1024;
 const ALLOWED_COVER_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp"];
+const CUSTOM_GAMES_FILTER_FILE: &str = "custom_games_filter.json";
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct CustomGamesFilterDisk {
+    exe_names: Vec<String>,
+    install_dirs: Vec<String>,
+}
 
 #[derive(Default)]
 struct RegisteredGamesFilter {
-    scanned_exe_stems: HashSet<String>,
-    scanned_install_dirs: Vec<String>,
-    frontend_exe_stems: HashSet<String>,
-    frontend_install_dirs: Vec<String>,
+    scanned_exes: Vec<String>,
+    scanned_dirs: Vec<String>,
+    custom_exes: Vec<String>,
+    custom_dirs: Vec<String>,
+    /// Normalized lowercase full `.exe` paths and `.exe` filenames.
+    exe_set: HashSet<String>,
+    /// Deduplicated normalized lowercase install root dirs ending with `\`.
+    install_dirs: Vec<String>,
+}
+
+impl RegisteredGamesFilter {
+    fn rebuild(&mut self) {
+        let mut exe_set = HashSet::new();
+        let mut install_dirs = Vec::new();
+        let mut seen_dirs = HashSet::new();
+
+        for raw in self.scanned_exes.iter().chain(self.custom_exes.iter()) {
+            let norm_path = normalize_win_path(raw);
+            if norm_path.ends_with(".exe") && norm_path.contains('\\') {
+                exe_set.insert(norm_path.clone());
+            }
+            if let Some(exe_name) = normalize_exe_filename(raw) {
+                exe_set.insert(exe_name);
+            }
+            for dir in extract_candidate_dirs_from_exe_path(raw) {
+                if seen_dirs.insert(dir.clone()) {
+                    install_dirs.push(dir);
+                }
+            }
+        }
+
+        for raw in self.scanned_dirs.iter().chain(self.custom_dirs.iter()) {
+            if let Some(dir) = normalize_game_install_dir(raw) {
+                if seen_dirs.insert(dir.clone()) {
+                    install_dirs.push(dir);
+                }
+            }
+        }
+
+        self.exe_set = exe_set;
+        self.install_dirs = install_dirs;
+    }
 }
 
 static REGISTERED_GAMES_FILTER: OnceLock<Mutex<RegisteredGamesFilter>> = OnceLock::new();
@@ -25,146 +72,248 @@ fn games_filter_lock() -> &'static Mutex<RegisteredGamesFilter> {
     REGISTERED_GAMES_FILTER.get_or_init(|| Mutex::new(RegisteredGamesFilter::default()))
 }
 
-fn normalize_exe_stem(raw: &str) -> String {
+pub fn normalize_win_path(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches('"').trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    let name = Path::new(trimmed)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(trimmed);
-    name.strip_suffix(".exe")
-        .or_else(|| name.strip_suffix(".EXE"))
-        .unwrap_or(name)
-        .trim()
-        .to_ascii_lowercase()
+    let mut s = trimmed.replace('/', "\\");
+    let lower_prefix = s.to_ascii_lowercase();
+    if lower_prefix.starts_with(r"\\?\unc\") {
+        s = format!(r"\\{}", &s[8..]);
+    } else if lower_prefix.starts_with(r"\\?\") || lower_prefix.starts_with(r"\??\") {
+        s = s[4..].to_string();
+    }
+
+    let is_unc = s.starts_with(r"\\");
+    let mut collapsed = String::with_capacity(s.len());
+    let mut prev_slash = false;
+    for ch in s.chars() {
+        if ch == '\\' {
+            if !prev_slash {
+                collapsed.push('\\');
+                prev_slash = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+    if is_unc {
+        let rest = collapsed.trim_start_matches('\\');
+        collapsed = format!(r"\\{rest}");
+    }
+    collapsed.to_lowercase()
 }
 
-fn normalize_install_dir_filter(raw: &str) -> Option<String> {
-    let norm = raw
-        .trim()
-        .trim_matches('"')
-        .trim()
-        .trim_end_matches(['\\', '/'])
-        .replace('/', "\\")
-        .to_ascii_lowercase();
-    // Skip drive roots ("c:") and overly broad system/user folders.
-    if norm.len() <= 3 || !norm.contains('\\') {
+pub fn normalize_exe_filename(raw: &str) -> Option<String> {
+    let norm = normalize_win_path(raw);
+    if norm.is_empty() {
         return None;
     }
-    let leaf = norm.rsplit('\\').next().unwrap_or("");
+    let name = norm.rsplit('\\').next().unwrap_or(&norm).trim();
+    if name.is_empty() {
+        return None;
+    }
+    if name.ends_with(".exe") {
+        Some(name.to_string())
+    } else if !name.contains('.') {
+        // Bare process stem from Windows audio sessions (e.g. "fortniteclient-win64-shipping").
+        Some(format!("{name}.exe"))
+    } else {
+        None
+    }
+}
+
+pub fn normalize_game_install_dir(raw: &str) -> Option<String> {
+    let norm = normalize_win_path(raw);
+    let trimmed = norm.trim_end_matches('\\');
+    // Skip empty strings, drive roots ("c:") and non-Windows paths without separator.
+    if trimmed.len() <= 3 || !trimmed.contains('\\') {
+        return None;
+    }
+    if trimmed == r"c:\windows" || trimmed.starts_with(r"c:\windows\") {
+        return None;
+    }
+    // Skip user profile root ("c:\users\<name>").
+    if trimmed.starts_with(r"c:\users\") && trimmed.matches('\\').count() == 2 {
+        return None;
+    }
+    let leaf = trimmed.rsplit('\\').next().unwrap_or("");
     if matches!(
         leaf,
         "desktop"
             | "рабочий стол"
             | "downloads"
             | "загрузки"
+            | "documents"
+            | "документы"
             | "windows"
             | "system32"
             | "syswow64"
             | "program files"
             | "program files (x86)"
+            | "programdata"
+            | "appdata"
+            | "local"
+            | "roaming"
+            | "programs"
+            | "users"
             | "common"
+            | "steamapps"
+            | "steam"
+            | "epic games"
             | "games"
+            | "игры"
+            | "temp"
+            | "tmp"
     ) {
         return None;
     }
-    Some(norm)
+    Some(format!("{trimmed}\\"))
+}
+
+fn extract_candidate_dirs_from_exe_path(raw_exe: &str) -> Vec<String> {
+    let norm = normalize_win_path(raw_exe);
+    let Some(slash_idx) = norm.rfind('\\') else {
+        return Vec::new();
+    };
+    let parent = &norm[..slash_idx];
+    let mut out = Vec::new();
+    if let Some(dir) = normalize_game_install_dir(parent) {
+        out.push(dir);
+    }
+    for marker in [r"\binaries\", r"\bin\"] {
+        if let Some(idx) = norm.find(marker) {
+            if let Some(root) = normalize_game_install_dir(&norm[..idx]) {
+                out.push(root);
+            }
+        }
+    }
+    out
 }
 
 pub fn update_scanned_games_filter(exe_names: Vec<String>, install_dirs: Vec<String>) {
     let Ok(mut guard) = games_filter_lock().lock() else {
         return;
     };
-    guard.scanned_exe_stems = exe_names
-        .into_iter()
-        .map(|s| normalize_exe_stem(&s))
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    let mut dirs = Vec::new();
-    let mut seen = HashSet::new();
-    for raw in install_dirs {
-        if let Some(norm) = normalize_install_dir_filter(&raw)
-            && seen.insert(norm.clone())
-        {
-            dirs.push(norm);
-        }
-    }
-    guard.scanned_install_dirs = dirs;
+    guard.scanned_exes = exe_names;
+    guard.scanned_dirs = install_dirs;
+    guard.rebuild();
 }
 
 pub fn update_frontend_games_filter(exe_names: Vec<String>, install_dirs: Vec<String>) {
     let Ok(mut guard) = games_filter_lock().lock() else {
         return;
     };
-    guard.frontend_exe_stems = exe_names
-        .into_iter()
-        .map(|s| normalize_exe_stem(&s))
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    let mut dirs = Vec::new();
-    let mut seen = HashSet::new();
-    for raw in install_dirs {
-        if let Some(norm) = normalize_install_dir_filter(&raw)
-            && seen.insert(norm.clone())
-        {
-            dirs.push(norm);
-        }
-    }
-    guard.frontend_install_dirs = dirs;
+    guard.custom_exes = exe_names;
+    guard.custom_dirs = install_dirs;
+    guard.rebuild();
 }
 
-fn path_starts_with_dir(full_path_norm: &str, dir_norm: &str) -> bool {
-    if full_path_norm == dir_norm {
-        return true;
+fn custom_games_filter_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join(CUSTOM_GAMES_FILTER_FILE))
+}
+
+pub fn init_custom_games_filter_from_disk(app: &tauri::AppHandle) {
+    let Some(path) = custom_games_filter_path(app) else {
+        return;
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return;
+    };
+    match serde_json::from_str::<CustomGamesFilterDisk>(&raw) {
+        Ok(data) => update_frontend_games_filter(data.exe_names, data.install_dirs),
+        Err(err) => eprintln!("Slate: {} повреждён ({err}), пропуск", path.display()),
     }
-    full_path_norm.starts_with(dir_norm)
-        && full_path_norm.as_bytes().get(dir_norm.len()) == Some(&b'\\')
+}
+
+fn save_custom_games_filter_to_disk(
+    app: &tauri::AppHandle,
+    exe_names: &[String],
+    install_dirs: &[String],
+) {
+    let Some(path) = custom_games_filter_path(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let payload = CustomGamesFilterDisk {
+        exe_names: exe_names.to_vec(),
+        install_dirs: install_dirs.to_vec(),
+    };
+    let Ok(bytes) = serde_json::to_vec_pretty(&payload) else {
+        return;
+    };
+    let tmp_path = path.with_extension("json.tmp");
+    let wrote_tmp = File::create(&tmp_path)
+        .and_then(|mut f| {
+            f.write_all(&bytes)?;
+            let _ = f.sync_all();
+            Ok(())
+        })
+        .is_ok();
+    if wrote_tmp {
+        if fs::rename(&tmp_path, &path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            let _ = fs::write(&path, &bytes);
+        }
+    } else {
+        let _ = fs::write(&path, &bytes);
+    }
 }
 
 pub fn is_process_registered_game(proc_stem: &str, full_exe_path: Option<&str>) -> bool {
-    let stem = normalize_exe_stem(proc_stem);
-    let full_norm = full_exe_path
-        .map(|p| {
-            p.trim()
-                .trim_matches('"')
-                .replace('/', "\\")
-                .to_ascii_lowercase()
-        })
-        .unwrap_or_default();
+    let full_norm = full_exe_path.map(normalize_win_path).unwrap_or_default();
+    let exe_from_path = if !full_norm.is_empty() {
+        normalize_exe_filename(&full_norm)
+    } else {
+        None
+    };
+    let exe_from_stem = normalize_exe_filename(proc_stem);
 
     let Ok(guard) = games_filter_lock().lock() else {
         return false;
     };
 
-    if !stem.is_empty()
-        && (guard.scanned_exe_stems.contains(&stem) || guard.frontend_exe_stems.contains(&stem))
+    if !full_norm.is_empty() && guard.exe_set.contains(&full_norm) {
+        return true;
+    }
+    if exe_from_path
+        .as_deref()
+        .is_some_and(|n| guard.exe_set.contains(n))
     {
         return true;
     }
-
-    if !full_norm.is_empty() {
-        if guard
-            .scanned_install_dirs
+    if exe_from_stem
+        .as_deref()
+        .is_some_and(|n| guard.exe_set.contains(n))
+    {
+        return true;
+    }
+    if !full_norm.is_empty()
+        && guard
+            .install_dirs
             .iter()
-            .any(|d| path_starts_with_dir(&full_norm, d))
-            || guard
-                .frontend_install_dirs
-                .iter()
-                .any(|d| path_starts_with_dir(&full_norm, d))
-        {
-            return true;
-        }
+            .any(|dir| full_norm.starts_with(dir))
+    {
+        return true;
     }
 
     false
 }
 
 #[tauri::command]
-pub fn set_registered_games_filter(exe_names: Vec<String>, install_dirs: Vec<String>) {
+pub fn set_registered_games_filter(
+    app: tauri::AppHandle,
+    exe_names: Vec<String>,
+    install_dirs: Vec<String>,
+) {
+    save_custom_games_filter_to_disk(&app, &exe_names, &install_dirs);
     update_frontend_games_filter(exe_names, install_dirs);
 }
 
@@ -604,8 +753,9 @@ fn parse_epic_manifest_value(
     Some((info, app_name.to_ascii_lowercase(), normalize_path_key(install_loc)))
 }
 
-pub fn scan_epic_games() -> Vec<GameInfo> {
+fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
     let mut games = Vec::new();
+    let mut install_dirs = Vec::new();
     let mut seen_apps = HashSet::new();
     let mut seen_paths = HashSet::new();
 
@@ -652,6 +802,10 @@ pub fn scan_epic_games() -> Vec<GameInfo> {
             {
                 if seen_apps.insert(app_key) {
                     seen_paths.insert(path_key);
+                    let install_loc = json_str(&value, "InstallLocation");
+                    if !install_loc.trim().is_empty() {
+                        install_dirs.push(install_loc.to_string());
+                    }
                     games.push(info);
                 }
             }
@@ -722,6 +876,7 @@ pub fn scan_epic_games() -> Vec<GameInfo> {
 
             seen_apps.insert(app_key);
             seen_paths.insert(path_key);
+            install_dirs.push(install_loc.to_string());
             games.push(GameInfo {
                 id: format!("epic_{app_name}"),
                 title,
@@ -733,18 +888,17 @@ pub fn scan_epic_games() -> Vec<GameInfo> {
         }
     }
 
-    games
+    (games, install_dirs)
 }
 
 #[tauri::command]
 pub fn scan_games() -> Vec<GameInfo> {
     let (mut games, mut install_dirs) = scan_steam_games_with_dirs();
-    let epic_games = scan_epic_games();
+    let (epic_games, epic_dirs) = scan_epic_games_with_dirs();
+    install_dirs.extend(epic_dirs);
     for g in &epic_games {
-        if !g.exe_path.is_empty()
-            && let Some(parent) = Path::new(&g.exe_path).parent()
-        {
-            install_dirs.push(parent.to_string_lossy().into_owned());
+        if !g.exe_path.is_empty() {
+            install_dirs.extend(extract_candidate_dirs_from_exe_path(&g.exe_path));
         }
     }
     games.extend(epic_games);
@@ -764,6 +918,29 @@ pub fn scan_games() -> Vec<GameInfo> {
     games
 }
 
+#[cfg(windows)]
+fn allow_foreground_window_handoff() {
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+#[cfg(not(windows))]
+fn allow_foreground_window_handoff() {}
+
+fn maybe_hide_main_on_game_launch(app: &tauri::AppHandle) {
+    let should_minimize = app
+        .try_state::<crate::settings::SettingsState>()
+        .map(|s| s.minimize_on_game_launch())
+        .unwrap_or(true);
+    if should_minimize {
+        if let Some(main_win) = app.get_window("main") {
+            let _ = main_win.hide();
+        }
+    }
+}
+
 #[tauri::command]
 pub fn launch_game(
     app: tauri::AppHandle,
@@ -777,7 +954,10 @@ pub fn launch_game(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "Путь к исполняемому файлу не найден".to_string())?;
-        return launch_executable_with_cwd(exe, None);
+        allow_foreground_window_handoff();
+        launch_executable_with_cwd(exe, None)?;
+        maybe_hide_main_on_game_launch(&app);
+        return Ok(());
     }
 
     let allowed =
@@ -786,13 +966,20 @@ pub fn launch_game(
         return Err("Неподдерживаемый адрес запуска игры".to_string());
     }
 
+    allow_foreground_window_handoff();
     match app.opener().open_url(trimmed, None::<&str>) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            maybe_hide_main_on_game_launch(&app);
+            Ok(())
+        }
         Err(uri_err) => {
             if let Some(exe) = exe_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 if Path::new(exe).is_file() {
-                    return launch_executable_with_cwd(exe, None)
-                        .map_err(|e| format!("{uri_err}; exe fallback failed: {e}"));
+                    allow_foreground_window_handoff();
+                    launch_executable_with_cwd(exe, None)
+                        .map_err(|e| format!("{uri_err}; exe fallback failed: {e}"))?;
+                    maybe_hide_main_on_game_launch(&app);
+                    return Ok(());
                 }
             }
             Err(uri_err.to_string())
@@ -1073,8 +1260,15 @@ pub fn delete_game_cover(app: tauri::AppHandle, game_id: String) -> Result<(), S
 }
 
 #[tauri::command]
-pub fn launch_custom_game(path: String, args: Option<String>) -> Result<(), String> {
-    launch_executable_with_cwd(&path, args.as_deref())
+pub fn launch_custom_game(
+    app: tauri::AppHandle,
+    path: String,
+    args: Option<String>,
+) -> Result<(), String> {
+    allow_foreground_window_handoff();
+    launch_executable_with_cwd(&path, args.as_deref())?;
+    maybe_hide_main_on_game_launch(&app);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1158,18 +1352,54 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_windows_paths_and_install_dirs() {
+        assert_eq!(
+            super::normalize_win_path(r#" "\\?\C:/Program Files/Epic Games/Fortnite/" "#),
+            r"c:\program files\epic games\fortnite\"
+        );
+        assert_eq!(
+            super::normalize_win_path(r"\\?\UNC\Server\Share\Games\Игра.EXE"),
+            r"\\server\share\games\игра.exe"
+        );
+        assert_eq!(
+            super::normalize_game_install_dir(r"C:\Program Files\Epic Games\Fortnite"),
+            Some(r"c:\program files\epic games\fortnite\".to_string())
+        );
+        assert_eq!(super::normalize_game_install_dir(r"C:\Windows\System32"), None);
+        assert_eq!(super::normalize_game_install_dir(r"C:\Users\Admin\Desktop"), None);
+        assert_eq!(super::normalize_game_install_dir(r"C:\Program Files"), None);
+        assert_eq!(super::normalize_game_install_dir(r"C:\Program Files\Epic Games"), None);
+        assert_eq!(super::normalize_game_install_dir(r"C:\"), None);
+    }
+
+    #[test]
     fn registered_games_filter_matches_exes_and_install_subdirs() {
         super::update_scanned_games_filter(
             vec![r"C:\Games\Hades\Hades.exe".into()],
-            vec![r"D:\SteamLibrary\steamapps\common\Cyberpunk 2077".into()],
+            vec![
+                r"D:\SteamLibrary\steamapps\common\Cyberpunk 2077".into(),
+                r"C:\Program Files\Epic Games\Fortnite".into(),
+            ],
         );
         super::update_frontend_games_filter(
-            vec!["Witcher3.exe".into()],
+            vec![r"F:\Custom\Witcher3.exe".into()],
             vec![r"E:\Repacks\Elden Ring".into()],
         );
 
         assert!(super::is_process_registered_game("hades", None));
         assert!(super::is_process_registered_game("witcher3.exe", None));
+        assert!(super::is_process_registered_game(
+            "witcher3",
+            Some(r"\\?\F:/Custom/Witcher3.exe")
+        ));
+        assert!(super::is_process_registered_game(
+            "FortniteClient-Win64-Shipping",
+            Some(r"C:\Program Files\Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe")
+        ));
+        assert!(!super::is_process_registered_game(
+            "other_app",
+            Some(r"C:\Program Files\Epic Games\Fortnite2\other_app.exe")
+        ));
         assert!(super::is_process_registered_game(
             "REDprelauncher",
             Some(r"D:\SteamLibrary\steamapps\common\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe")

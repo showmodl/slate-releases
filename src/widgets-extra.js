@@ -743,6 +743,12 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     window.addEventListener('resize', onResize);
   };
 
+  const launchShelfItem = (item, forceNew) => {
+    helpers
+      .invoke('focus_or_launch_shelf_item', { path: item.path, forceNew })
+      .catch((err) => console.warn('Slate: не удалось открыть элемент полки:', err));
+  };
+
   const renderTabs = () => {
     const activeCat = getActiveCategoryId();
     tabsBarEl.replaceChildren();
@@ -993,31 +999,29 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       const actionsEl = document.createElement('span');
       actionsEl.className = 'shelf-item-actions';
 
+      const newWinBtn = document.createElement('button');
+      newWinBtn.type = 'button';
+      newWinBtn.className = 'shelf-item-btn is-new';
+      newWinBtn.title = 'Открыть в новом окне';
+      newWinBtn.textContent = '+';
+      newWinBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        launchShelfItem(item, true);
+      });
+      actionsEl.appendChild(newWinBtn);
+
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
-      editBtn.className = 'shelf-item-btn';
+      editBtn.className = 'shelf-item-btn is-edit';
       editBtn.title = 'Переименовать / категория';
       editBtn.textContent = '✎';
       editBtn.addEventListener('click', (e) => {
+        e.preventDefault();
         e.stopPropagation();
         openItemEditPopover(item, li.getBoundingClientRect());
       });
       actionsEl.appendChild(editBtn);
-
-      if (!isWeb) {
-        const revealBtn = document.createElement('button');
-        revealBtn.type = 'button';
-        revealBtn.className = 'shelf-item-btn';
-        revealBtn.title = 'Показать в Проводнике';
-        revealBtn.textContent = '📂';
-        revealBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          helpers.invoke('reveal_local_path', { path: item.path }).catch((err) => {
-            console.warn('Slate: не удалось показать путь:', err);
-          });
-        });
-        actionsEl.appendChild(revealBtn);
-      }
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -1025,6 +1029,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       delBtn.title = 'Убрать с полки';
       delBtn.textContent = '×';
       delBtn.addEventListener('click', (e) => {
+        e.preventDefault();
         e.stopPropagation();
         widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
         helpers.save();
@@ -1058,11 +1063,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
         openItemContextMenu(item, e.clientX, e.clientY, li);
       });
 
-      li.addEventListener('click', () => {
-        helpers.invoke('open_shelf_item', { path: item.path }).catch((err) => {
-          console.warn('Slate: не удалось открыть элемент полки:', err);
-        });
-      });
+      li.addEventListener('click', (e) => launchShelfItem(item, e.ctrlKey));
 
       listEl.appendChild(li);
     }

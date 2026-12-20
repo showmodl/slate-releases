@@ -1315,7 +1315,7 @@ body.slate-resizing {
 .shelf-item-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex-shrink: 0;
   opacity: 0.48;
   transition: opacity 0.14s ease;
@@ -1327,8 +1327,10 @@ body.slate-resizing {
 }
 
 .shelf-item-btn {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 1;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -1337,10 +1339,19 @@ body.slate-resizing {
   border: none;
   background: transparent;
   color: #9ca3af;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   opacity: 0.78;
   transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.shelf-item-btn.is-new,
+.shelf-item-btn.is-del {
+  font-size: 15px;
+}
+
+.shelf-item-btn.is-edit {
+  font-size: 12px;
 }
 
 .shelf-item-btn:hover {

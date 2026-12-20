@@ -11,6 +11,7 @@ mod system_app;
 mod updater;
 mod web_clipper;
 mod web_panels;
+mod window_focus;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -320,6 +321,7 @@ pub fn run() {
             system_app::clear_space_wallpaper,
             system_app::inspect_shelf_path,
             system_app::open_shelf_item,
+            window_focus::focus_or_launch_shelf_item,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

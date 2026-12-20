@@ -71,6 +71,8 @@ let leftDrawerState = { open: false, pinned: false, width: 268 };
 let activeManipulatedWidgetId = null;
 let activeManipulatedMode = null; // 'drag' | 'resize' | null
 let workspaceResizeTimer = null;
+let aiLayoutTransitionTimer = null;
+let aiDrawerSyncTimer = null;
 let syncRafId = null;
 let panelIpcChain = Promise.resolve();
 let clipperEventsBound = false;
@@ -172,10 +174,28 @@ function computeClippedPanelRect(webHostEl, gridEl, dockLimit) {
   };
 }
 
+function triggerAiLayoutTransition(durationMs = 280) {
+  if (
+    document.body.classList.contains('slate-sleeping') ||
+    document.body.classList.contains('ai-drawer-resizing')
+  ) {
+    return;
+  }
+  document.body.classList.add('ai-layout-transitioning');
+  if (aiLayoutTransitionTimer !== null) clearTimeout(aiLayoutTransitionTimer);
+  aiLayoutTransitionTimer = setTimeout(() => {
+    aiLayoutTransitionTimer = null;
+    document.body.classList.remove('ai-layout-transitioning');
+  }, durationMs);
+}
+
 function getVisibleStageWidth(state, isDrawerOpen = Boolean(aiDrawerState.open)) {
   const leftOffset = leftDrawerState.open && leftDrawerState.pinned ? Math.max(0, Number(leftDrawerState.width) || 268) : 0;
   const rightOffset = isDrawerOpen ? Math.max(0, Number(aiDrawerState.width) || 440) : 0;
   const expected = Math.max(260, Math.round(window.innerWidth - leftOffset - rightOffset - 40));
+  if (aiLayoutTransitionTimer !== null) {
+    return expected;
+  }
   const actual = Math.round(state?.grid?.clientWidth || 0);
   if (actual > 120) {
     if (isDrawerOpen || (leftDrawerState.open && leftDrawerState.pinned)) {
@@ -3375,14 +3395,25 @@ window.addEventListener('slate:layout-drag', (e) => {
 window.addEventListener('slate:layout-changed', scheduleWebPanelsSync);
 
 window.addEventListener('slate:ai-drawer-changed', (e) => {
-  aiDrawerState = {
+  const prev = aiDrawerState;
+  const next = {
     open: Boolean(e.detail?.open),
     pinned: Boolean(e.detail?.pinned),
     width: Number(e.detail?.width) || 440
   };
+  const changed =
+    prev.open !== next.open || prev.pinned !== next.pinned || prev.width !== next.width;
+  aiDrawerState = next;
+
+  if (changed && !document.body.classList.contains('ai-drawer-resizing')) {
+    triggerAiLayoutTransition(280);
+  }
   fitWindowsToVisibleStage(aiDrawerState.open);
   syncAllWebPanels();
-  setTimeout(() => {
+
+  if (aiDrawerSyncTimer !== null) clearTimeout(aiDrawerSyncTimer);
+  aiDrawerSyncTimer = setTimeout(() => {
+    aiDrawerSyncTimer = null;
     fitWindowsToVisibleStage(aiDrawerState.open);
     scheduleWebPanelsSync();
   }, 260);
@@ -3435,6 +3466,15 @@ window.addEventListener('slate:sleep-changed', (e) => {
       clearTimeout(workspaceResizeTimer);
       workspaceResizeTimer = null;
     }
+    if (aiLayoutTransitionTimer !== null) {
+      clearTimeout(aiLayoutTransitionTimer);
+      aiLayoutTransitionTimer = null;
+    }
+    if (aiDrawerSyncTimer !== null) {
+      clearTimeout(aiDrawerSyncTimer);
+      aiDrawerSyncTimer = null;
+    }
+    document.body.classList.remove('ai-layout-transitioning');
     if (autoRefreshTimerId !== null) {
       clearInterval(autoRefreshTimerId);
       autoRefreshTimerId = null;

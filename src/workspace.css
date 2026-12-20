@@ -120,6 +120,25 @@
     border-color 180ms ease;
 }
 
+body.ai-layout-transitioning .widget-card {
+  transition:
+    left var(--dur-mid, 240ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    top var(--dur-mid, 240ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    width var(--dur-mid, 240ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    height var(--dur-mid, 240ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform var(--dur-mid, 240ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color 180ms var(--ease-out-expo, ease),
+    box-shadow 180ms var(--ease-out-expo, ease);
+}
+
+body.ai-drawer-resizing .widget-card,
+body.slate-dragging .widget-card,
+body.slate-resizing .widget-card,
+.widget-card.is-dragging,
+.widget-card.is-resizing {
+  transition: none !important;
+}
+
 .widget-card.is-minimizing {
   opacity: 0;
   transform: scale(0.92) translateY(16px);

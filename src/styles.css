@@ -603,6 +603,167 @@ body, html {
   }
 }
 
+@media (max-width: 1150px) {
+  .top-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 0 10px 0 12px;
+  }
+  .top-left {
+    gap: 7px;
+  }
+  .brand {
+    gap: 6px;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+  }
+  .music-bar {
+    margin: 0;
+    justify-self: center;
+    max-width: 100%;
+    gap: 5px;
+    padding: 4px 8px 4px 10px;
+  }
+  .track-text {
+    flex: 1 1 84px;
+    min-width: 38px;
+    max-width: clamp(48px, 10vw, 96px);
+  }
+  #top-volume {
+    flex: 0 1 52px;
+    width: clamp(36px, 5.5vw, 52px);
+    min-width: 34px;
+  }
+  .audio-device-btn {
+    flex: 0 1 44px;
+    max-width: 44px;
+    min-width: 26px;
+    padding: 0 5px;
+  }
+  .top-actions {
+    gap: 4px;
+  }
+  .topbar-routine-run {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .top-ai-btn {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .bottom-dock {
+    max-width: calc(100vw - 24px);
+  }
+  .dock-nav {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .dock-nav::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (max-width: 920px) {
+  .top-bar {
+    gap: 5px;
+    padding: 0 8px 0 10px;
+  }
+  .top-left {
+    gap: 5px;
+  }
+  .brand {
+    gap: 5px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+  }
+  .music-bar {
+    gap: 3px;
+    padding: 3px 6px 3px 8px;
+  }
+  .track-text {
+    flex: 1 1 56px;
+    min-width: 28px;
+    max-width: clamp(32px, 8vw, 72px);
+  }
+  .track-controls {
+    gap: 1px;
+  }
+  .track-controls button {
+    width: 22px;
+    height: 22px;
+  }
+  .audio-controls {
+    gap: 3px;
+    padding-left: 5px;
+  }
+  .top-source-drop {
+    width: 22px;
+    height: 22px;
+    margin-right: 2px;
+  }
+  #btn-mute {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+  }
+  #top-volume {
+    flex: 0 1 40px;
+    width: clamp(28px, 4.5vw, 40px);
+    min-width: 28px;
+  }
+  .audio-mixer-toggle-btn {
+    width: 18px;
+    height: 22px;
+  }
+  .audio-device-btn {
+    flex: 0 0 24px;
+    max-width: 24px;
+    min-width: 24px;
+    padding: 0 3px;
+  }
+  .top-actions {
+    gap: 3px;
+  }
+  .topbar-routine-run {
+    height: 28px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .topbar-routine-cfg {
+    width: 22px;
+    height: 28px;
+  }
+  .top-ai-btn {
+    height: 28px;
+    padding: 0 6px;
+    gap: 3px;
+    font-size: 11px;
+  }
+  #btn-island,
+  #btn-space-theme,
+  #btn-sessions,
+  #btn-settings,
+  #btn-plugins,
+  .top-close-btn,
+  .top-icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .top-close-btn {
+    margin-left: 0;
+  }
+  #system-clock {
+    font-size: 11.5px;
+    padding: 0 1px;
+  }
+  .dock-btn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+}
+
 #btn-island,
 #btn-space-theme,
 #btn-sessions,
@@ -1283,8 +1444,8 @@ body.slate-resizing * {
 
 .slate-modal-card {
   width: 100%;
-  max-width: 560px;
-  max-height: min(84vh, 680px);
+  max-width: min(560px, calc(100vw - 24px));
+  max-height: min(calc(100vh - 80px), 680px);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1337,6 +1498,7 @@ body.slate-resizing * {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -2049,6 +2211,9 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
   top: 44px;
   right: 12px;
   z-index: 30;
+  max-width: min(300px, calc(100vw - 24px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2400,6 +2565,7 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
   left: 0;
   bottom: 0;
   width: var(--widgets-drawer-width, 268px);
+  max-width: calc(100vw - 24px);
   z-index: 260;
   display: flex;
   flex-direction: column;
@@ -2928,7 +3094,9 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
   bottom: 86px;
   z-index: 1200;
   width: 344px;
-  max-width: calc(100vw - 32px);
+  max-width: min(420px, calc(100vw - 24px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -3105,6 +3273,8 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
   z-index: 3200;
   width: 368px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;

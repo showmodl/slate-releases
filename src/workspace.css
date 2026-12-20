@@ -1358,6 +1358,9 @@ body.slate-resizing {
   position: fixed;
   z-index: 3500;
   min-width: 196px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1396,7 +1399,9 @@ body.slate-resizing {
   position: fixed;
   z-index: 3550;
   width: 268px;
-  max-width: calc(100vw - 20px);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1688,7 +1693,9 @@ body.slate-resizing {
 
 .routine-modal {
   width: min(440px, 100%);
-  max-height: 82vh;
+  max-width: min(440px, calc(100vw - 24px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;

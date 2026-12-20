@@ -68,7 +68,9 @@ let isWorkspaceTransitioning = false;
 let wsTransitionFallbackTimer = null;
 let aiDrawerState = { open: false, pinned: false, width: 440 };
 let leftDrawerState = { open: false, pinned: false, width: 268 };
-const aiDrawerSnapshots = new Map();
+let activeManipulatedWidgetId = null;
+let activeManipulatedMode = null; // 'drag' | 'resize' | null
+let workspaceResizeTimer = null;
 let syncRafId = null;
 let panelIpcChain = Promise.resolve();
 let clipperEventsBound = false;
@@ -170,62 +172,76 @@ function computeClippedPanelRect(webHostEl, gridEl, dockLimit) {
   };
 }
 
-function getVisibleStageWidth(state, isDrawerOpen) {
-  const leftOffset = leftDrawerState.open && leftDrawerState.pinned ? leftDrawerState.width : 0;
+function getVisibleStageWidth(state, isDrawerOpen = Boolean(aiDrawerState.open)) {
+  const leftOffset = leftDrawerState.open && leftDrawerState.pinned ? Math.max(0, Number(leftDrawerState.width) || 268) : 0;
   const rightOffset = isDrawerOpen ? Math.max(0, Number(aiDrawerState.width) || 440) : 0;
-  const expected = Math.max(324, Math.round(window.innerWidth - leftOffset - rightOffset - 40));
+  const expected = Math.max(260, Math.round(window.innerWidth - leftOffset - rightOffset - 40));
   const actual = Math.round(state?.grid?.clientWidth || 0);
-  if (actual > 100 && Math.abs(actual - expected) <= 18) {
+  if (actual > 120) {
+    if (isDrawerOpen || (leftDrawerState.open && leftDrawerState.pinned)) {
+      return Math.min(actual, expected);
+    }
     return actual;
   }
   return expected;
 }
 
-function fitWindowsToVisibleStage(isDrawerOpen = Boolean(aiDrawerState.open)) {
-  for (const state of spaces.values()) {
-    const stageW = getVisibleStageWidth(state, Boolean(isDrawerOpen));
-    const maxW = Math.max(300, stageW - 24);
+function getVisibleStageHeight(state) {
+  const actual = Math.round(state?.grid?.clientHeight || 0);
+  return actual > 120 ? actual : Math.max(220, Math.round(window.innerHeight - 158));
+}
 
-    for (const widget of state.widgets) {
-      const snapKey = `${state.spaceId}::${widget.id}`;
-      const cardEl = state.cardMap.get(widget.id);
+function computeDisplayBounds(widget, state) {
+  const stageW = getVisibleStageWidth(state, Boolean(aiDrawerState.open));
+  const stageH = getVisibleStageHeight(state);
+  const meta = WIDGET_META[widget.type] || WIDGET_META.note;
 
-      if (isDrawerOpen) {
-        if (widget.minimized) continue;
-        if (widget.maximized) {
-          if (cardEl) updateCardPosition(cardEl, widget, state);
-          continue;
-        }
-        if (!aiDrawerSnapshots.has(snapKey)) {
-          aiDrawerSnapshots.set(snapKey, { x: widget.x, width: widget.width });
-        }
-        const base = aiDrawerSnapshots.get(snapKey);
-        if (base.width > maxW) {
-          widget.width = Math.max(300, maxW);
-          widget.x = 12;
-        } else if (base.x + base.width > stageW - 12) {
-          widget.width = base.width;
-          widget.x = Math.max(12, stageW - 12 - base.width);
-        } else {
-          widget.width = base.width;
-          widget.x = base.x;
-        }
-        if (cardEl) updateCardPosition(cardEl, widget, state);
-      } else if (aiDrawerSnapshots.has(snapKey)) {
-        const snap = aiDrawerSnapshots.get(snapKey);
-        aiDrawerSnapshots.delete(snapKey);
-        if (!widget.maximized) {
-          widget.width = snap.width > maxW ? Math.max(300, maxW) : snap.width;
-          widget.x =
-            snap.x + widget.width > stageW - 12
-              ? Math.max(0, stageW - 12 - widget.width)
-              : Math.max(0, snap.x);
-        }
-        if (cardEl) updateCardPosition(cardEl, widget, state);
-      }
-    }
+  if (widget.maximized) {
+    return { x: 0, y: 0, width: stageW, height: stageH };
   }
 
+  if (activeManipulatedMode === 'resize' && activeManipulatedWidgetId === widget.id) {
+    return {
+      x: Math.round(Number(widget.x) || 0),
+      y: Math.round(Number(widget.y) || 0),
+      width: Math.max(220, Math.round(Number(widget.width) || meta.width)),
+      height: Math.max(160, Math.round(Number(widget.height) || meta.height))
+    };
+  }
+
+  if (widget.snapped === 'left' || widget.snapped === 'right') {
+    const sb = computeSnapBounds(widget.snapped, stageW, stageH);
+    const w = Math.min(sb.width, stageW);
+    const h = Math.min(sb.height, stageH);
+    return {
+      x: clamp(sb.x, 0, Math.max(0, stageW - w)),
+      y: clamp(sb.y, 0, Math.max(0, stageH - h)),
+      width: w,
+      height: h
+    };
+  }
+
+  const savedW = Math.max(meta.minW, Math.round(Number(widget.width) || meta.width));
+  const savedH = Math.max(meta.minH, Math.round(Number(widget.height) || meta.height));
+  const savedX = Number.isFinite(Number(widget.x)) ? Math.round(Number(widget.x)) : 16;
+  const savedY = Number.isFinite(Number(widget.y)) ? Math.round(Number(widget.y)) : 16;
+
+  // Runtime-only clamp: never mutate saved widget coordinates or localStorage.
+  const effMinW = Math.min(meta.minW, Math.max(220, stageW - 12));
+  const effMinH = Math.min(meta.minH, Math.max(160, stageH - 12));
+  const width = savedW > stageW ? Math.max(effMinW, stageW - 12) : savedW;
+  const height = savedH > stageH ? Math.max(effMinH, stageH - 12) : savedH;
+  const x = clamp(savedX, 0, Math.max(0, stageW - width));
+  const y = clamp(savedY, 0, Math.max(0, stageH - height));
+
+  return { x, y, width, height };
+}
+
+function fitWindowsToVisibleStage() {
+  for (const state of spaces.values()) {
+    if (!state?.grid) continue;
+    applyAllPositions(state);
+  }
   scheduleWebPanelsSync();
 }
 
@@ -236,7 +252,10 @@ function getCanvasSize(gridEl) {
   };
 }
 
-function getWindowCanvasRect(widget, canvasW, canvasH) {
+function getWindowCanvasRect(widget, canvasW, canvasH, state = null) {
+  if (state) {
+    return computeDisplayBounds(widget, state);
+  }
   if (widget.maximized) {
     return { x: 0, y: 0, width: canvasW, height: canvasH };
   }
@@ -304,7 +323,7 @@ function syncAllWebPanels() {
         continue;
       }
 
-      const myRect = getWindowCanvasRect(widget, canvasW, canvasH);
+      const myRect = getWindowCanvasRect(widget, canvasW, canvasH, state);
       const occludedByWindow =
         !widget.minimized &&
         state.widgets.some(
@@ -312,7 +331,7 @@ function syncAllWebPanels() {
             other.id !== widget.id &&
             !other.minimized &&
             (other.zIndex || 0) > (widget.zIndex || 0) &&
-            rectsOverlapPx(myRect, getWindowCanvasRect(other, canvasW, canvasH))
+            rectsOverlapPx(myRect, getWindowCanvasRect(other, canvasW, canvasH, state))
         );
 
       if (occludedEl) {
@@ -661,8 +680,8 @@ function loadAndMigrateWidgets(spaceId, canvasEl) {
     if (hasPixelBounds) {
       width = Math.max(meta.minW, Math.round(Number(rawItem.width)));
       height = Math.max(meta.minH, Math.round(Number(rawItem.height)));
-      x = clamp(Math.round(Number(rawItem.x)), -width + 80, refW - 80);
-      y = clamp(Math.round(Number(rawItem.y)), 0, Math.max(0, refH - 42));
+      x = Math.max(0, Math.round(Number(rawItem.x)));
+      y = Math.max(0, Math.round(Number(rawItem.y)));
     } else {
       changed = true;
       const colSpan = clamp(Math.round(Number(rawItem.colSpan)) || meta.colSpan, 3, LEGACY_COLS);
@@ -725,6 +744,7 @@ function loadAndMigrateWidgets(spaceId, canvasEl) {
 function updateCardPosition(cardEl, widget, state) {
   cardEl.hidden = Boolean(widget.minimized);
   cardEl.classList.toggle('is-maximized', Boolean(widget.maximized));
+  cardEl.classList.toggle('is-snapped', Boolean(widget.snapped) && !widget.maximized);
   cardEl.classList.toggle('is-focused', Boolean(state && state.focusedId === widget.id && !widget.minimized));
   cardEl.style.zIndex = String(widget.zIndex || 1);
 
@@ -734,10 +754,11 @@ function updateCardPosition(cardEl, widget, state) {
     cardEl.style.width = '100%';
     cardEl.style.height = '100%';
   } else {
-    cardEl.style.left = `${Math.round(widget.x)}px`;
-    cardEl.style.top = `${Math.round(widget.y)}px`;
-    cardEl.style.width = `${Math.round(widget.width)}px`;
-    cardEl.style.height = `${Math.round(widget.height)}px`;
+    const disp = computeDisplayBounds(widget, state);
+    cardEl.style.left = `${Math.round(disp.x)}px`;
+    cardEl.style.top = `${Math.round(disp.y)}px`;
+    cardEl.style.width = `${Math.round(disp.width)}px`;
+    cardEl.style.height = `${Math.round(disp.height)}px`;
   }
 }
 
@@ -2139,7 +2160,6 @@ function createWidgetCard(widget, state) {
   cardEl.append(headerEl, bodyEl);
 
   const toggleMaximize = () => {
-    aiDrawerSnapshots.delete(`${state.spaceId}::${widget.id}`);
     isLayoutDragging = true;
     hideAllWebPanels();
 
@@ -2212,12 +2232,18 @@ function createWidgetCard(widget, state) {
       const startX = e.clientX;
       const startY = e.clientY;
       const { width: canvasW, height: canvasH } = getCanvasSize(state.grid);
-      const orig = { x: widget.x, y: widget.y, width: widget.width, height: widget.height };
+      const startDisp = computeDisplayBounds(widget, state);
+      const orig = { x: startDisp.x, y: startDisp.y, width: startDisp.width, height: startDisp.height };
       const origRight = orig.x + orig.width;
       const origBottom = orig.y + orig.height;
+      const effMinW = Math.min(meta.minW, Math.max(220, canvasW - 12));
+      const effMinH = Math.min(meta.minH, Math.max(160, canvasH - 12));
+      let moved = false;
 
       window.getSelection()?.removeAllRanges();
       isLayoutDragging = true;
+      activeManipulatedWidgetId = widget.id;
+      activeManipulatedMode = 'resize';
       cardEl.classList.add('is-resizing');
       document.body.classList.add('slate-resizing');
       hideAllWebPanels();
@@ -2227,19 +2253,21 @@ function createWidgetCard(widget, state) {
         if (ev.pointerId !== pointerId) return;
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
+        if (!moved && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+        moved = true;
 
         let { x, y, width, height } = orig;
         if (dir.includes('e')) {
-          width = clamp(Math.round(orig.width + dx), meta.minW, canvasW - orig.x + 120);
+          width = clamp(Math.round(orig.width + dx), effMinW, Math.max(effMinW, canvasW - orig.x + 120));
         } else if (dir.includes('w')) {
-          const maxLeft = origRight - meta.minW;
+          const maxLeft = origRight - effMinW;
           x = clamp(Math.round(orig.x + dx), -200, maxLeft);
           width = origRight - x;
         }
         if (dir.includes('s')) {
-          height = clamp(Math.round(orig.height + dy), meta.minH, Math.max(meta.minH, canvasH - orig.y));
+          height = clamp(Math.round(orig.height + dy), effMinH, Math.max(effMinH, canvasH - orig.y));
         } else if (dir.includes('n')) {
-          const maxTop = origBottom - meta.minH;
+          const maxTop = origBottom - effMinH;
           y = clamp(Math.round(orig.y + dy), 0, maxTop);
           height = origBottom - y;
         }
@@ -2261,10 +2289,12 @@ function createWidgetCard(widget, state) {
         cardEl.classList.remove('is-resizing');
         document.body.classList.remove('slate-resizing');
         isLayoutDragging = false;
-        if (widget.x !== orig.x || widget.width !== orig.width) {
-          aiDrawerSnapshots.delete(`${state.spaceId}::${widget.id}`);
+        activeManipulatedWidgetId = null;
+        activeManipulatedMode = null;
+        applyAllPositions(state);
+        if (moved) {
+          saveWidgets(state.spaceId, state.widgets);
         }
-        saveWidgets(state.spaceId, state.widgets);
         dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
         dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
         dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
@@ -2380,10 +2410,11 @@ function createWidgetCard(widget, state) {
     const preDragBounds = widget.prevBounds
       ? { ...widget.prevBounds }
       : { x: widget.x, y: widget.y, width: widget.width, height: widget.height };
+    const startDisp = computeDisplayBounds(widget, state);
 
     let active = false;
-    let offsetX = startX - canvasRect.left - widget.x;
-    let offsetY = startY - canvasRect.top - widget.y;
+    let offsetX = startX - canvasRect.left - startDisp.x;
+    let offsetY = startY - canvasRect.top - startDisp.y;
     let snapZone = null;
     let snapPreviewEl = null;
 
@@ -2410,6 +2441,8 @@ function createWidgetCard(widget, state) {
       active = true;
       window.getSelection()?.removeAllRanges();
       isLayoutDragging = true;
+      activeManipulatedWidgetId = widget.id;
+      activeManipulatedMode = 'drag';
       cardEl.classList.add('is-dragging');
       document.body.classList.add('slate-dragging');
       hideAllWebPanels();
@@ -2421,9 +2454,10 @@ function createWidgetCard(widget, state) {
         const ratio = clamp(localX / Math.max(1, canvasW), 0.1, 0.9);
         widget.maximized = false;
         widget.snapped = null;
-        widget.width = clamp(preDragBounds.width, meta.minW, canvasW);
-        widget.height = clamp(preDragBounds.height, meta.minH, canvasH);
-        widget.x = clamp(Math.round(localX - widget.width * ratio), -widget.width + 80, canvasW - 80);
+        widget.width = Math.max(meta.minW, Math.round(preDragBounds.width));
+        widget.height = Math.max(meta.minH, Math.round(preDragBounds.height));
+        const restoredW = computeDisplayBounds(widget, state).width;
+        widget.x = clamp(Math.round(localX - restoredW * ratio), 0, Math.max(0, canvasW - restoredW));
         widget.y = clamp(Math.round(localY - 18), 0, Math.max(0, canvasH - 42));
         widget.prevBounds = null;
         offsetX = localX - widget.x;
@@ -2441,8 +2475,9 @@ function createWidgetCard(widget, state) {
 
       const localX = ev.clientX - canvasRect.left;
       const localY = ev.clientY - canvasRect.top;
-      widget.x = clamp(Math.round(localX - offsetX), -widget.width + 80, canvasW - 80);
-      widget.y = clamp(Math.round(localY - offsetY), 0, Math.max(0, canvasH - 42));
+      const curDisp = computeDisplayBounds(widget, state);
+      widget.x = clamp(Math.round(localX - offsetX), 0, Math.max(0, canvasW - curDisp.width));
+      widget.y = clamp(Math.round(localY - offsetY), 0, Math.max(0, canvasH - curDisp.height));
       updateCardPosition(cardEl, widget, state);
 
       snapZone = getAeroSnapZone(localX, localY, canvasW, canvasH);
@@ -2459,6 +2494,8 @@ function createWidgetCard(widget, state) {
       updateSnapPreview(null);
       cardEl.classList.remove('is-dragging');
       document.body.classList.remove('slate-dragging');
+      activeManipulatedWidgetId = null;
+      activeManipulatedMode = null;
 
       if (commit && snapZone) {
         widget.prevBounds = preDragBounds;
@@ -2483,18 +2520,11 @@ function createWidgetCard(widget, state) {
         });
       } else {
         isLayoutDragging = false;
+        applyAllPositions(state);
         dispatchLayoutEvent('slate:layout-drag', { spaceId: state.spaceId, dragging: false });
       }
 
       saveWidgets(state.spaceId, state.widgets);
-      if (
-        commit &&
-        (widget.x !== preDragBounds.x ||
-          widget.width !== preDragBounds.width ||
-          Boolean(snapZone))
-      ) {
-        aiDrawerSnapshots.delete(`${state.spaceId}::${widget.id}`);
-      }
       dispatchLayoutEvent('slate:layout-changed', { spaceId: state.spaceId });
       dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
     };
@@ -3376,30 +3406,46 @@ window.addEventListener('slate:widget-removed', (e) => {
   }
 });
 
+function applyRuntimeStageClamp() {
+  if (document.body.classList.contains('slate-sleeping')) return;
+  fitWindowsToVisibleStage();
+  syncAllWebPanels();
+}
+
 window.addEventListener('resize', () => {
-  fitWindowsToVisibleStage(aiDrawerState.open);
-  scheduleWebPanelsSync();
-  // Re-sync after the Windows maximize/restore animation finishes,
-  // so panel coordinates are recalculated against the final window size.
-  setTimeout(() => {
-    fitWindowsToVisibleStage(aiDrawerState.open);
-    scheduleWebPanelsSync();
-  }, 150);
-  setTimeout(() => {
-    fitWindowsToVisibleStage(aiDrawerState.open);
-    scheduleWebPanelsSync();
-  }, 320);
+  if (document.body.classList.contains('slate-sleeping')) return;
+  if (workspaceResizeTimer !== null) clearTimeout(workspaceResizeTimer);
+  workspaceResizeTimer = setTimeout(() => {
+    workspaceResizeTimer = null;
+    applyRuntimeStageClamp();
+  }, 80);
+});
+window.addEventListener('slate:layout-changed', () => {
+  if (document.body.classList.contains('slate-sleeping')) return;
+  if (workspaceResizeTimer !== null) {
+    clearTimeout(workspaceResizeTimer);
+    workspaceResizeTimer = null;
+  }
+  applyRuntimeStageClamp();
 });
 document.addEventListener('visibilitychange', scheduleWebPanelsSync);
 window.addEventListener('slate:sleep-changed', (e) => {
   if (e.detail?.sleeping) {
+    if (workspaceResizeTimer !== null) {
+      clearTimeout(workspaceResizeTimer);
+      workspaceResizeTimer = null;
+    }
     if (autoRefreshTimerId !== null) {
       clearInterval(autoRefreshTimerId);
       autoRefreshTimerId = null;
     }
     hideAllWebPanels();
   } else {
+    if (workspaceResizeTimer !== null) {
+      clearTimeout(workspaceResizeTimer);
+      workspaceResizeTimer = null;
+    }
     startAutoRefreshLoop();
-    scheduleWebPanelsSync();
+    applyRuntimeStageClamp();
   }
 });

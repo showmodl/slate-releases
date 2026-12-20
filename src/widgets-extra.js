@@ -270,18 +270,26 @@ function itemDedupeKey(path, isUrl) {
 
 function closeShelfFloatingUi() {
   if (typeof closeActiveShelfOverlay === 'function') {
-    closeActiveShelfOverlay();
+    const closeFn = closeActiveShelfOverlay;
     closeActiveShelfOverlay = null;
+    closeFn();
+    window.syncWebviewModalOverlay?.();
   }
 }
 
 function positionFloatingEl(el, anchorX, anchorY) {
-  const pad = 10;
-  const rect = el.getBoundingClientRect();
-  const left = clamp(anchorX, pad, Math.max(pad, window.innerWidth - rect.width - pad));
-  const top = clamp(anchorY, pad, Math.max(pad, window.innerHeight - rect.height - pad));
-  el.style.left = `${Math.round(left)}px`;
-  el.style.top = `${Math.round(top)}px`;
+  el.style.left = `${Math.round(anchorX)}px`;
+  el.style.top = `${Math.round(anchorY)}px`;
+  if (typeof window.clampPopoverToViewport === 'function') {
+    window.clampPopoverToViewport(el, 12);
+  } else {
+    const pad = 12;
+    const rect = el.getBoundingClientRect();
+    const left = clamp(anchorX, pad, Math.max(pad, window.innerWidth - rect.width - pad));
+    const top = clamp(anchorY, pad, Math.max(pad, window.innerHeight - rect.height - pad));
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+  }
 }
 
 function findShelfAtPosition(pos) {
@@ -598,11 +606,19 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
     document.body.appendChild(pop);
     positionFloatingEl(pop, anchorRect.left, anchorRect.bottom + 6);
+    window.syncWebviewModalOverlay?.();
+    requestAnimationFrame(() => {
+      if (pop.isConnected) window.clampPopoverToViewport?.(pop, 12);
+    });
 
+    const onResize = () => {
+      if (document.body.classList.contains('slate-sleeping')) return;
+      if (pop.isConnected) window.clampPopoverToViewport?.(pop, 12);
+    };
     const teardown = () => {
       window.removeEventListener('pointerdown', onOutside, true);
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('resize', closeShelfFloatingUi);
+      window.removeEventListener('resize', onResize);
       pop.remove();
     };
     const onOutside = (ev) => {
@@ -619,7 +635,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     cancelBtn.addEventListener('click', () => closeShelfFloatingUi());
     window.addEventListener('pointerdown', onOutside, true);
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('resize', closeShelfFloatingUi);
+    window.addEventListener('resize', onResize);
 
     pop.addEventListener('submit', (ev) => {
       ev.preventDefault();
@@ -696,11 +712,19 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
     document.body.appendChild(menu);
     positionFloatingEl(menu, clientX, clientY);
+    window.syncWebviewModalOverlay?.();
+    requestAnimationFrame(() => {
+      if (menu.isConnected) window.clampPopoverToViewport?.(menu, 12);
+    });
 
+    const onResize = () => {
+      if (document.body.classList.contains('slate-sleeping')) return;
+      if (menu.isConnected) window.clampPopoverToViewport?.(menu, 12);
+    };
     const teardown = () => {
       window.removeEventListener('pointerdown', onOutside, true);
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('resize', closeShelfFloatingUi);
+      window.removeEventListener('resize', onResize);
       menu.remove();
     };
     const onOutside = (ev) => {
@@ -716,7 +740,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     closeActiveShelfOverlay = teardown;
     window.addEventListener('pointerdown', onOutside, true);
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('resize', closeShelfFloatingUi);
+    window.addEventListener('resize', onResize);
   };
 
   const renderTabs = () => {

@@ -1528,11 +1528,37 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 60);
   });
 
+  // Shared viewport clamp helper for popovers and context menus (zero new module exports).
+  window.clampPopoverToViewport = function clampPopoverToViewport(el, margin = 12) {
+    if (!el || el.hidden || getComputedStyle(el).display === 'none') return;
+    const pad = Math.max(4, Number(margin) || 12);
+    const vw = Math.max(320, window.innerWidth || document.documentElement.clientWidth || 800);
+    const vh = Math.max(240, window.innerHeight || document.documentElement.clientHeight || 600);
+    const maxW = Math.max(180, vw - pad * 2);
+    const maxH = Math.max(140, vh - Math.max(pad * 2, 80));
+
+    el.style.maxWidth = `${maxW}px`;
+    el.style.maxHeight = `${maxH}px`;
+
+    const rect = el.getBoundingClientRect();
+    const w = Math.min(maxW, Math.max(rect.width, el.offsetWidth || 0));
+    const h = Math.min(maxH, Math.max(rect.height, el.offsetHeight || 0));
+    const curLeft = Number.isFinite(parseFloat(el.style.left)) ? parseFloat(el.style.left) : rect.left;
+    const curTop = Number.isFinite(parseFloat(el.style.top)) ? parseFloat(el.style.top) : rect.top;
+
+    el.style.right = 'auto';
+    el.style.bottom = 'auto';
+    el.style.left = `${Math.round(Math.min(Math.max(pad, curLeft), Math.max(pad, vw - w - pad)))}px`;
+    el.style.top = `${Math.round(Math.min(Math.max(pad, curTop), Math.max(pad, vh - h - pad)))}px`;
+  };
+
   // --- Выпадающий микшер громкости -----------------------------------------
   const syncWebviewModalOverlay = () => {
-    const blocked = Boolean(activeModalClose || isMixerOpen);
+    const hasShelfOverlay = Boolean(document.querySelector('.shelf-context-menu, .shelf-edit-popover'));
+    const blocked = Boolean(activeModalClose || isMixerOpen || hasShelfOverlay);
     window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: blocked } }));
   };
+  window.syncWebviewModalOverlay = syncWebviewModalOverlay;
 
   const syncMixerModeButtons = () => {
     mixerAutoBtn?.classList.toggle('is-active', topAudioMode === 'auto');
@@ -1542,12 +1568,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const positionAudioMixer = () => {
     if (!audioMixerEl || !musicPlayerEl) return;
     const barRect = musicPlayerEl.getBoundingClientRect();
-    const popWidth = 368;
+    const popWidth = Math.min(368, Math.max(220, window.innerWidth - 24));
     const desiredLeft = barRect.right - popWidth + 10;
-    const left = Math.max(12, Math.min(desiredLeft, window.innerWidth - popWidth - 12));
     const top = Math.round(barRect.bottom + 8);
-    audioMixerEl.style.left = `${Math.round(left)}px`;
+    audioMixerEl.style.left = `${Math.round(desiredLeft)}px`;
     audioMixerEl.style.top = `${top}px`;
+    window.clampPopoverToViewport?.(audioMixerEl, 12);
   };
 
   const applyHiddenAudioApps = (list) => {
@@ -1918,6 +1944,10 @@ document.addEventListener('DOMContentLoaded', () => {
       clearTimeout(mixerHideTimer);
       mixerHideTimer = null;
     }
+    if (popoverResizeTimer !== null) {
+      clearTimeout(popoverResizeTimer);
+      popoverResizeTimer = null;
+    }
     window.removeEventListener('pointerdown', onPopoverOutsidePointer, true);
     window.removeEventListener('keydown', onPopoverEscKey, true);
     window.removeEventListener('resize', onPopoverResize);
@@ -1955,8 +1985,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  let popoverResizeTimer = null;
   function onPopoverResize() {
-    if (isMixerOpen) positionAudioMixer();
+    if (!isMixerOpen || document.body.classList.contains('slate-sleeping')) return;
+    if (popoverResizeTimer !== null) clearTimeout(popoverResizeTimer);
+    popoverResizeTimer = setTimeout(() => {
+      popoverResizeTimer = null;
+      if (isMixerOpen && !document.body.classList.contains('slate-sleeping')) {
+        positionAudioMixer();
+      }
+    }, 80);
   }
 
   const openAudioMixer = () => {
@@ -1968,15 +2006,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     isMixerOpen = true;
     frozenTopMixerOrder = null;
-    positionAudioMixer();
     audioMixerEl.classList.remove('closing', 'is-closing');
     audioMixerEl.hidden = false;
+    positionAudioMixer();
     audioMixerBtn?.classList.add('is-open');
     audioMixerBtn?.setAttribute('aria-expanded', 'true');
     if (lastAudioMixerState) renderAudioMixer(lastAudioMixerState, { forceRebuild: true });
     else renderTopHiddenSection();
     requestAnimationFrame(() => {
-      if (isMixerOpen) audioMixerEl.classList.add('open', 'is-open');
+      if (isMixerOpen) {
+        audioMixerEl.classList.add('open', 'is-open');
+        window.clampPopoverToViewport?.(audioMixerEl, 12);
+      }
     });
     syncWebviewModalOverlay();
     window.addEventListener('pointerdown', onPopoverOutsidePointer, true);
@@ -2002,6 +2043,9 @@ document.addEventListener('DOMContentLoaded', () => {
   mixerHiddenToggleBtn?.addEventListener('click', () => {
     isTopHiddenExpanded = !isTopHiddenExpanded;
     renderTopHiddenSection();
+    requestAnimationFrame(() => {
+      if (isMixerOpen) window.clampPopoverToViewport?.(audioMixerEl, 12);
+    });
   });
 
   tauriInvoke('get_hidden_audio_apps')

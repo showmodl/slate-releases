@@ -1,3 +1,11 @@
+import {
+  initI18n,
+  t,
+  applyTranslations,
+  onLanguageChange,
+  localizeAudioDeviceName,
+} from './i18n.js';
+
 const AUTO_HIDE_MS = 3500;
 const HIDE_ANIM_MS = 240;
 const ACCORDION_MS = 280;
@@ -290,8 +298,8 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const shortenDeviceLabel = (name) => {
-    const clean = String(name || '').trim();
-    if (!clean) return 'Динамики';
+    const clean = localizeAudioDeviceName(String(name || '').trim());
+    if (!clean) return t('audio.speakers');
     const base = clean.split('(')[0].trim() || clean;
     return base.length > 18 ? `${base.slice(0, 18)}…` : base;
   };
@@ -403,7 +411,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const master = {
       isSystem: true,
       processName: null,
-      label: 'Система',
+      label: t('audio.system'),
       volume: Math.max(0, Math.min(100, Number(mixer?.masterVolume ?? media?.systemVolume ?? media?.volume) || 0)),
       muted: Boolean(mixer ? mixer.masterMuted : (media?.systemMuted ?? media?.muted)),
     };
@@ -563,11 +571,11 @@ document.addEventListener('DOMContentLoaded', () => {
       volTargetBtn.classList.toggle('is-system', isSystemMode);
       volTargetBtn.classList.toggle('is-expanded', isMixerOpen);
       volTargetBtn.title = isMixerOpen
-        ? 'Свернуть микшер приложений'
-        : `Громкость ${targetLabel} (клик — микшер приложений)`;
+        ? t('audio.collapseMixer')
+        : t('audio.volumeTargetTitle', { label: targetLabel });
     }
     if (volSlider) {
-      volSlider.title = `Громкость (${targetLabel}): ${vol}%`;
+      volSlider.title = t('audio.volumeSliderTitle', { label: targetLabel, volume: vol });
     }
   };
 
@@ -580,15 +588,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const mBtn = document.createElement('button');
       mBtn.type = 'button';
       mBtn.className = 'island-mixer-mute';
-      mBtn.title = 'Без звука (система)';
+      mBtn.title = t('audio.muteSystem');
 
       const pickBtn = document.createElement('button');
       pickBtn.type = 'button';
       pickBtn.className = 'island-mixer-pick';
-      pickBtn.title = 'Привязать ползунок острова к системе';
+      pickBtn.title = t('audio.pinSystemSlider');
       const nameSpan = document.createElement('span');
       nameSpan.className = 'island-mixer-name';
-      nameSpan.textContent = 'Система (общая)';
+      nameSpan.textContent = t('audio.systemMaster');
       pickBtn.appendChild(nameSpan);
 
       const slider = document.createElement('input');
@@ -684,7 +692,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const pickBtn = document.createElement('button');
       pickBtn.type = 'button';
       pickBtn.className = 'island-mixer-pick';
-      pickBtn.title = 'Закрепить в нижней строке острова';
+      pickBtn.title = t('audio.pinIslandTarget');
 
       const dot = document.createElement('span');
       dot.className = 'island-mixer-dot';
@@ -709,8 +717,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const hideBtn = document.createElement('button');
       hideBtn.type = 'button';
       hideBtn.className = 'island-mixer-hide-btn';
-      hideBtn.title = 'Скрыть из микшера';
-      hideBtn.setAttribute('aria-label', 'Скрыть из микшера');
+      hideBtn.title = t('audio.hideFromMixer');
+      hideBtn.setAttribute('aria-label', t('audio.hideFromMixer'));
       hideBtn.appendChild(createEyeOffSvg());
 
       row.append(mBtn, pickBtn, mediaBtn, slider, pctEl, hideBtn);
@@ -824,7 +832,7 @@ document.addEventListener('DOMContentLoaded', () => {
             mediaBtn.hidden = false;
             mediaBtn.textContent = playing ? '⏸' : '▶';
             mediaBtn.classList.toggle('is-playing', playing);
-            mediaBtn.title = playing ? 'Пауза' : 'Воспроизвести';
+            mediaBtn.title = playing ? t('audio.pause') : t('audio.play');
           } else {
             mediaBtn.hidden = true;
           }
@@ -854,7 +862,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     hiddenSectionEl.hidden = false;
-    hiddenLabelEl.textContent = `Скрытые (${count})`;
+    hiddenLabelEl.textContent = t('audio.hiddenCount', { count });
     hiddenToggleBtn.setAttribute('aria-expanded', showHiddenApps ? 'true' : 'false');
     hiddenListEl.hidden = !showHiddenApps;
     if (!showHiddenApps) return;
@@ -869,7 +877,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'island-hidden-unhide-btn';
-      btn.textContent = 'Вернуть';
+      btn.textContent = t('audio.restore');
       btn.addEventListener('click', async () => {
         try {
           const nextList = await invoke('unhide_audio_app', { appKey: key });
@@ -937,8 +945,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (quietCount > 0 || showAllQuiet) {
         mixerQuietToggleBtn.hidden = false;
         mixerQuietToggleBtn.textContent = showAllQuiet
-          ? 'Скрыть тихие процессы'
-          : `Показать все (+${quietCount})`;
+          ? t('audio.hideQuiet')
+          : t('audio.showAllQuiet', { count: quietCount });
       } else {
         mixerQuietToggleBtn.hidden = true;
       }
@@ -951,7 +959,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (significant.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'island-mixer-empty';
-      empty.textContent = 'Нет активных программ со звуком';
+      empty.textContent = t('audio.noActiveAppsIsland');
       nodes.push(empty);
     }
 
@@ -1014,18 +1022,23 @@ document.addEventListener('DOMContentLoaded', () => {
     dotEl.classList.toggle('is-playing', playing);
     playBtn.classList.toggle('is-playing', playing);
 
-    const outputDev = media?.outputDevice || 'Windows Media';
+    const localizedOutputDev = media?.outputDevice
+      ? localizeAudioDeviceName(media.outputDevice)
+      : '';
+    const outputDev = localizedOutputDev || t('audio.windowsMedia');
     if (binding.hasSession && binding.title) {
       titleEl.textContent = binding.title;
       artistEl.textContent = binding.artist || outputDev;
     } else {
-      titleEl.textContent = 'Ничего не играет';
+      titleEl.textContent = t('island.nothingPlaying');
       artistEl.textContent = outputDev;
     }
 
     if (deviceLabelEl && media?.outputDevice && cachedDevices.length === 0) {
       deviceLabelEl.textContent = shortenDeviceLabel(media.outputDevice);
-      if (deviceBtn) deviceBtn.title = `Устройство вывода: ${media.outputDevice}`;
+      if (deviceBtn) {
+        deviceBtn.title = t('audio.outputDeviceSelect', { name: localizedOutputDev });
+      }
     }
 
     if (!isDraggingVol) {
@@ -1047,23 +1060,24 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (deviceBtn) {
       deviceBtn.title = activeDev
-        ? `Вывод: ${activeDev.name} (клик — выбрать)`
-        : 'Выбрать устройство вывода';
+        ? t('audio.outputDeviceSelect', { name: localizeAudioDeviceName(activeDev.name) })
+        : t('audio.outputDeviceChoose');
     }
 
     if (!Array.isArray(devices) || devices.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'island-mixer-empty';
-      empty.textContent = 'Нет доступных аудиоустройств';
+      empty.textContent = t('audio.noDevices');
       devicesListEl.replaceChildren(empty);
       return;
     }
 
     const rows = devices.map((dev) => {
+      const localizedName = localizeAudioDeviceName(dev.name);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `island-device-row${dev.isDefault ? ' is-active' : ''}`;
-      btn.title = dev.name;
+      btn.title = localizedName;
 
       const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       iconSvg.setAttribute('class', 'island-device-row-icon');
@@ -1088,7 +1102,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const nameSpan = document.createElement('span');
       nameSpan.className = 'island-device-name';
-      nameSpan.textContent = dev.name;
+      nameSpan.textContent = localizedName;
 
       const checkSpan = document.createElement('span');
       checkSpan.className = 'island-device-check';
@@ -1458,6 +1472,22 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   enterIslandSleep();
+
+  applyTranslations(document);
+  initI18n();
+  onLanguageChange(() => {
+    applyTranslations(document);
+    if (!draggingMixerProc && !isDraggingMaster) {
+      rowCache.clear();
+    }
+    if (!islandSleeping) {
+      renderHiddenSection();
+      if (cachedDevices.length > 0) renderDevicesPanel(cachedDevices);
+      if (lastMediaState || lastMixerState) {
+        renderCombined({ forceRebuild: true });
+      }
+    }
+  });
 
   invoke('get_hidden_audio_apps')
     .then((list) => {

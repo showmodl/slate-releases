@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Slate — Быстрый ввод</title>
+  <title>Slate — Quick Capture</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -129,18 +129,19 @@
 <body>
   <div class="capture-shell is-entering">
     <div class="capture-top">
-      <div class="capture-types" role="group" aria-label="Назначение">
-        <button type="button" class="capture-type-btn active" data-type="note">Блокнот</button>
-        <button type="button" class="capture-type-btn" data-type="checklist">Чек-лист</button>
+      <div class="capture-types" role="group" aria-label="Destination" data-i18n-aria="capture.targetAria">
+        <button type="button" class="capture-type-btn active" data-type="note" data-i18n="capture.note">Notepad</button>
+        <button type="button" class="capture-type-btn" data-type="checklist" data-i18n="capture.checklist">Checklist</button>
       </div>
-      <select id="capture-space" class="capture-space-select" aria-label="Пространство"></select>
+      <select id="capture-space" class="capture-space-select" aria-label="Workspace" data-i18n-aria="capture.spaceAria"></select>
       <span class="capture-hint">Enter ↵ • Esc</span>
     </div>
     <input
       id="capture-input"
       class="capture-input"
       type="text"
-      placeholder="Быстрая мысль или задача... Enter — сохранить, Esc — скрыть"
+      placeholder="Quick thought or task... Enter to save, Esc to hide"
+      data-i18n-placeholder="capture.placeholder"
       autocomplete="off"
     />
   </div>

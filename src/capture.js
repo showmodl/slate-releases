@@ -1,10 +1,13 @@
+import {
+  initI18n,
+  t,
+  applyTranslations,
+  onLanguageChange,
+  getBaseSpaceName,
+} from './i18n.js';
+
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const CAPTURE_PREFS_KEY = 'slate_capture_prefs';
-
-const BASE_SPACES = [
-  { id: 'study', name: 'Учёба' },
-  { id: 'work', name: 'Работа' }
-];
 
 document.addEventListener('DOMContentLoaded', () => {
   const shell = document.querySelector('.capture-shell');
@@ -53,7 +56,11 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch {
       // ignore invalid JSON
     }
-    return [...BASE_SPACES, ...custom];
+    return [
+      { id: 'study', name: getBaseSpaceName('study') },
+      { id: 'work', name: getBaseSpaceName('work') },
+      ...custom,
+    ];
   };
 
   const setActiveType = (nextType) => {
@@ -90,9 +97,17 @@ document.addEventListener('DOMContentLoaded', () => {
     requestAnimationFrame(() => input.focus());
   };
 
+  applyTranslations(document);
+  document.title = t('capture.title');
   const prefs = loadPrefs();
   setActiveType(prefs.targetType);
   populateSpaces(prefs.spaceId);
+  initI18n();
+  onLanguageChange(() => {
+    applyTranslations(document);
+    document.title = t('capture.title');
+    populateSpaces();
+  });
 
   for (const btn of typeBtns) {
     btn.addEventListener('click', () => {

@@ -1,3 +1,4 @@
+import { t, onLanguageChange } from './i18n.js';
 import {
   addWidgetToSpace,
   getSpaceWindowsSnapshot,
@@ -93,7 +94,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
     if (windows.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'widgets-open-empty';
-      empty.textContent = 'На вкладке пока нет окон';
+      empty.textContent = t('widgetsDrawer.emptyTab');
       openListEl.appendChild(empty);
       return;
     }
@@ -122,7 +123,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       if (win.minimized) {
         const badge = document.createElement('span');
         badge.className = 'widgets-open-badge';
-        badge.textContent = 'свёрнуто';
+        badge.textContent = t('widgetsDrawer.minimizedBadge');
         activateBtn.appendChild(badge);
       }
 
@@ -172,7 +173,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       const renameBtn = document.createElement('button');
       renameBtn.type = 'button';
       renameBtn.className = 'widgets-open-rename';
-      renameBtn.title = 'Переименовать окно';
+      renameBtn.title = t('widgetsDrawer.renameWindowTitle');
       renameBtn.textContent = '✎';
       renameBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -182,7 +183,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'widgets-open-close';
-      removeBtn.title = 'Закрыть окно';
+      removeBtn.title = t('widgetsDrawer.closeWindowTitle');
       removeBtn.textContent = '✕';
       removeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -345,6 +346,11 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   window.addEventListener('slate:windows-updated', renderOpenWindows);
   window.addEventListener('slate:widget-removed', renderOpenWindows);
+  onLanguageChange(() => {
+    if (!openListEl.querySelector('.widgets-open-input')) {
+      renderOpenWindows();
+    }
+  });
 
   window.addEventListener('slate:workspace-changed', () => {
     clearTimers();

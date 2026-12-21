@@ -443,12 +443,69 @@ fn build_viewport_sync_script(full_height: f64, crop_top: f64) -> String {
     )
 }
 
+fn replay_overlay_strings(
+    lang: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
+    match lang {
+        "en" => (
+            "Slate: updating data...",
+            "Slate: loading page...",
+            "typing text...",
+            "selecting from list...",
+            "selecting item...",
+            "Slate: step",
+            "Slate: loading block...",
+            "Slate: reloading...",
+        ),
+        "uk" => (
+            "Slate: оновлюємо дані...",
+            "Slate: завантаження сторінки...",
+            "введення тексту...",
+            "вибір зі списку...",
+            "вибір пункту...",
+            "Slate: крок",
+            "Slate: завантаження блоку...",
+            "Slate: повторне завантаження...",
+        ),
+        _ => (
+            "Slate: обновляем данные...",
+            "Slate: загрузка страницы...",
+            "ввод текста...",
+            "выбор из списка...",
+            "выбор пункта...",
+            "Slate: шаг",
+            "Slate: загрузка блока...",
+            "Slate: повторная загрузка...",
+        ),
+    }
+}
+
 fn build_clip_and_replay_script(
     clip_selector: Option<&str>,
     clip_actions: Option<&str>,
+    lang: &str,
 ) -> Result<String, String> {
     let sel_json = serde_json::to_string(&clip_selector).map_err(|e| e.to_string())?;
     let actions_json = clip_actions.unwrap_or("[]");
+    let (
+        txt_updating,
+        txt_loading_page,
+        txt_input,
+        txt_select,
+        txt_click,
+        txt_step_prefix,
+        txt_loading_block,
+        txt_reloading,
+    ) = replay_overlay_strings(lang);
 
     Ok(format!(
         r#"
@@ -493,7 +550,7 @@ fn build_clip_and_replay_script(
       ].join(';');
       root.appendChild(el);
     }}
-    el.textContent = message || 'Slate: обновляем данные...';
+    el.textContent = message || '{txt_updating}';
   }}
 
   function setOverlayStatus(message) {{
@@ -916,7 +973,7 @@ fn build_clip_and_replay_script(
     const hasActions = Array.isArray(ACTIONS) && ACTIONS.length > 0;
 
     if (hasActions) {{
-      setOverlayStatus('Slate: загрузка страницы...');
+      setOverlayStatus('{txt_loading_page}');
       await waitForDocumentComplete();
       await sleep(900);
 
@@ -929,11 +986,11 @@ fn build_clip_and_replay_script(
 
           const label =
             step.kind === 'input'
-              ? 'ввод текста...'
+              ? '{txt_input}'
               : step.kind === 'select'
-                ? 'выбор из списка...'
-                : 'выбор пункта...';
-          setOverlayStatus(`Slate: шаг ${{i + 1}}/${{total}} — ${{label}}`);
+                ? '{txt_select}'
+                : '{txt_click}';
+          setOverlayStatus(`{txt_step_prefix} ${{i + 1}}/${{total}} — ${{label}}`);
           console.log('[Slate Replay]', `step ${{i + 1}}/${{total}} start`, step);
 
           const timeoutMs = i === 0 ? 10000 : 8000;
@@ -977,7 +1034,7 @@ fn build_clip_and_replay_script(
 
       let clipReady = !SEL;
       if (!stepFailed && SEL) {{
-        setOverlayStatus('Slate: загрузка блока...');
+        setOverlayStatus('{txt_loading_block}');
         clipReady = Boolean(await waitForReadyClipTarget(10000));
       }}
 
@@ -988,7 +1045,7 @@ fn build_clip_and_replay_script(
         }} catch {{}}
         if (!alreadyRetried) {{
           try {{ sessionStorage.setItem(RETRY_KEY, '1'); }} catch {{}}
-          setOverlayStatus('Slate: повторная загрузка...');
+          setOverlayStatus('{txt_reloading}');
           location.reload();
           return;
         }}
@@ -1049,6 +1106,7 @@ fn build_panel_init_script(
     full_height: f64,
     crop_top: f64,
     is_ai: bool,
+    lang: &str,
 ) -> Result<String, String> {
     if is_ai {
         return Ok(BLOCK_F11_SCRIPT.to_string());
@@ -1066,7 +1124,7 @@ fn build_panel_init_script(
     parts.push(build_viewport_sync_script(full_height, crop_top));
 
     if clip_selector.is_some() || clip_actions.is_some() {
-        parts.push(build_clip_and_replay_script(clip_selector, clip_actions)?);
+        parts.push(build_clip_and_replay_script(clip_selector, clip_actions, lang)?);
     }
 
     Ok(parts.join("\n"))
@@ -1088,6 +1146,7 @@ fn create_child_panel(
     bounds: PanelBounds,
 ) -> Result<(), String> {
     let parsed_url = parse_panel_url(&url)?;
+    let lang = crate::settings::app_effective_language(app);
     let init_script = build_panel_init_script(
         clip_selector.as_deref(),
         clip_actions.as_deref(),
@@ -1097,6 +1156,7 @@ fn create_child_panel(
         bounds.full_height,
         bounds.crop_top,
         is_ai,
+        &lang,
     )?;
 
     let app_title = app.clone();
@@ -1524,7 +1584,7 @@ mod tests {
     fn escapes_clip_selector_in_init_script() {
         let sel = r#"div#app > table.schedule[data-name="dtek's"]:nth-of-type(2)"#;
         let actions = r##"[{"kind":"input","selector":"#street","value":"Хрещатик"}]"##;
-        let script = build_panel_init_script(Some(sel), Some(actions), true, true, true, 400.0, 40.0, false).unwrap();
+        let script = build_panel_init_script(Some(sel), Some(actions), true, true, true, 400.0, 40.0, false, "ru").unwrap();
         assert!(script.contains("__slateBlockF11Installed"));
         assert!(script.contains("slate-adblock-style"));
         assert!(script.contains("__slateSetDarkMode"));
@@ -1534,15 +1594,24 @@ mod tests {
         assert!(script.contains("slate-replay-overlay"));
         assert!(script.contains("__SLATE_HASH__:"));
         assert!(script.contains(r#"\"dtek's\""#));
+        assert!(script.contains("Slate: обновляем данные..."));
 
-        let non_clip_script = build_panel_init_script(None, None, false, false, false, 400.0, 0.0, false).unwrap();
+        let en_script = build_panel_init_script(Some(sel), Some(actions), false, false, false, 400.0, 0.0, false, "en").unwrap();
+        assert!(en_script.contains("Slate: updating data..."));
+        assert!(en_script.contains("Slate: step "));
+
+        let uk_script = build_panel_init_script(Some(sel), Some(actions), false, false, false, 400.0, 0.0, false, "uk").unwrap();
+        assert!(uk_script.contains("Slate: оновлюємо дані..."));
+        assert!(uk_script.contains("Slate: крок "));
+
+        let non_clip_script = build_panel_init_script(None, None, false, false, false, 400.0, 0.0, false, "en").unwrap();
         assert!(!non_clip_script.contains("slate-adblock-style"));
         assert!(!non_clip_script.contains("__slateClipInstalled"));
         assert!(!non_clip_script.contains("slate-clip-style"));
         assert!(non_clip_script.contains("__slateSetLocked"));
         assert!(non_clip_script.contains("__slateSyncViewport"));
 
-        let ai_script = build_panel_init_script(None, None, true, true, true, 400.0, 0.0, true).unwrap();
+        let ai_script = build_panel_init_script(None, None, true, true, true, 400.0, 0.0, true, "en").unwrap();
         assert!(ai_script.contains("__slateBlockF11Installed"));
         assert!(!ai_script.contains("slate-adblock-style"));
         assert!(!ai_script.contains("__slateSetDarkMode"));

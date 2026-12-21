@@ -1,3 +1,4 @@
+import { t, onLanguageChange, getAllTranslations } from './i18n.js';
 import {
   normalizeExtraWidgetData,
   renderShelfBody,
@@ -24,29 +25,71 @@ const MIN_PANEL_VISIBLE_PX = 20;
 
 const RESIZE_DIRS = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
 
+const WIDGET_TITLE_KEYS = {
+  note: 'drawer.widgetNote',
+  checklist: 'drawer.widgetChecklist',
+  ai: 'workspace.widgetAiTitle',
+  webclip: 'drawer.widgetWebclip',
+  shelf: 'drawer.widgetShelf',
+  pomodoro: 'drawer.widgetPomodoro',
+  monitor: 'drawer.widgetMonitor',
+  deadlines: 'drawer.widgetDeadlines'
+};
+
+const STARTER_TITLE_KEYS = [
+  'workspace.starterStudyNotes',
+  'workspace.starterStudyTasks',
+  'workspace.starterWorkTasks',
+  'workspace.starterWorkNotes'
+];
+
+const getDefaultWidgetTitle = (type) => {
+  const key = WIDGET_TITLE_KEYS[type] || WIDGET_TITLE_KEYS.note;
+  return t(key);
+};
+
+const translateBuiltInWidgetTitle = (type, currentTitle) => {
+  const defKey = WIDGET_TITLE_KEYS[type] || WIDGET_TITLE_KEYS.note;
+  if (getAllTranslations(defKey).includes(currentTitle)) {
+    return t(defKey);
+  }
+  for (const key of STARTER_TITLE_KEYS) {
+    if (getAllTranslations(key).includes(currentTitle)) {
+      return t(key);
+    }
+  }
+  return currentTitle;
+};
+
+const translateDefaultNoteTabTitle = (title) => {
+  const m = /^(?:Note|Заметка|Нотатка)\s+(\d+)$/.exec(String(title || '').trim());
+  if (!m) return title;
+  return t('note.defaultTabTitle', { index: m[1] });
+};
+
 const WIDGET_META = {
-  note: { title: 'Блокнот', icon: '📝', width: 360, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 5 },
-  checklist: { title: 'Чек-лист', icon: '☑', width: 360, height: 360, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 5 },
-  ai: { title: 'Панель ИИ', icon: '✦', width: 460, height: 400, minW: 300, minH: 220, colSpan: 6, rowSpan: 5 },
-  webclip: { title: 'Веб-блок', icon: '🌐', width: 460, height: 380, minW: 320, minH: 240, colSpan: 5, rowSpan: 5 },
-  shelf: { title: 'Полка', icon: '📂', width: 390, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
-  pomodoro: { title: 'Pomodoro', icon: '⏱', width: 330, height: 320, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
-  monitor: { title: 'Монитор ПК', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 },
-  deadlines: { title: 'Дедлайны', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 }
+  note: { titleKey: 'drawer.widgetNote', icon: '📝', width: 360, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 5 },
+  checklist: { titleKey: 'drawer.widgetChecklist', icon: '☑', width: 360, height: 360, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 5 },
+  ai: { titleKey: 'workspace.widgetAiTitle', icon: '✦', width: 460, height: 400, minW: 300, minH: 220, colSpan: 6, rowSpan: 5 },
+  webclip: { titleKey: 'drawer.widgetWebclip', icon: '🌐', width: 460, height: 380, minW: 320, minH: 240, colSpan: 5, rowSpan: 5 },
+  shelf: { titleKey: 'drawer.widgetShelf', icon: '📂', width: 390, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
+  pomodoro: { titleKey: 'drawer.widgetPomodoro', icon: '⏱', width: 330, height: 320, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
+  monitor: { titleKey: 'drawer.widgetMonitor', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 },
+  deadlines: { titleKey: 'drawer.widgetDeadlines', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
-  { value: 0, label: 'Выкл' },
-  { value: 5, label: '5 мин' },
-  { value: 15, label: '15 мин' },
-  { value: 30, label: '30 мин' },
-  { value: 60, label: '60 мин' }
+  { value: 0, labelKey: 'workspace.refreshOff' },
+  { value: 5, labelKey: 'workspace.refresh5m' },
+  { value: 15, labelKey: 'workspace.refresh15m' },
+  { value: 30, labelKey: 'workspace.refresh30m' },
+  { value: 60, labelKey: 'workspace.refresh60m' }
 ];
 const VALID_REFRESH_INTERVALS = new Set(REFRESH_INTERVAL_OPTIONS.map((o) => o.value));
 const AUTO_REFRESH_CHECK_MS = 30_000;
 
 const AI_PROVIDERS = [
-  { value: 'lmstudio', label: 'LM Studio (Локально)', url: null },
+  { value: 'lmstudio', labelKey: 'workspace.lmStudioLocal', url: null },
   { value: 'gemini', label: 'Gemini', url: 'https://gemini.google.com/app' },
   { value: 'chatgpt', label: 'ChatGPT', url: 'https://chatgpt.com/' },
   { value: 'claude', label: 'Claude', url: 'https://claude.ai/' }
@@ -484,7 +527,7 @@ function normalizeWidgetData(type, rawData) {
           seen.add(tid);
           return {
             id: tid,
-            title: String(t.title ?? '').trim() || `Заметка ${idx + 1}`,
+            title: String(t.title ?? '').trim() || t('note.defaultTabTitle', { index: idx + 1 }),
             content: typeof t.content === 'string' ? t.content : String(t.text ?? '')
           };
         });
@@ -504,7 +547,7 @@ function normalizeWidgetData(type, rawData) {
             ? rawData.content
             : '';
     return {
-      tabs: [{ id: 'tab-1', title: 'Заметка 1', content: legacyText }],
+      tabs: [{ id: 'tab-1', title: t('note.defaultTabTitle', { index: 1 }), content: legacyText }],
       activeTabId: 'tab-1',
       mode: 'edit'
     };
@@ -571,15 +614,15 @@ function createStarterWidgets(spaceId) {
 
   if (spaceId === 'study') {
     return [
-      make('note', 'Конспекты', 18, 16, 350, 350, 1),
-      make('checklist', 'Задачи по учёбе', 386, 16, 350, 350, 2),
-      make('pomodoro', 'Pomodoro', 754, 16, 330, 320, 3)
+      make('note', t('workspace.starterStudyNotes'), 18, 16, 350, 350, 1),
+      make('checklist', t('workspace.starterStudyTasks'), 386, 16, 350, 350, 2),
+      make('pomodoro', getDefaultWidgetTitle('pomodoro'), 754, 16, 330, 320, 3)
     ];
   }
   if (spaceId === 'work') {
     return [
-      make('checklist', 'Рабочие задачи', 20, 16, 450, 380, 1),
-      make('note', 'Рабочие заметки', 490, 16, 450, 380, 2)
+      make('checklist', t('workspace.starterWorkTasks'), 20, 16, 450, 380, 1),
+      make('note', t('workspace.starterWorkNotes'), 490, 16, 450, 380, 2)
     ];
   }
   return [];
@@ -671,7 +714,7 @@ function loadAndMigrateWidgets(spaceId, canvasEl) {
       rawItem = {
         ...item,
         type: 'shelf',
-        title: !oldTitle || oldTitle === 'Закладки' ? WIDGET_META.shelf.title : oldTitle,
+        title: !oldTitle || oldTitle === '\u0417\u0430\u043a\u043b\u0430\u0434\u043a\u0438' ? getDefaultWidgetTitle('shelf') : oldTitle,
         data: { items: migratedItems }
       };
     }
@@ -810,7 +853,7 @@ function renderMinimizedDock(state) {
     const pill = document.createElement('button');
     pill.type = 'button';
     pill.className = 'minimized-pill';
-    pill.title = `Развернуть «${w.title}»`;
+    pill.title = t('workspace.restorePillTitle', { title: w.title });
 
     const iconSpan = document.createElement('span');
     iconSpan.className = 'minimized-pill-icon';
@@ -864,7 +907,7 @@ function syncEmptyHint(state) {
     if (!hint) {
       hint = document.createElement('div');
       hint.className = 'grid-empty-hint';
-      hint.textContent = 'Нажмите ⊞ слева вверху или подведите курсор к левому краю, чтобы добавить окна';
+      hint.textContent = t('workspace.emptyCanvasHint');
       state.grid.appendChild(hint);
     }
   } else if (hint) {
@@ -958,18 +1001,21 @@ function renderMarkdownInto(container, markdownText, onToggleTaskLine) {
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'note-code-copy';
-      copyBtn.textContent = 'Копировать';
+      copyBtn.textContent = t('common.copy');
       const codeContent = codeLines.join('\n');
       copyBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
         try {
           await navigator.clipboard.writeText(codeContent);
-          copyBtn.textContent = 'Скопировано ✓';
+          copyBtn.dataset.state = 'copied';
+          copyBtn.textContent = t('common.copied');
           setTimeout(() => {
-            copyBtn.textContent = 'Копировать';
+            delete copyBtn.dataset.state;
+            copyBtn.textContent = t('common.copy');
           }, 1400);
         } catch {
-          copyBtn.textContent = 'Ошибка';
+          copyBtn.dataset.state = 'error';
+          copyBtn.textContent = t('common.error');
         }
       });
 
@@ -1117,12 +1163,12 @@ function renderNoteBody(bodyEl, widget, state) {
   renameTabBtn.type = 'button';
   renameTabBtn.className = 'note-tab-rename';
   renameTabBtn.textContent = '✎';
-  renameTabBtn.title = 'Переименовать текущую заметку (F2)';
+  renameTabBtn.title = t('note.renameTabTitle');
   const addTabBtn = document.createElement('button');
   addTabBtn.type = 'button';
   addTabBtn.className = 'note-tab-add';
   addTabBtn.textContent = '+';
-  addTabBtn.title = 'Новая вкладка заметки';
+  addTabBtn.title = t('note.newTabTitle');
   tabsRow.append(tabsScroll, renameTabBtn, addTabBtn);
 
   const toolbar = document.createElement('div');
@@ -1133,11 +1179,11 @@ function renderNoteBody(bodyEl, widget, state) {
   const editModeBtn = document.createElement('button');
   editModeBtn.type = 'button';
   editModeBtn.className = 'note-mode-btn';
-  editModeBtn.textContent = 'Текст';
+  editModeBtn.textContent = t('note.modeText');
   const previewModeBtn = document.createElement('button');
   previewModeBtn.type = 'button';
   previewModeBtn.className = 'note-mode-btn';
-  previewModeBtn.textContent = 'Markdown';
+  previewModeBtn.textContent = t('note.modeMarkdown');
   modeSwitch.append(editModeBtn, previewModeBtn);
 
   const fmtGroup = document.createElement('div');
@@ -1147,7 +1193,7 @@ function renderNoteBody(bodyEl, widget, state) {
   searchToggleBtn.type = 'button';
   searchToggleBtn.className = 'note-tool-btn';
   searchToggleBtn.textContent = '🔍';
-  searchToggleBtn.title = 'Поиск по тексту (Ctrl+F)';
+  searchToggleBtn.title = t('note.searchTitle');
 
   toolbar.append(modeSwitch, fmtGroup, searchToggleBtn);
 
@@ -1157,7 +1203,7 @@ function renderNoteBody(bodyEl, widget, state) {
   const searchInput = document.createElement('input');
   searchInput.type = 'text';
   searchInput.className = 'note-search-input';
-  searchInput.placeholder = 'Поиск по вкладке...';
+  searchInput.placeholder = t('note.searchPlaceholder');
   const searchCountEl = document.createElement('span');
   searchCountEl.className = 'note-search-count';
   searchCountEl.textContent = '0 / 0';
@@ -1177,7 +1223,7 @@ function renderNoteBody(bodyEl, widget, state) {
 
   const textarea = document.createElement('textarea');
   textarea.className = 'note-textarea';
-  textarea.placeholder = 'Пишите заметки здесь (поддерживается Markdown)...';
+  textarea.placeholder = t('note.editorPlaceholder');
 
   const previewEl = document.createElement('div');
   previewEl.className = 'note-md-preview';
@@ -1335,8 +1381,8 @@ function renderNoteBody(bodyEl, widget, state) {
 
       const label = document.createElement('span');
       label.className = 'note-tab-title';
-      label.textContent = tab.title;
-      label.title = 'Двойной клик или ПКМ — переименовать';
+      label.textContent = translateDefaultNoteTabTitle(tab.title);
+      label.title = t('note.tabRenameHint');
 
       btn.addEventListener('click', (e) => {
         if (e.target.closest('.note-tab-close, input')) return;
@@ -1370,7 +1416,7 @@ function renderNoteBody(bodyEl, widget, state) {
         del.type = 'button';
         del.className = 'note-tab-close';
         del.textContent = '×';
-        del.title = 'Удалить лист';
+        del.title = t('note.deleteTabTitle');
         del.addEventListener('click', (e) => {
           e.stopPropagation();
           const idx = widget.data.tabs.findIndex((x) => x.id === tab.id);
@@ -1397,7 +1443,7 @@ function renderNoteBody(bodyEl, widget, state) {
     const used = new Set(widget.data.tabs.map((t) => t.id));
     const newTab = {
       id: generateId(used),
-      title: `Заметка ${widget.data.tabs.length + 1}`,
+      title: t('note.defaultTabTitle', { index: widget.data.tabs.length + 1 }),
       content: ''
     };
     widget.data.tabs.push(newTab);
@@ -1417,15 +1463,15 @@ function renderNoteBody(bodyEl, widget, state) {
     let caretDelta = 0;
 
     if (kind === 'h') {
-      const text = selected || 'Заголовок';
+      const text = selected || t('note.mdHeadingSample');
       insert = `## ${text}`;
       caretDelta = insert.length;
     } else if (kind === 'b') {
-      const text = selected || 'жирный текст';
+      const text = selected || t('note.mdBoldSample');
       insert = `**${text}**`;
       caretDelta = selected ? insert.length : 2 + text.length;
     } else if (kind === 'code') {
-      const text = selected || 'код';
+      const text = selected || t('note.mdCodeSample');
       if (text.includes('\n')) {
         insert = `\`\`\`\n${text}\n\`\`\``;
         caretDelta = insert.length;
@@ -1434,7 +1480,7 @@ function renderNoteBody(bodyEl, widget, state) {
         caretDelta = insert.length;
       }
     } else {
-      const text = selected || 'Пункт списка';
+      const text = selected || t('note.mdListSample');
       insert = text
         .split('\n')
         .map((l) => `- ${l}`)
@@ -1449,19 +1495,21 @@ function renderNoteBody(bodyEl, widget, state) {
     saveWidgets(state.spaceId, state.widgets);
   };
 
+  const fmtBtns = [];
   [
-    { kind: 'h', label: 'H', title: 'Заголовок (## )' },
-    { kind: 'b', label: 'B', title: 'Жирный (**...**)' },
-    { kind: 'code', label: '</>', title: 'Код (`...`)' },
-    { kind: 'list', label: '•', title: 'Список (- )' }
+    { kind: 'h', label: 'H', titleKey: 'note.mdHeadingTitle' },
+    { kind: 'b', label: 'B', titleKey: 'note.mdBoldTitle' },
+    { kind: 'code', label: '</>', titleKey: 'note.mdCodeTitle' },
+    { kind: 'list', label: '•', titleKey: 'note.mdListTitle' }
   ].forEach((btnDef) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'note-tool-btn';
     b.textContent = btnDef.label;
-    b.title = btnDef.title;
+    b.title = t(btnDef.titleKey);
     b.addEventListener('click', () => insertMarkdown(btnDef.kind));
     fmtGroup.appendChild(b);
+    fmtBtns.push({ el: b, titleKey: btnDef.titleKey });
   });
 
   editModeBtn.addEventListener('click', () => {
@@ -1547,6 +1595,26 @@ function renderNoteBody(bodyEl, widget, state) {
     syncEditorView();
   });
 
+  state.langSyncMap?.set(widget.id, () => {
+    renameTabBtn.title = t('note.renameTabTitle');
+    addTabBtn.title = t('note.newTabTitle');
+    editModeBtn.textContent = t('note.modeText');
+    previewModeBtn.textContent = t('note.modeMarkdown');
+    searchToggleBtn.title = t('note.searchTitle');
+    searchInput.placeholder = t('note.searchPlaceholder');
+    textarea.placeholder = t('note.editorPlaceholder');
+    fmtBtns.forEach(({ el, titleKey }) => {
+      el.title = t(titleKey);
+    });
+    if (!tabsScroll.querySelector('input')) {
+      renderTabs();
+    }
+    previewEl.querySelectorAll('.note-code-copy').forEach((btn) => {
+      if (btn.dataset.state === 'copied') btn.textContent = t('common.copied');
+      else if (btn.dataset.state === 'error') btn.textContent = t('common.error');
+      else btn.textContent = t('common.copy');
+    });
+  });
   renderTabs();
   syncEditorView();
 }
@@ -1558,7 +1626,7 @@ function renderChecklistBody(bodyEl, widget, state) {
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'todo-input';
-  input.placeholder = 'Новая задача...';
+  input.placeholder = t('checklist.newTaskPlaceholder');
 
   const addBtn = document.createElement('button');
   addBtn.type = 'submit';
@@ -1591,7 +1659,7 @@ function renderChecklistBody(bodyEl, widget, state) {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'todo-del-btn';
-    delBtn.setAttribute('aria-label', 'Удалить задачу');
+    delBtn.setAttribute('aria-label', t('checklist.deleteTaskAria'));
     delBtn.textContent = '×';
     delBtn.addEventListener('click', () => {
       widget.data.items = widget.data.items.filter((x) => x !== item);
@@ -1617,6 +1685,12 @@ function renderChecklistBody(bodyEl, widget, state) {
     saveWidgets(state.spaceId, state.widgets);
   });
 
+  state.langSyncMap?.set(widget.id, () => {
+    input.placeholder = t('checklist.newTaskPlaceholder');
+    list.querySelectorAll('.todo-del-btn').forEach((btn) => {
+      btn.setAttribute('aria-label', t('checklist.deleteTaskAria'));
+    });
+  });
   bodyEl.append(form, list);
 }
 
@@ -1629,7 +1703,7 @@ function renderAiBody(bodyEl, widget, state) {
   for (const p of AI_PROVIDERS) {
     const opt = document.createElement('option');
     opt.value = p.value;
-    opt.textContent = p.label;
+    opt.textContent = p.labelKey ? t(p.labelKey) : p.label;
     providerSelect.appendChild(opt);
   }
   providerSelect.value = VALID_PROVIDERS.has(widget.data.provider) ? widget.data.provider : 'lmstudio';
@@ -1640,20 +1714,20 @@ function renderAiBody(bodyEl, widget, state) {
   portInput.maxLength = 5;
   portInput.className = 'ai-port-input';
   portInput.placeholder = DEFAULT_AI_PORT;
-  portInput.title = 'Порт локального сервера (например, 1234 или 1235)';
+  portInput.title = t('workspace.aiPortTitle');
   portInput.value = widget.data.port || getAiPort();
 
   const reloadBtn = document.createElement('button');
   reloadBtn.type = 'button';
   reloadBtn.className = 'ai-reload-btn';
-  reloadBtn.title = 'Перезагрузить панель';
-  reloadBtn.setAttribute('aria-label', 'Перезагрузить панель');
+  reloadBtn.title = t('workspace.reloadPanelTitle');
+  reloadBtn.setAttribute('aria-label', t('workspace.reloadPanelTitle'));
   reloadBtn.textContent = '↻';
 
   const clearBtn = document.createElement('button');
   clearBtn.type = 'button';
   clearBtn.className = 'ai-clear-btn';
-  clearBtn.textContent = 'Очистить';
+  clearBtn.textContent = t('common.clear');
 
   toolbar.append(providerSelect, portInput, reloadBtn, clearBtn);
 
@@ -1666,12 +1740,12 @@ function renderAiBody(bodyEl, widget, state) {
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'ai-input';
-  input.placeholder = 'Спросить нейросеть...';
+  input.placeholder = t('workspace.askAiPlaceholder');
 
   const sendBtn = document.createElement('button');
   sendBtn.type = 'submit';
   sendBtn.className = 'ai-send-btn';
-  sendBtn.textContent = 'Отправить';
+  sendBtn.textContent = t('common.send');
 
   form.append(input, sendBtn);
 
@@ -1679,12 +1753,12 @@ function renderAiBody(bodyEl, widget, state) {
   webHostEl.className = 'ai-web-host';
   const placeholderEl = document.createElement('span');
   placeholderEl.className = 'ai-web-placeholder';
-  placeholderEl.textContent = 'Веб-панель ИИ';
+  placeholderEl.textContent = t('workspace.aiWebPlaceholder');
   const occludedBtn = document.createElement('button');
   occludedBtn.type = 'button';
   occludedBtn.className = 'webclip-occluded-overlay';
   occludedBtn.hidden = true;
-  occludedBtn.textContent = 'Веб-блок перекрыт — нажмите, чтобы поднять наверх';
+  occludedBtn.textContent = t('workspace.occludedOverlay');
   occludedBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     focusWidget(state, widget.id);
@@ -1693,6 +1767,21 @@ function renderAiBody(bodyEl, widget, state) {
   state.webHostMap.set(widget.id, webHostEl);
   state.occludedMap?.set(widget.id, occludedBtn);
   state.resizeObserver?.observe(webHostEl);
+
+  state.langSyncMap?.set(widget.id, () => {
+    Array.from(providerSelect.options).forEach((opt) => {
+      const def = AI_PROVIDER_MAP.get(opt.value);
+      if (def?.labelKey) opt.textContent = t(def.labelKey);
+    });
+    portInput.title = t('workspace.aiPortTitle');
+    reloadBtn.title = t('workspace.reloadPanelTitle');
+    reloadBtn.setAttribute('aria-label', t('workspace.reloadPanelTitle'));
+    clearBtn.textContent = t('common.clear');
+    input.placeholder = t('workspace.askAiPlaceholder');
+    sendBtn.textContent = t('common.send');
+    placeholderEl.textContent = t('workspace.aiWebPlaceholder');
+    occludedBtn.textContent = t('workspace.occludedOverlay');
+  });
 
   bodyEl.append(toolbar, messagesEl, form, webHostEl);
 
@@ -1774,7 +1863,7 @@ function renderAiBody(bodyEl, widget, state) {
     const rawPort = (portInput.value || getAiPort()).replace(/\D/g, '');
     const portNum = Number(rawPort);
     if (!rawPort || portNum < 1 || portNum > 65535) {
-      appendMessageEl('system', 'Укажите корректный порт (1–65535).');
+      appendMessageEl('system', t('workspace.invalidPort'));
       return;
     }
     setAiPort(rawPort);
@@ -1790,7 +1879,7 @@ function renderAiBody(bodyEl, widget, state) {
 
     isSending = true;
     sendBtn.disabled = true;
-    const pendingEl = appendMessageEl('system', 'Думаю...');
+    const pendingEl = appendMessageEl('system', t('workspace.thinking'));
 
     try {
       const res = await fetch(`http://localhost:${rawPort}/v1/chat/completions`, {
@@ -1808,7 +1897,7 @@ function renderAiBody(bodyEl, widget, state) {
 
       const content = data?.choices?.[0]?.message?.content;
       if (!res.ok || typeof content !== 'string' || !content.trim()) {
-        const errText = data?.error?.message || (!res.ok ? `Ошибка HTTP ${res.status}` : 'Модель не вернула ответ');
+        const errText = data?.error?.message || (!res.ok ? t('ai.httpError', { status: res.status }) : t('workspace.noModelReply'));
         appendMessageEl('system', errText);
         return;
       }
@@ -1817,10 +1906,7 @@ function renderAiBody(bodyEl, widget, state) {
       appendMessageEl('assistant', content);
       saveWidgets(state.spaceId, state.widgets);
     } catch {
-      appendMessageEl(
-        'system',
-        `Ошибка подключения к локальному серверу (порт ${rawPort}). Убедитесь, что сервер запущен и включён CORS.`
-      );
+      appendMessageEl('system', t('workspace.localConnectError', { port: rawPort }));
     } finally {
       pendingEl.remove();
       isSending = false;
@@ -1853,20 +1939,20 @@ function renderWebClipBody(bodyEl, widget, state) {
   urlInput.type = 'text';
   urlInput.className = 'webclip-url-input';
   urlInput.placeholder = 'https://...';
-  urlInput.title = 'Адрес сайта (Enter — применить)';
+  urlInput.title = t('webclip.urlTitle');
   urlInput.value = widget.data.url || '';
 
   const pickBtn = document.createElement('button');
   pickBtn.type = 'button';
   pickBtn.className = 'webclip-pick-btn';
-  pickBtn.title = 'Выбрать блок на сайте';
+  pickBtn.title = t('webclip.pickBlockTitle');
   pickBtn.textContent = '✂';
 
   const lockBtn = document.createElement('button');
   lockBtn.type = 'button';
   lockBtn.className = 'webclip-lock-btn';
-  lockBtn.title = 'Блокировка кликов внутри блока';
-  lockBtn.setAttribute('aria-label', 'Блокировка кликов внутри блока');
+  lockBtn.title = t('webclip.lockClicksTitle');
+  lockBtn.setAttribute('aria-label', t('webclip.lockClicksTitle'));
   const syncLockUi = () => {
     const isLocked = Boolean(widget.data.locked);
     lockBtn.classList.toggle('active', isLocked);
@@ -1878,17 +1964,17 @@ function renderWebClipBody(bodyEl, widget, state) {
   darkBtn.type = 'button';
   darkBtn.className = 'webclip-dark-btn';
   darkBtn.classList.toggle('active', Boolean(widget.data.darkMode));
-  darkBtn.title = 'Тёмный режим';
-  darkBtn.setAttribute('aria-label', 'Тёмный режим');
+  darkBtn.title = t('webclip.darkModeTitle');
+  darkBtn.setAttribute('aria-label', t('webclip.darkModeTitle'));
   darkBtn.textContent = '🌙';
 
   const intervalSelect = document.createElement('select');
   intervalSelect.className = 'webclip-interval-select';
-  intervalSelect.title = 'Автообновление';
+  intervalSelect.title = t('webclip.autoRefreshTitle');
   for (const optDef of REFRESH_INTERVAL_OPTIONS) {
     const opt = document.createElement('option');
     opt.value = String(optDef.value);
-    opt.textContent = optDef.label;
+    opt.textContent = t(optDef.labelKey);
     intervalSelect.appendChild(opt);
   }
   intervalSelect.value = String(widget.data.refreshMin ?? 0);
@@ -1896,8 +1982,8 @@ function renderWebClipBody(bodyEl, widget, state) {
   const reloadBtn = document.createElement('button');
   reloadBtn.type = 'button';
   reloadBtn.className = 'ai-reload-btn';
-  reloadBtn.title = 'Обновить блок';
-  reloadBtn.setAttribute('aria-label', 'Обновить блок');
+  reloadBtn.title = t('webclip.reloadBlockTitle');
+  reloadBtn.setAttribute('aria-label', t('webclip.reloadBlockTitle'));
   reloadBtn.textContent = '↻';
 
   toolbar.append(urlInput, pickBtn, lockBtn, darkBtn, intervalSelect, reloadBtn);
@@ -1910,7 +1996,7 @@ function renderWebClipBody(bodyEl, widget, state) {
   occludedBtn.type = 'button';
   occludedBtn.className = 'webclip-occluded-overlay';
   occludedBtn.hidden = true;
-  occludedBtn.textContent = 'Веб-блок перекрыт — нажмите, чтобы поднять наверх';
+  occludedBtn.textContent = t('workspace.occludedOverlay');
   occludedBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     focusWidget(state, widget.id);
@@ -1922,14 +2008,32 @@ function renderWebClipBody(bodyEl, widget, state) {
 
   const updatePlaceholder = () => {
     if (!widget.data.url) {
-      placeholderEl.textContent = 'Вставьте ссылку и нажмите ✂, чтобы вырезать блок с сайта';
+      placeholderEl.textContent = t('webclip.placeholderEmpty');
     } else if (widget.data.selector) {
-      placeholderEl.textContent = 'Загрузка вырезанного блока…';
+      placeholderEl.textContent = t('webclip.placeholderLoadingClip');
     } else {
-      placeholderEl.textContent = 'Загрузка сайта… (нажмите ✂ для вырезки блока)';
+      placeholderEl.textContent = t('webclip.placeholderLoadingSite');
     }
   };
   updatePlaceholder();
+
+  state.langSyncMap?.set(widget.id, () => {
+    urlInput.title = t('webclip.urlTitle');
+    pickBtn.title = t('webclip.pickBlockTitle');
+    lockBtn.title = t('webclip.lockClicksTitle');
+    lockBtn.setAttribute('aria-label', t('webclip.lockClicksTitle'));
+    darkBtn.title = t('webclip.darkModeTitle');
+    darkBtn.setAttribute('aria-label', t('webclip.darkModeTitle'));
+    intervalSelect.title = t('webclip.autoRefreshTitle');
+    Array.from(intervalSelect.options).forEach((opt) => {
+      const def = REFRESH_INTERVAL_OPTIONS.find((o) => String(o.value) === opt.value);
+      if (def) opt.textContent = t(def.labelKey);
+    });
+    reloadBtn.title = t('webclip.reloadBlockTitle');
+    reloadBtn.setAttribute('aria-label', t('webclip.reloadBlockTitle'));
+    occludedBtn.textContent = t('workspace.occludedOverlay');
+    updatePlaceholder();
+  });
 
   state.webClipUiMap.set(widget.id, { urlInput, updatePlaceholder });
   if (!lastRefreshAt.has(widget.id)) {
@@ -2089,8 +2193,8 @@ function createWidgetCard(widget, state) {
 
   const titleEl = document.createElement('span');
   titleEl.className = 'widget-title';
-  titleEl.title = 'Двойной клик или ПКМ — переименовать окно';
-  titleEl.textContent = widget.title;
+  titleEl.title = t('workspace.windowTitleHint');
+  titleEl.textContent = translateBuiltInWidgetTitle(widget.type, widget.title);
 
   const spacerEl = document.createElement('span');
   spacerEl.className = 'widget-header-spacer';
@@ -2101,15 +2205,15 @@ function createWidgetCard(widget, state) {
   const renameBtn = document.createElement('button');
   renameBtn.type = 'button';
   renameBtn.className = 'widget-ctrl-btn ctrl-rename';
-  renameBtn.title = 'Переименовать заголовок окна';
-  renameBtn.setAttribute('aria-label', 'Переименовать заголовок окна');
+  renameBtn.title = t('workspace.renameHeaderTitle');
+  renameBtn.setAttribute('aria-label', t('workspace.renameHeaderTitle'));
   renameBtn.textContent = '✎';
 
   const minBtn = document.createElement('button');
   minBtn.type = 'button';
   minBtn.className = 'widget-ctrl-btn ctrl-min';
-  minBtn.title = 'Свернуть';
-  minBtn.setAttribute('aria-label', 'Свернуть');
+  minBtn.title = t('workspace.minimizeTitle');
+  minBtn.setAttribute('aria-label', t('workspace.minimizeTitle'));
   minBtn.textContent = '—';
 
   const maxBtn = document.createElement('button');
@@ -2117,7 +2221,7 @@ function createWidgetCard(widget, state) {
   maxBtn.className = 'widget-ctrl-btn ctrl-max';
   const syncMaxBtnUi = () => {
     maxBtn.textContent = widget.maximized ? '❐' : '□';
-    maxBtn.title = widget.maximized ? 'Восстановить' : 'Развернуть';
+    maxBtn.title = widget.maximized ? t('workspace.restoreTitle') : t('workspace.maximizeTitle');
     maxBtn.setAttribute('aria-label', maxBtn.title);
   };
   syncMaxBtnUi();
@@ -2125,8 +2229,8 @@ function createWidgetCard(widget, state) {
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'widget-ctrl-btn ctrl-close';
-  closeBtn.title = 'Закрыть';
-  closeBtn.setAttribute('aria-label', 'Закрыть');
+  closeBtn.title = t('common.close');
+  closeBtn.setAttribute('aria-label', t('common.close'));
   closeBtn.textContent = '✕';
 
   controlsEl.append(renameBtn, minBtn, maxBtn, closeBtn);
@@ -2135,7 +2239,7 @@ function createWidgetCard(widget, state) {
     const dotEl = document.createElement('span');
     dotEl.className = 'widget-change-dot';
     dotEl.classList.toggle('is-active', Boolean(widget.data?.hasChanges));
-    dotEl.title = 'Контент блока обновился (нажмите, чтобы сбросить)';
+    dotEl.title = t('workspace.webclipUpdatedDot');
     dotEl.addEventListener('pointerdown', (e) => e.stopPropagation());
     dotEl.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2584,7 +2688,7 @@ function addWidget(spaceId, type) {
   const widget = {
     id: generateId(existingIds),
     type,
-    title: meta.title,
+    title: getDefaultWidgetTitle(type),
     x: origin.x,
     y: origin.y,
     width: winWidth,
@@ -2629,7 +2733,7 @@ export function getSpaceWindowsSnapshot(spaceId) {
     .map((w) => ({
       id: w.id,
       type: w.type,
-      title: w.title,
+      title: translateBuiltInWidgetTitle(w.type, w.title),
       icon: (WIDGET_META[w.type] || WIDGET_META.note).icon,
       minimized: Boolean(w.minimized),
       maximized: Boolean(w.maximized),
@@ -2686,6 +2790,7 @@ export function closeSpaceWindow(spaceId, widgetId) {
   state.noteAppendMap?.delete(widgetId);
   state.occludedMap?.delete(widgetId);
   state.maxBtnSyncMap?.delete(widgetId);
+  state.langSyncMap?.delete(widgetId);
   cardEl?.remove();
 
   if (state.focusedId === widgetId) {
@@ -2850,7 +2955,7 @@ function openRoutineModal(spaceId) {
   header.className = 'routine-modal-header';
   const title = document.createElement('span');
   title.className = 'routine-modal-title';
-  title.textContent = 'Настройка сценария «▶ Сессия»';
+  title.textContent = t('routines.modalTitle');
   const closeX = document.createElement('button');
   closeX.type = 'button';
   closeX.className = 'widget-ctrl-btn';
@@ -2862,11 +2967,11 @@ function openRoutineModal(spaceId) {
   const addFileBtn = document.createElement('button');
   addFileBtn.type = 'button';
   addFileBtn.className = 'shelf-action-btn';
-  addFileBtn.textContent = '+ Файл';
+  addFileBtn.textContent = t('routines.addFile');
   const addFolderBtn = document.createElement('button');
   addFolderBtn.type = 'button';
   addFolderBtn.className = 'shelf-action-btn';
-  addFolderBtn.textContent = '+ Папка';
+  addFolderBtn.textContent = t('routines.addFolder');
   addBar.append(addFileBtn, addFolderBtn);
 
   const linkRow = document.createElement('form');
@@ -2874,11 +2979,11 @@ function openRoutineModal(spaceId) {
   const linkInput = document.createElement('input');
   linkInput.type = 'text';
   linkInput.className = 'shelf-link-input';
-  linkInput.placeholder = '+ Ссылка (github.com) или путь (Enter)';
+  linkInput.placeholder = t('routines.linkPlaceholder');
   const linkBtn = document.createElement('button');
   linkBtn.type = 'submit';
   linkBtn.className = 'shelf-link-submit';
-  linkBtn.textContent = 'Добавить';
+  linkBtn.textContent = t('routines.addBtn');
   linkRow.append(linkInput, linkBtn);
 
   const listEl = document.createElement('ul');
@@ -2889,7 +2994,7 @@ function openRoutineModal(spaceId) {
     if (cfg.targets.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'routine-target-empty';
-      empty.textContent = 'Пока нет программ, папок или ссылок';
+      empty.textContent = t('routines.emptyTargets');
       listEl.appendChild(empty);
       return;
     }
@@ -3003,7 +3108,7 @@ function openRoutineModal(spaceId) {
 
   const optClose = makeCheck(
     cfg.closeOtherWebPanels,
-    'Выгрузить фоновые веб-панели других вкладок (освободить ОЗУ)',
+    t('routines.unloadOtherWebPanels'),
     (val) => {
       cfg.closeOtherWebPanels = val;
       saveRoutineConfig(spaceId, cfg);
@@ -3012,7 +3117,7 @@ function openRoutineModal(spaceId) {
 
   const optPomo = makeCheck(
     cfg.startPomodoro,
-    'Запустить таймер Pomodoro на этой вкладке',
+    t('routines.startPomodoroOpt'),
     (val) => {
       cfg.startPomodoro = val;
       saveRoutineConfig(spaceId, cfg);
@@ -3024,12 +3129,28 @@ function openRoutineModal(spaceId) {
   const doneBtn = document.createElement('button');
   doneBtn.type = 'button';
   doneBtn.className = 'routine-done-btn';
-  doneBtn.textContent = 'Готово';
+  doneBtn.textContent = t('routines.doneBtn');
   footer.appendChild(doneBtn);
 
   modal.append(header, addBar, linkRow, listEl, optClose, optPomo, footer);
   backdrop.appendChild(modal);
   document.body.appendChild(backdrop);
+
+  onLanguageChange(() => {
+    if (!backdrop.isConnected) return false;
+    title.textContent = t('routines.modalTitle');
+    addFileBtn.textContent = t('routines.addFile');
+    addFolderBtn.textContent = t('routines.addFolder');
+    linkInput.placeholder = t('routines.linkPlaceholder');
+    linkBtn.textContent = t('routines.addBtn');
+    const closeSpan = optClose.querySelector('span');
+    if (closeSpan) closeSpan.textContent = t('routines.unloadOtherWebPanels');
+    const pomoSpan = optPomo.querySelector('span');
+    if (pomoSpan) pomoSpan.textContent = t('routines.startPomodoroOpt');
+    doneBtn.textContent = t('routines.doneBtn');
+    renderTargets();
+    return true;
+  });
 
   let closing = false;
   const closeModal = () => {
@@ -3103,13 +3224,11 @@ async function executeSpaceRoutine(spaceId, runBtn) {
   }
 
   if (runBtn) {
-    const prevText = runBtn.dataset.baseLabel || '▶ Сессия';
-    runBtn.dataset.baseLabel = prevText;
-    runBtn.textContent = '✓ Запущено';
+    runBtn.textContent = t('routines.launchedBtn');
     runBtn.classList.add('is-launched');
     clearTimeout(runBtn._resetTimer);
     runBtn._resetTimer = setTimeout(() => {
-      runBtn.textContent = prevText;
+      runBtn.textContent = t('topbar.routineRun');
       runBtn.classList.remove('is-launched');
     }, 1500);
   }
@@ -3160,6 +3279,7 @@ export function initWorkspaceGrid(spaceId) {
     noteAppendMap: new Map(),
     occludedMap: new Map(),
     maxBtnSyncMap: new Map(),
+    langSyncMap: new Map(),
     resizeObserver: null
   };
   state.focusedId = pickTopVisibleWidgetId(state);
@@ -3460,6 +3580,44 @@ window.addEventListener('slate:layout-changed', () => {
   applyRuntimeStageClamp();
 });
 document.addEventListener('visibilitychange', scheduleWebPanelsSync);
+onLanguageChange(() => {
+  for (const state of spaces.values()) {
+    for (const widget of state.widgets) {
+      const cardEl = state.cardMap.get(widget.id);
+      if (cardEl) {
+        const titleEl = cardEl.querySelector('.widget-title');
+        if (titleEl) {
+          titleEl.title = t('workspace.windowTitleHint');
+          if (!cardEl.querySelector('.widget-title-input')) {
+            titleEl.textContent = translateBuiltInWidgetTitle(widget.type, widget.title);
+          }
+        }
+        const renameBtn = cardEl.querySelector('.ctrl-rename');
+        if (renameBtn) {
+          renameBtn.title = t('workspace.renameHeaderTitle');
+          renameBtn.setAttribute('aria-label', t('workspace.renameHeaderTitle'));
+        }
+        const minBtn = cardEl.querySelector('.ctrl-min');
+        if (minBtn) {
+          minBtn.title = t('workspace.minimizeTitle');
+          minBtn.setAttribute('aria-label', t('workspace.minimizeTitle'));
+        }
+        const closeBtn = cardEl.querySelector('.ctrl-close');
+        if (closeBtn) {
+          closeBtn.title = t('common.close');
+          closeBtn.setAttribute('aria-label', t('common.close'));
+        }
+        const dotEl = state.changeDotMap?.get(widget.id);
+        if (dotEl) dotEl.title = t('workspace.webclipUpdatedDot');
+      }
+      state.maxBtnSyncMap?.get(widget.id)?.();
+      state.langSyncMap?.get(widget.id)?.();
+    }
+    renderMinimizedDock(state);
+    syncEmptyHint(state);
+    dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
+  }
+});
 window.addEventListener('slate:sleep-changed', (e) => {
   if (e.detail?.sleeping) {
     if (workspaceResizeTimer !== null) {

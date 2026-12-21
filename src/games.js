@@ -1,5 +1,7 @@
 const { invoke } = window.__TAURI__.core;
 
+import { t, applyTranslations, onLanguageChange } from './i18n.js';
+
 const CUSTOM_GAMES_KEY = 'slate_custom_games';
 let gamesInitialized = false;
 
@@ -78,17 +80,17 @@ function initGames() {
   toolbar.className = 'games-toolbar';
   toolbar.innerHTML = `
     <div class="games-toolbar-left">
-      <h2 class="games-toolbar-title">Библиотека игр <span id="games-count">0</span></h2>
-      <div class="games-filter-bar" role="tablist" aria-label="Фильтр игр">
-        <button type="button" class="games-filter-pill is-active" data-filter="all">Все</button>
+      <h2 class="games-toolbar-title"><span data-i18n="games.libraryTitle">${escapeHtml(t('games.libraryTitle'))}</span> <span id="games-count">0</span></h2>
+      <div class="games-filter-bar" role="tablist" aria-label="${escapeHtml(t('games.filterAria'))}" data-i18n-aria="games.filterAria">
+        <button type="button" class="games-filter-pill is-active" data-filter="all" data-i18n="games.filterAll">${escapeHtml(t('games.filterAll'))}</button>
         <button type="button" class="games-filter-pill" data-filter="Steam">Steam</button>
         <button type="button" class="games-filter-pill" data-filter="Epic">Epic</button>
-        <button type="button" class="games-filter-pill" data-filter="ПК">ПК</button>
+        <button type="button" class="games-filter-pill" data-filter="pc" data-i18n="games.platformPc">${escapeHtml(t('games.platformPc'))}</button>
       </div>
     </div>
     <div class="games-toolbar-actions">
-      <button type="button" id="btn-add-custom-game">+ Добавить игру</button>
-      <button type="button" id="btn-refresh-games">↻ Обновить</button>
+      <button type="button" id="btn-add-custom-game" data-i18n="games.addGameBtn">${escapeHtml(t('games.addGameBtn'))}</button>
+      <button type="button" id="btn-refresh-games" data-i18n="games.refreshBtn">${escapeHtml(t('games.refreshBtn'))}</button>
     </div>
   `;
 
@@ -129,7 +131,7 @@ function initGames() {
     const customList = loadCustomGames().map((g) => ({
       id: g.id,
       title: g.title,
-      platform: 'ПК',
+      platform: 'pc',
       isCustom: true,
       path: g.path,
       args: g.args,
@@ -174,8 +176,8 @@ function initGames() {
     const customActions = game.isCustom
       ? `
         <div class="game-card-actions">
-          <button type="button" class="game-card-action-btn" data-action="edit" title="Изменить игру">✎</button>
-          <button type="button" class="game-card-action-btn is-del" data-action="delete" title="Удалить игру">×</button>
+          <button type="button" class="game-card-action-btn" data-action="edit" title="${escapeHtml(t('games.editGameTitle'))}">✎</button>
+          <button type="button" class="game-card-action-btn is-del" data-action="delete" title="${escapeHtml(t('games.deleteGameTitle'))}">×</button>
         </div>
       `
       : '';
@@ -191,10 +193,10 @@ function initGames() {
           ${coverInner}
         </div>
         ${customActions}
-        <span class="game-badge">${escapeHtml(game.platform)}</span>
+        <span class="game-badge">${escapeHtml(game.isCustom ? t('games.platformPc') : game.platform)}</span>
         <div class="game-info">
           <div class="game-title" title="${title}">${title}</div>
-          <button type="button" class="game-play-btn">▶ Играть</button>
+          <button type="button" class="game-play-btn">${escapeHtml(t('games.playBtn'))}</button>
         </div>
       </div>
     `;
@@ -229,11 +231,9 @@ function initGames() {
     countEl.textContent = String(visible.length);
 
     if (!visible.length) {
-      cards.innerHTML = `<div class="games-empty-note">${
-        activeFilter === 'ПК'
-          ? 'Нажмите «+ Добавить игру», чтобы добавить любую локальную игру (.exe или ярлык)'
-          : 'Игры не найдены. Нажмите «↻ Обновить» или «+ Добавить игру».'
-      }</div>`;
+      cards.innerHTML = `<div class="games-empty-note">${escapeHtml(
+        activeFilter === 'pc' ? t('games.emptyPc') : t('games.emptyAll'),
+      )}</div>`;
       return;
     }
 
@@ -278,7 +278,7 @@ function initGames() {
     head.className = 'slate-modal-head';
     const h2 = document.createElement('h2');
     h2.className = 'slate-modal-title';
-    h2.textContent = isEdit ? 'Редактировать игру' : 'Добавить игру с ПК';
+    h2.textContent = isEdit ? t('games.modalEditTitle') : t('games.modalAddTitle');
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'slate-modal-close';
@@ -293,7 +293,7 @@ function initGames() {
     exeSec.className = 'slate-modal-section';
     const exeLbl = document.createElement('div');
     exeLbl.className = 'slate-section-label';
-    exeLbl.textContent = 'Исполняемый файл (.exe или ярлык .lnk)';
+    exeLbl.textContent = t('games.exeSection');
     const exeRow = document.createElement('div');
     exeRow.className = 'slate-row';
     const exeInput = document.createElement('input');
@@ -304,7 +304,7 @@ function initGames() {
     const exePickBtn = document.createElement('button');
     exePickBtn.type = 'button';
     exePickBtn.className = 'slate-btn';
-    exePickBtn.textContent = 'Выбрать файл…';
+    exePickBtn.textContent = t('games.pickFileBtn');
     exeRow.append(exeInput, exePickBtn);
     exeSec.append(exeLbl, exeRow);
 
@@ -313,18 +313,18 @@ function initGames() {
     infoSec.className = 'slate-modal-section';
     const titleLbl = document.createElement('div');
     titleLbl.className = 'slate-section-label';
-    titleLbl.textContent = 'Название и параметры запуска';
+    titleLbl.textContent = t('games.infoSection');
     const titleInput = document.createElement('input');
     titleInput.type = 'text';
     titleInput.className = 'slate-input';
-    titleInput.placeholder = 'Название игры';
+    titleInput.placeholder = t('games.titlePlaceholder');
     titleInput.value = existing?.title || '';
     titleInput.maxLength = 96;
 
     const argsInput = document.createElement('input');
     argsInput.type = 'text';
     argsInput.className = 'slate-input';
-    argsInput.placeholder = 'Аргументы запуска (необязательно, например -dx11 -windowed)';
+    argsInput.placeholder = t('games.argsPlaceholder');
     argsInput.value = existing?.args || '';
     infoSec.append(titleLbl, titleInput, argsInput);
 
@@ -333,7 +333,7 @@ function initGames() {
     coverSec.className = 'slate-modal-section';
     const coverLbl = document.createElement('div');
     coverLbl.className = 'slate-section-label';
-    coverLbl.textContent = 'Обложка (хранится локально на диске)';
+    coverLbl.textContent = t('games.coverSection');
 
     const coverRow = document.createElement('div');
     coverRow.className = 'game-cover-preview-row';
@@ -346,11 +346,11 @@ function initGames() {
     const coverPickBtn = document.createElement('button');
     coverPickBtn.type = 'button';
     coverPickBtn.className = 'slate-btn';
-    coverPickBtn.textContent = 'Своя обложка…';
+    coverPickBtn.textContent = t('games.pickCoverBtn');
     const coverClearBtn = document.createElement('button');
     coverClearBtn.type = 'button';
     coverClearBtn.className = 'slate-btn slate-btn-sm';
-    coverClearBtn.textContent = 'Сбросить';
+    coverClearBtn.textContent = t('games.resetCoverBtn');
     coverBtns.append(coverPickBtn, coverClearBtn);
     coverRow.append(previewBox, coverBtns);
     coverSec.append(coverLbl, coverRow);
@@ -364,11 +364,11 @@ function initGames() {
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'slate-btn';
-    cancelBtn.textContent = 'Отмена';
+    cancelBtn.textContent = t('common.cancel');
     const saveBtn = document.createElement('button');
     saveBtn.type = 'submit';
     saveBtn.className = 'slate-btn slate-btn-primary';
-    saveBtn.textContent = isEdit ? 'Сохранить' : 'Добавить в библиотеку';
+    saveBtn.textContent = isEdit ? t('common.save') : t('games.addToLibraryBtn');
     footer.append(cancelBtn, saveBtn);
 
     body.append(exeSec, infoSec, coverSec, statusEl, footer);
@@ -440,7 +440,7 @@ function initGames() {
           renderPreview();
         }
       } catch (err) {
-        statusEl.textContent = `Ошибка выбора файла: ${err}`;
+        statusEl.textContent = t('games.errPickFile', { error: err });
       } finally {
         exePickBtn.disabled = false;
       }
@@ -461,7 +461,7 @@ function initGames() {
           renderPreview();
         }
       } catch (err) {
-        statusEl.textContent = `Ошибка выбора обложки: ${err}`;
+        statusEl.textContent = t('games.errPickCover', { error: err });
       } finally {
         coverPickBtn.disabled = false;
       }
@@ -485,12 +485,12 @@ function initGames() {
       const finalArgs = argsInput.value.trim();
 
       if (!finalPath) {
-        statusEl.textContent = 'Укажите путь к исполняемому файлу или ярлыку игры.';
+        statusEl.textContent = t('games.errNeedPath');
         exeInput.focus();
         return;
       }
       if (!finalTitle) {
-        statusEl.textContent = 'Введите название игры.';
+        statusEl.textContent = t('games.errNeedTitle');
         titleInput.focus();
         return;
       }
@@ -521,6 +521,21 @@ function initGames() {
     });
 
     document.body.appendChild(overlay);
+    onLanguageChange(() => {
+      if (!overlay.isConnected) return false;
+      h2.textContent = isEdit ? t('games.modalEditTitle') : t('games.modalAddTitle');
+      exeLbl.textContent = t('games.exeSection');
+      exePickBtn.textContent = t('games.pickFileBtn');
+      titleLbl.textContent = t('games.infoSection');
+      titleInput.placeholder = t('games.titlePlaceholder');
+      argsInput.placeholder = t('games.argsPlaceholder');
+      coverLbl.textContent = t('games.coverSection');
+      coverPickBtn.textContent = t('games.pickCoverBtn');
+      coverClearBtn.textContent = t('games.resetCoverBtn');
+      cancelBtn.textContent = t('common.cancel');
+      saveBtn.textContent = isEdit ? t('common.save') : t('games.addToLibraryBtn');
+      return true;
+    });
     window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: true } }));
     renderPreview();
     if (!isEdit) exePickBtn.focus();
@@ -555,8 +570,7 @@ function initGames() {
 
     const btn = card.querySelector('.game-play-btn');
     if (!btn) return;
-    const originalText = btn.textContent;
-    btn.textContent = 'Запуск...';
+    btn.textContent = t('games.launchingBtn');
 
     try {
       if (isCustom) {
@@ -567,20 +581,20 @@ function initGames() {
       } else {
         const uri = card.dataset.launchUri;
         if (!uri) {
-          btn.textContent = originalText;
+          btn.textContent = t('games.playBtn');
           return;
         }
         await invoke('launch_game', { uri, exePath: card.dataset.exePath || null });
       }
       setTimeout(() => {
-        btn.textContent = originalText;
+        btn.textContent = t('games.playBtn');
       }, 2000);
     } catch (error) {
       console.error('Slate: ошибка запуска игры:', error);
-      btn.textContent = 'Ошибка';
+      btn.textContent = t('common.error');
       btn.title = String(error);
       setTimeout(() => {
-        btn.textContent = originalText;
+        btn.textContent = t('games.playBtn');
         btn.title = '';
       }, 2600);
     }
@@ -597,6 +611,10 @@ function initGames() {
   addCustomBtn?.addEventListener('click', () => openCustomGameModal(null));
   refreshBtn?.addEventListener('click', loadGames);
   window.addEventListener('slate:session-restored', () => loadGames());
+  onLanguageChange(() => {
+    applyTranslations(toolbar);
+    renderAllGames();
+  });
   loadGames();
 }
 

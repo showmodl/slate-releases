@@ -29,21 +29,21 @@
           </svg>
           <span>SLATE</span>
         </div>
-        <button id="btn-widgets-drawer" class="top-icon-btn" title="Панель окон (Alt+W)" hidden>⊞</button>
+        <button id="btn-widgets-drawer" class="top-icon-btn" title="Windows panel (Alt+W)" data-i18n-title="topbar.windowsDrawerTitle" hidden>⊞</button>
       </div>
       <div class="music-bar" id="music-player">
         <div class="track-text">
-          <span id="track-title">Нет активного трека</span>
+          <span id="track-title" data-i18n="topbar.noActiveTrack">No active track</span>
           <span id="track-artist">Windows Media</span>
         </div>
         <div class="track-controls">
-          <button type="button" id="btn-prev" title="Предыдущий трек" aria-label="Предыдущий трек">
+          <button type="button" id="btn-prev" title="Previous track" data-i18n-title="topbar.prevTrack" aria-label="Previous track" data-i18n-aria="topbar.prevTrack">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <rect x="4" y="5.5" width="2.4" height="13" rx="1.2" />
               <path d="M18.2 6.2a1.2 1.2 0 0 1 1.8 1.04v9.52a1.2 1.2 0 0 1-1.8 1.04l-8.1-4.76a1.2 1.2 0 0 1 0-2.08l8.1-4.76Z" />
             </svg>
           </button>
-          <button type="button" id="btn-play" class="is-play-btn" title="Воспроизведение / Пауза" aria-label="Воспроизведение / Пауза">
+          <button type="button" id="btn-play" class="is-play-btn" title="Play / Pause" data-i18n-title="topbar.playPause" aria-label="Play / Pause" data-i18n-aria="topbar.playPause">
             <svg class="icon-play" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M7.5 5.4a1.3 1.3 0 0 1 1.96-1.12l10.2 6.1a1.3 1.3 0 0 1 0 2.24l-10.2 6.1A1.3 1.3 0 0 1 7.5 17.6V5.4Z" />
             </svg>
@@ -52,7 +52,7 @@
               <rect x="13.5" y="5" width="4" height="14" rx="1.6" />
             </svg>
           </button>
-          <button type="button" id="btn-next" title="Следующий трек" aria-label="Следующий трек">
+          <button type="button" id="btn-next" title="Next track" data-i18n-title="topbar.nextTrack" aria-label="Next track" data-i18n-aria="topbar.nextTrack">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <rect x="17.6" y="5.5" width="2.4" height="13" rx="1.2" />
               <path d="M5.8 6.2A1.2 1.2 0 0 0 4 7.24v9.52a1.2 1.2 0 0 0 1.8 1.04l8.1-4.76a1.2 1.2 0 0 0 0-2.08L5.8 6.2Z" />
@@ -61,7 +61,7 @@
         </div>
         <div class="audio-controls">
           <div id="top-audio-sources" class="top-audio-sources" hidden></div>
-          <button type="button" id="btn-mute" class="audio-mute-btn" title="Без звука" aria-label="Без звука">
+          <button type="button" id="btn-mute" class="audio-mute-btn" title="Mute" data-i18n-title="topbar.muteTitle" aria-label="Mute" data-i18n-aria="topbar.muteTitle">
             <svg class="icon-vol-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
               <path d="M15.4 8.6a5 5 0 0 1 0 6.8" />
@@ -73,15 +73,15 @@
               <path d="m21 9-5 6" />
             </svg>
           </button>
-          <input type="range" id="top-volume" min="0" max="100" value="50" title="Громкость" />
-          <button type="button" id="btn-audio-mixer" class="audio-mixer-toggle-btn" title="Микшер громкости приложений" aria-expanded="false">▾</button>
-          <button id="btn-audio-device" class="audio-device-btn" title="Переключить устройство вывода">🎧</button>
+          <input type="range" id="top-volume" min="0" max="100" value="50" title="Volume" data-i18n-title="topbar.volumeTitle" />
+          <button type="button" id="btn-audio-mixer" class="audio-mixer-toggle-btn" title="App volume mixer" data-i18n-title="topbar.audioMixerTitle" aria-expanded="false">▾</button>
+          <button id="btn-audio-device" class="audio-device-btn" title="Switch output device" data-i18n-title="topbar.switchOutputTitle">🎧</button>
         </div>
       </div>
       <div class="top-actions">
         <div id="topbar-routine-group" class="topbar-routine-group" hidden>
-          <button type="button" id="btn-topbar-routine-run" class="topbar-routine-run" title="Запустить сценарий текущей вкладки">▶ Сессия</button>
-          <button type="button" id="btn-topbar-routine-config" class="topbar-routine-cfg" title="Настроить сценарий текущей вкладки" aria-label="Настроить сценарий текущей вкладки">
+          <button type="button" id="btn-topbar-routine-run" class="topbar-routine-run" title="Launch current workspace routine" data-i18n="topbar.routineRun" data-i18n-title="topbar.routineRunTitle">▶ Session</button>
+          <button type="button" id="btn-topbar-routine-config" class="topbar-routine-cfg" title="Configure current workspace routine" data-i18n-title="topbar.routineConfigTitle" aria-label="Configure current workspace routine" data-i18n-aria="topbar.routineConfigTitle">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="4" y1="7" x2="20" y2="7" />
               <line x1="4" y1="17" x2="20" y2="17" />
@@ -90,18 +90,18 @@
             </svg>
           </button>
         </div>
-        <button id="btn-island" title="Динамический остров (Alt+M)">🏝</button>
-        <button id="btn-space-theme" title="Обои и цвет текущей вкладки">🎨</button>
-        <button id="btn-sessions" title="Сохранения и сессии">💾</button>
-        <button id="btn-ai-drawer" class="top-ai-btn" title="Панель ИИ (Alt+A)">
+        <button id="btn-island" title="Dynamic Island (Alt+M)" data-i18n-title="topbar.islandTitle">🏝</button>
+        <button id="btn-space-theme" title="Wallpaper and accent color for this workspace" data-i18n-title="topbar.themeTitle">🎨</button>
+        <button id="btn-sessions" title="Saves and sessions" data-i18n-title="topbar.sessionsTitle">💾</button>
+        <button id="btn-ai-drawer" class="top-ai-btn" title="AI Panel (Alt+A)" data-i18n-title="topbar.aiTitle">
           <span class="top-ai-spark">✦</span>
-          <span>ИИ</span>
+          <span data-i18n="topbar.aiLabel">AI</span>
         </button>
-        <button id="btn-update-ready" class="top-update-btn" title="Доступно обновление Slate" hidden>↑ Обновить</button>
-        <button id="btn-settings" title="Настройки">⚙</button>
+        <button id="btn-update-ready" class="top-update-btn" title="Slate update available" data-i18n="topbar.updateReady" data-i18n-title="topbar.updateReadyTitle" hidden>↑ Update</button>
+        <button id="btn-settings" title="Settings" data-i18n-title="topbar.settingsTitle">⚙</button>
         <span id="system-clock">12:00</span>
-        <button id="btn-plugins" title="Плагины" hidden>🧩</button>
-        <button type="button" id="btn-window-close" class="top-close-btn" title="Свернуть в трей" aria-label="Закрыть Slate">
+        <button id="btn-plugins" title="Plugins" data-i18n-title="topbar.pluginsTitle" hidden>🧩</button>
+        <button type="button" id="btn-window-close" class="top-close-btn" title="Minimize to tray" data-i18n-title="topbar.minimizeToTray" aria-label="Close Slate" data-i18n-aria="topbar.closeSlate">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
@@ -109,26 +109,26 @@
       </div>
     </header>
 
-    <div id="topbar-audio-mixer" class="topbar-audio-mixer" role="dialog" aria-label="Микшер громкости" hidden>
+    <div id="topbar-audio-mixer" class="topbar-audio-mixer" role="dialog" aria-label="Volume mixer" data-i18n-aria="mixer.title" hidden>
       <div class="audio-mixer-head">
-        <span class="audio-mixer-title">Микшер громкости</span>
+        <span class="audio-mixer-title" data-i18n="mixer.title">Volume mixer</span>
         <div class="audio-mixer-mode-pills">
-          <button type="button" id="mixer-mode-auto" class="audio-mixer-pill is-active" title="Управлять активным медиа-приложением автоматически">Авто</button>
-          <button type="button" id="mixer-mode-system" class="audio-mixer-pill" title="Управлять общей громкостью Windows">Система</button>
+          <button type="button" id="mixer-mode-auto" class="audio-mixer-pill is-active" title="Control active media app automatically" data-i18n="mixer.auto" data-i18n-title="mixer.autoTitle">Auto</button>
+          <button type="button" id="mixer-mode-system" class="audio-mixer-pill" title="Control Windows master volume" data-i18n="mixer.system" data-i18n-title="mixer.systemTitle">System</button>
         </div>
       </div>
       <div class="audio-mixer-row is-master">
-        <button type="button" id="mixer-master-mute" class="audio-mixer-mute" title="Отключить звук системы">🔊</button>
-        <span class="audio-mixer-master-name">Система (общая)</span>
+        <button type="button" id="mixer-master-mute" class="audio-mixer-mute" title="Mute system audio" data-i18n-title="mixer.muteSystemTitle">🔊</button>
+        <span class="audio-mixer-master-name" data-i18n="mixer.systemMaster">System (Master)</span>
         <input type="range" id="mixer-master-slider" class="audio-mixer-slider" min="0" max="100" value="50" />
         <span id="mixer-master-pct" class="audio-mixer-pct">50%</span>
       </div>
       <div class="audio-mixer-divider"></div>
-      <div class="audio-mixer-subhead">Приложения</div>
+      <div class="audio-mixer-subhead" data-i18n="mixer.appsHeader">Apps</div>
       <div id="mixer-apps-list" class="audio-mixer-apps-list"></div>
       <div id="mixer-hidden-section" class="audio-mixer-hidden-section" hidden>
         <button type="button" id="mixer-hidden-toggle" class="audio-mixer-hidden-toggle" aria-expanded="false">
-          <span id="mixer-hidden-label">Скрытые (0)</span>
+          <span id="mixer-hidden-label" data-i18n="mixer.hiddenZero">Hidden (0)</span>
           <span class="audio-mixer-hidden-chevron" aria-hidden="true">▾</span>
         </button>
         <div id="mixer-hidden-list" class="audio-mixer-hidden-list" hidden></div>
@@ -137,94 +137,94 @@
 
     <main class="workspace-area">
       <section class="workspace-view active" data-space="games">
-        <div class="empty-grid" id="grid-games">Пространство «Игры» — здесь появится библиотека</div>
+        <div class="empty-grid" id="grid-games"><span data-i18n="spaces.emptyGames">Games workspace — your library will appear here</span></div>
       </section>
       <section class="workspace-view" data-space="study">
-        <div class="empty-grid" id="grid-study">Пространство «Учёба» — модульная сетка</div>
+        <div class="empty-grid" id="grid-study"><span data-i18n="spaces.emptyStudy">Study workspace — modular canvas</span></div>
       </section>
       <section class="workspace-view" data-space="work">
-        <div class="empty-grid" id="grid-work">Пространство «Работа» — рабочие виджеты</div>
+        <div class="empty-grid" id="grid-work"><span data-i18n="spaces.emptyWork">Work workspace — productivity widgets</span></div>
       </section>
     </main>
 
     <footer class="bottom-dock">
       <nav class="dock-nav" id="dock-nav">
         <span id="dock-active-pill" class="dock-active-pill" aria-hidden="true"></span>
-        <button class="dock-btn active" data-target="games">Игры</button>
-        <button class="dock-btn" data-target="study">Учёба</button>
-        <button class="dock-btn" data-target="work">Работа</button>
-        <button class="dock-add" id="btn-add-space" title="Добавить пространство">+</button>
+        <button class="dock-btn active" data-target="games" data-i18n="spaces.games">Games</button>
+        <button class="dock-btn" data-target="study" data-i18n="spaces.study">Study</button>
+        <button class="dock-btn" data-target="work" data-i18n="spaces.work">Work</button>
+        <button class="dock-add" id="btn-add-space" title="Add workspace" data-i18n-title="spaces.addSpaceTitle">+</button>
       </nav>
     </footer>
 
-    <div id="widgets-edge-trigger" class="widgets-edge-trigger" title="Панель окон (Alt+W)" hidden>
+    <div id="widgets-edge-trigger" class="widgets-edge-trigger" title="Windows panel (Alt+W)" data-i18n-title="topbar.windowsDrawerTitle" hidden>
       <span class="widgets-edge-pill"></span>
     </div>
 
-    <aside id="widgets-drawer" class="widgets-drawer" aria-label="Панель окон">
+    <aside id="widgets-drawer" class="widgets-drawer" aria-label="Windows panel" data-i18n-aria="drawer.windowsAria">
       <div class="widgets-drawer-header">
-        <span class="widgets-drawer-title">Окна</span>
+        <span class="widgets-drawer-title" data-i18n="drawer.windowsTitle">Windows</span>
         <div class="widgets-drawer-actions">
-          <button type="button" id="widgets-btn-pin" class="ai-action-btn" title="Закрепить панель слева">📌</button>
-          <button type="button" id="widgets-btn-close" class="ai-action-btn" title="Свернуть панель">✕</button>
+          <button type="button" id="widgets-btn-pin" class="ai-action-btn" title="Pin panel to left side" data-i18n-title="drawer.pinLeftTitle">📌</button>
+          <button type="button" id="widgets-btn-close" class="ai-action-btn" title="Collapse panel" data-i18n-title="drawer.collapseTitle">✕</button>
         </div>
       </div>
 
       <div class="widgets-drawer-body">
         <div class="widgets-drawer-section">
-          <div class="widgets-section-label">Добавить окно</div>
+          <div class="widgets-section-label" data-i18n="drawer.addWindowLabel">Add window</div>
           <div class="widgets-add-grid">
             <button type="button" class="widgets-add-tile" data-widget-type="note">
               <span class="tile-icon">📝</span>
-              <span class="tile-label">Блокнот</span>
+              <span class="tile-label" data-i18n="drawer.widgetNote">Notepad</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="checklist">
               <span class="tile-icon">☑</span>
-              <span class="tile-label">Чек-лист</span>
+              <span class="tile-label" data-i18n="drawer.widgetChecklist">Checklist</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="shelf">
               <span class="tile-icon">📂</span>
-              <span class="tile-label">Полка</span>
+              <span class="tile-label" data-i18n="drawer.widgetShelf">Shelf</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="webclip">
               <span class="tile-icon">🌐</span>
-              <span class="tile-label">Веб-блок</span>
+              <span class="tile-label" data-i18n="drawer.widgetWebclip">Web Block</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="pomodoro">
               <span class="tile-icon">⏱</span>
-              <span class="tile-label">Pomodoro</span>
+              <span class="tile-label" data-i18n="drawer.widgetPomodoro">Pomodoro</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="monitor">
               <span class="tile-icon">📊</span>
-              <span class="tile-label">Монитор ПК</span>
+              <span class="tile-label" data-i18n="drawer.widgetMonitor">PC Monitor</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="deadlines">
               <span class="tile-icon">⏳</span>
-              <span class="tile-label">Дедлайны</span>
+              <span class="tile-label" data-i18n="drawer.widgetDeadlines">Deadlines</span>
             </button>
           </div>
         </div>
 
         <div class="widgets-drawer-section widgets-open-section">
-          <div class="widgets-section-label">Открытые окна</div>
+          <div class="widgets-section-label" data-i18n="drawer.openWindowsLabel">Open windows</div>
           <div id="widgets-open-list" class="widgets-open-list"></div>
         </div>
       </div>
 
       <div class="widgets-drawer-footer">
-        <button type="button" id="widgets-btn-cascade" class="widgets-footer-btn">Каскадом</button>
-        <button type="button" id="widgets-btn-min-all" class="widgets-footer-btn">Свернуть все</button>
+        <button type="button" id="widgets-btn-cascade" class="widgets-footer-btn" data-i18n="drawer.cascade">Cascade</button>
+        <button type="button" id="widgets-btn-min-all" class="widgets-footer-btn" data-i18n="drawer.minimizeAll">Minimize all</button>
       </div>
     </aside>
 
-    <div id="ai-edge-trigger" class="ai-edge-trigger" title="Панель ИИ (Alt+A)">
+    <div id="ai-edge-trigger" class="ai-edge-trigger" title="AI Panel (Alt+A)" data-i18n-title="topbar.aiTitle">
       <span class="ai-edge-pill"></span>
     </div>
 
-    <aside id="ai-drawer" class="ai-drawer" aria-label="Панель ИИ">
-      <div id="ai-drawer-resizer" class="ai-drawer-resizer" title="Потяните для изменения ширины"></div>
+    <aside id="ai-drawer" class="ai-drawer" aria-label="AI Panel" data-i18n-aria="ai.aria">
+      <div id="ai-drawer-resizer" class="ai-drawer-resizer" title="Drag to resize width" data-i18n-title="ai.resizerTitle"></div>
       <div class="ai-drawer-header">
-        <div class="ai-provider-tabs" role="tablist" aria-label="Провайдер ИИ">
+        <div class="ai-provider-tabs" role="tablist" aria-label="AI provider" data-i18n-aria="ai.providersAria">
           <button type="button" class="ai-provider-tab active" data-provider="gemini">
             <span class="ai-provider-dot dot-gemini"></span>
             <span>Gemini</span>
@@ -243,10 +243,10 @@
           </button>
         </div>
         <div class="ai-drawer-actions">
-          <button type="button" id="ai-btn-pin" class="ai-action-btn" title="Закрепить рядом с рабочей областью">📌</button>
-          <button type="button" id="ai-btn-wide" class="ai-action-btn" title="Ширина 440px ↔ 640px">⤢</button>
-          <button type="button" id="ai-btn-reload" class="ai-action-btn" title="Обновить панель ИИ">↻</button>
-          <button type="button" id="ai-btn-close" class="ai-action-btn" title="Свернуть панель">✕</button>
+          <button type="button" id="ai-btn-pin" class="ai-action-btn" title="Pin next to workspace" data-i18n-title="ai.pinTitle">📌</button>
+          <button type="button" id="ai-btn-wide" class="ai-action-btn" title="Width 440px ↔ 640px" data-i18n-title="ai.wideTitle">⤢</button>
+          <button type="button" id="ai-btn-reload" class="ai-action-btn" title="Reload AI panel" data-i18n-title="ai.reloadTitle">↻</button>
+          <button type="button" id="ai-btn-close" class="ai-action-btn" title="Collapse panel" data-i18n-title="ai.collapseTitle">✕</button>
         </div>
       </div>
 
@@ -255,7 +255,7 @@
           <div class="ai-webhost-skeleton">
             <div class="ai-skeleton-orbit">✦</div>
             <div class="ai-skeleton-title" id="ai-skeleton-title">Gemini</div>
-            <div class="ai-skeleton-sub" id="ai-skeleton-sub">Подключение веб-панели...</div>
+            <div class="ai-skeleton-sub" id="ai-skeleton-sub" data-i18n="ai.connectingWebPanel">Connecting web panel...</div>
           </div>
         </div>
 
@@ -263,18 +263,18 @@
           <div class="ai-local-status-bar">
             <div class="ai-local-status-left">
               <span id="ai-local-dot" class="ai-local-dot"></span>
-              <span id="ai-local-status-text" class="ai-local-status-text">LM Studio • не проверено</span>
+              <span id="ai-local-status-text" class="ai-local-status-text" data-i18n="ai.lmStudioNotChecked">LM Studio • not checked</span>
             </div>
             <div class="ai-local-status-right">
-              <button type="button" id="ai-local-port-toggle" class="ai-local-mini-btn" title="Порт LM Studio">:1234</button>
-              <button type="button" id="ai-local-clear" class="ai-local-mini-btn" title="Очистить историю">Очистить</button>
+              <button type="button" id="ai-local-port-toggle" class="ai-local-mini-btn" title="LM Studio port" data-i18n-title="ai.lmStudioPortTitle">:1234</button>
+              <button type="button" id="ai-local-clear" class="ai-local-mini-btn" title="Clear history" data-i18n="ai.clear" data-i18n-title="ai.clearHistoryTitle">Clear</button>
             </div>
           </div>
 
           <div id="ai-local-port-popover" class="ai-local-port-popover" hidden>
-            <label for="ai-local-port-input">Порт LM Studio:</label>
+            <label for="ai-local-port-input" data-i18n="ai.lmStudioPortLabel">LM Studio port:</label>
             <input id="ai-local-port-input" type="text" inputmode="numeric" maxlength="5" value="1234" />
-            <button type="button" id="ai-local-port-save" class="slate-btn slate-btn-sm slate-btn-primary">OK</button>
+            <button type="button" id="ai-local-port-save" class="slate-btn slate-btn-sm slate-btn-primary" data-i18n="common.ok">OK</button>
           </div>
 
           <div id="ai-local-messages" class="ai-local-messages"></div>
@@ -284,9 +284,10 @@
               id="ai-local-input"
               class="ai-local-input"
               rows="1"
-              placeholder="Написать в LM Studio... (Enter — отправить, Shift+Enter — перенос)"
+              placeholder="Message LM Studio... (Enter to send, Shift+Enter for newline)"
+              data-i18n-placeholder="ai.inputPlaceholder"
             ></textarea>
-            <button type="submit" id="ai-local-send" class="ai-local-send" title="Отправить">➤</button>
+            <button type="submit" id="ai-local-send" class="ai-local-send" title="Send" data-i18n-title="ai.sendTitle">➤</button>
           </form>
         </div>
       </div>
@@ -296,9 +297,9 @@
       <div class="update-banner-head">
         <div class="update-banner-title-wrap">
           <span class="update-banner-badge">↑</span>
-          <span id="update-banner-title" class="update-banner-title">Доступно обновление Slate</span>
+          <span id="update-banner-title" class="update-banner-title" data-i18n="updates.bannerTitle">Slate update available</span>
         </div>
-        <button type="button" id="update-banner-close" class="update-banner-close" title="Скрыть" aria-label="Скрыть">✕</button>
+        <button type="button" id="update-banner-close" class="update-banner-close" title="Hide" data-i18n-title="common.hide" aria-label="Hide" data-i18n-aria="common.hide">✕</button>
       </div>
       <div id="update-banner-notes" class="update-banner-notes" hidden></div>
       <div id="update-banner-error" class="update-banner-error" hidden></div>
@@ -306,11 +307,11 @@
         <div class="slate-update-progress-track">
           <div id="update-banner-progress-fill" class="slate-update-progress-fill"></div>
         </div>
-        <div id="update-banner-progress-text" class="update-banner-progress-text">Загрузка... 0%</div>
+        <div id="update-banner-progress-text" class="update-banner-progress-text">Downloading... 0%</div>
       </div>
       <div class="update-banner-actions">
-        <button type="button" id="update-banner-install" class="slate-btn slate-btn-sm slate-btn-primary">Обновить сейчас</button>
-        <button type="button" id="update-banner-later" class="slate-btn slate-btn-sm">Позже</button>
+        <button type="button" id="update-banner-install" class="slate-btn slate-btn-sm slate-btn-primary" data-i18n="updates.updateNow">Update now</button>
+        <button type="button" id="update-banner-later" class="slate-btn slate-btn-sm" data-i18n="updates.later">Later</button>
       </div>
     </aside>
 

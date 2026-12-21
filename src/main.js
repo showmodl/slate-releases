@@ -3,6 +3,15 @@ import { initAiDrawer } from './ai-drawer.js';
 import { initWidgetsDrawer } from './widgets-drawer.js';
 import { formatDeadlineCountdown } from './widgets-extra.js';
 import {
+  initI18n,
+  getLang,
+  t,
+  setLanguage,
+  applyTranslations,
+  onLanguageChange,
+  localizeAudioDeviceName,
+} from './i18n.js';
+import {
   initAllWorkspaces,
   initWorkspaceGrid,
   triggerSpaceRoutine,
@@ -15,6 +24,8 @@ const SETTINGS_KEY = 'slate_settings';
 const SPACE_THEMES_KEY = 'slate_space_themes';
 
 document.addEventListener('DOMContentLoaded', () => {
+  applyTranslations(document);
+  initI18n();
   const clockEl = document.getElementById('system-clock');
   const prevBtn = document.getElementById('btn-prev');
   const playBtn = document.getElementById('btn-play');
@@ -77,45 +88,45 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // --- Индивидуальные обои и акцентный цвет (инициализируем ДО первого рендера вкладок) ---
   const ACCENT_PRESETS = [
-    { name: 'Индиго', hex: '#6366f1' },
-    { name: 'Кибер-циан', hex: '#06b6d4' },
-    { name: 'Изумруд', hex: '#10b981' },
-    { name: 'Янтарь', hex: '#f59e0b' },
-    { name: 'Роза', hex: '#f43f5e' },
-    { name: 'Фиолет', hex: '#a855f7' },
-    { name: 'Малина', hex: '#ec4899' },
-    { name: 'Сталь', hex: '#64748b' },
+    { key: 'theme.accentIndigo', hex: '#6366f1' },
+    { key: 'theme.accentCyan', hex: '#06b6d4' },
+    { key: 'theme.accentEmerald', hex: '#10b981' },
+    { key: 'theme.accentAmber', hex: '#f59e0b' },
+    { key: 'theme.accentRose', hex: '#f43f5e' },
+    { key: 'theme.accentViolet', hex: '#a855f7' },
+    { key: 'theme.accentCrimson', hex: '#ec4899' },
+    { key: 'theme.accentSteel', hex: '#64748b' },
   ];
 
   const GRADIENT_PRESETS = [
     {
       id: 'slate',
-      name: 'Ночной сланец',
+      key: 'theme.gradSlate',
       css: 'radial-gradient(ellipse 80% 50% at 50% -10%, rgba(99, 102, 241, 0.26), transparent 65%), linear-gradient(160deg, #13192c 0%, #0b0d12 100%)',
     },
     {
       id: 'cosmos',
-      name: 'Глубокий космос',
+      key: 'theme.gradCosmos',
       css: 'radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.22), transparent 52%), radial-gradient(circle at 82% 76%, rgba(139, 92, 246, 0.22), transparent 55%), linear-gradient(160deg, #0b1120 0%, #070910 100%)',
     },
     {
       id: 'neon-forest',
-      name: 'Неон-лес',
+      key: 'theme.gradNeonForest',
       css: 'radial-gradient(circle at 24% 20%, rgba(16, 185, 129, 0.24), transparent 56%), linear-gradient(165deg, #0b1b16 0%, #070c0a 100%)',
     },
     {
       id: 'cyber-sunset',
-      name: 'Кибер-закат',
+      key: 'theme.gradCyberSunset',
       css: 'radial-gradient(circle at 75% 18%, rgba(244, 63, 94, 0.24), transparent 54%), radial-gradient(circle at 22% 82%, rgba(245, 158, 11, 0.18), transparent 55%), linear-gradient(160deg, #1c101a 0%, #0b0d12 100%)',
     },
     {
       id: 'graphite-ice',
-      name: 'Графитовый лёд',
+      key: 'theme.gradGraphiteIce',
       css: 'radial-gradient(circle at 50% 0%, rgba(100, 116, 139, 0.28), transparent 62%), linear-gradient(180deg, #151b26 0%, #0a0c10 100%)',
     },
     {
       id: 'dark-amethyst',
-      name: 'Тёмный аметист',
+      key: 'theme.gradDarkAmethyst',
       css: 'radial-gradient(circle at 72% 24%, rgba(168, 85, 247, 0.26), transparent 58%), linear-gradient(160deg, #191029 0%, #0b0a12 100%)',
     },
   ];
@@ -408,7 +419,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const labelSpan = document.createElement('span');
     labelSpan.className = 'dock-space-name';
     labelSpan.textContent = space.name;
-    labelSpan.title = 'Двойной клик — переименовать';
+    labelSpan.title = t('spaces.renameSpaceHint');
+    labelSpan.dataset.i18nTitle = 'spaces.renameSpaceHint';
     newBtn.appendChild(labelSpan);
 
     labelSpan.addEventListener('dblclick', (e) => {
@@ -472,7 +484,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const closeSpan = document.createElement('span');
     closeSpan.className = 'dock-space-close';
-    closeSpan.title = 'Удалить вкладку';
+    closeSpan.title = t('spaces.deleteSpaceTitle');
+    closeSpan.dataset.i18nTitle = 'spaces.deleteSpaceTitle';
     closeSpan.textContent = '×';
     newBtn.appendChild(closeSpan);
 
@@ -485,7 +498,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const gridDiv = document.createElement('div');
     gridDiv.className = 'empty-grid';
     gridDiv.id = 'grid-' + space.id;
-    gridDiv.textContent = `Пространство «${space.name}» — пустая сетка`;
+    gridDiv.textContent = t('spaces.emptyCustom', { name: space.name });
 
     newSection.appendChild(gridDiv);
     workspaceArea.appendChild(newSection);
@@ -593,7 +606,7 @@ document.addEventListener('DOMContentLoaded', () => {
     input.type = 'text';
     input.id = 'new-space-input';
     input.className = 'dock-new-space-input';
-    input.placeholder = 'Название...';
+    input.placeholder = t('spaces.spaceNamePlaceholder');
     input.maxLength = 16;
 
     input.addEventListener('keydown', (e) => {
@@ -831,7 +844,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const shortenDeviceName = (name) => {
-    const clean = String(name || '').trim();
+    const clean = localizeAudioDeviceName(String(name || '').trim());
     if (!clean) return '🎧';
     const base = clean.split('(')[0].trim() || clean;
     return `🎧 ${base.length > 12 ? base.slice(0, 12) + '…' : base}`;
@@ -840,12 +853,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const syncTopVolumeTooltips = (vol, muted, targetLabel) => {
     const label = `${targetLabel} · ${vol}%`;
     if (topVolSlider) {
-      topVolSlider.title = `Громкость: ${label} (ПКМ — микшер)`;
+      topVolSlider.title = t('audio.volumeTitle', { label });
     }
     if (muteBtn) {
       muteBtn.classList.toggle('is-muted', Boolean(muted || vol === 0));
       muteBtn.dataset.muted = muted ? '1' : '0';
-      muteBtn.title = `${muted ? 'Включить звук' : 'Без звука'} (${label})`;
+      muteBtn.title = `${muted ? t('audio.unmute') : t('audio.mute')} (${label})`;
     }
   };
 
@@ -917,7 +930,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return {
         isApp: false,
         processName: null,
-        label: 'Система',
+        label: t('audio.system'),
         volume: mVol,
         muted: mMuted,
         peak: Number(lastAudioMixerState?.masterPeak) || 0,
@@ -960,7 +973,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return {
       isApp: false,
       processName: null,
-      label: 'Система',
+      label: t('audio.system'),
       volume: mVol,
       muted: mMuted,
       peak: Number(lastAudioMixerState?.masterPeak) || 0,
@@ -1036,7 +1049,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (item.isMore) {
       el.textContent = `+${item.overflowCount}`;
-      el.title = 'Открыть все источники звука';
+      el.title = t('audio.openAllSources');
       el.addEventListener('click', (e) => {
         e.stopPropagation();
         if (isMixerOpen) closeAudioMixer(false);
@@ -1174,7 +1187,7 @@ document.addEventListener('DOMContentLoaded', () => {
     entry.el.classList.toggle('is-selected', isSelected);
     entry.el.classList.toggle('is-silenced', isSilenced);
     entry.el.classList.toggle('is-paused', isPaused);
-    entry.el.title = `${s.displayName} · ${s.volume}%${isPaused ? ' (на паузе)' : isCallActive ? ' (звонок/активен)' : ''}`;
+    entry.el.title = `${s.displayName} · ${s.volume}%${isPaused ? t('audio.pausedTag') : isCallActive ? t('audio.callActiveTag') : ''}`;
     entry.dotEl?.classList.toggle('is-audible', Boolean(s.isAudible));
     entry.dotEl?.classList.toggle('is-state-active', isCallActive);
 
@@ -1350,13 +1363,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const syncTopTrackDisplay = (target = getActiveTopTarget()) => {
     const binding = resolveTopMediaBinding(target);
-    const outputDev = lastTopMediaState?.outputDevice || 'Windows Media';
+    const outputDev = lastTopMediaState?.outputDevice
+      ? localizeAudioDeviceName(lastTopMediaState.outputDevice)
+      : t('audio.windowsMedia');
     playBtn?.classList.toggle('is-playing', Boolean(binding.isPlaying));
     if (binding.hasSession && binding.title) {
       trackTitleEl.textContent = binding.title;
       trackArtistEl.textContent = binding.artist || outputDev;
     } else {
-      trackTitleEl.textContent = 'Нет активного трека';
+      trackTitleEl.textContent = t('topbar.noActiveTrack');
       trackArtistEl.textContent = outputDev;
     }
   };
@@ -1373,7 +1388,7 @@ document.addEventListener('DOMContentLoaded', () => {
       topVolSlider.value = String(vol);
     }
     if (!isDraggingTopVol) {
-      syncTopVolumeTooltips(vol, Boolean(target.muted), target.label);
+      syncTopVolumeTooltips(vol, Boolean(target.muted), target.isApp ? target.label : t('audio.system'));
     }
   };
 
@@ -1382,10 +1397,11 @@ document.addEventListener('DOMContentLoaded', () => {
     lastTopMediaState = state;
 
     if (audioDevBtn) {
+      const localizedDev = state.outputDevice ? localizeAudioDeviceName(state.outputDevice) : '';
       audioDevBtn.textContent = shortenDeviceName(state.outputDevice);
-      audioDevBtn.title = state.outputDevice
-        ? `Вывод: ${state.outputDevice} (клик — переключить)`
-        : 'Переключить устройство вывода';
+      audioDevBtn.title = localizedDev
+        ? t('audio.outputDeviceTitle', { name: localizedDev })
+        : t('audio.outputDeviceSwitch');
     }
     syncTopIslandAudioUi();
   };
@@ -1638,7 +1654,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
     pickBtn.className = 'audio-mixer-app-pick';
-    pickBtn.title = 'Привязать к главному ползунку и управлению треком';
+    pickBtn.title = t('audio.pinTopTarget');
 
     const dot = document.createElement('span');
     dot.className = 'audio-mixer-live-dot';
@@ -1664,8 +1680,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const hideBtn = document.createElement('button');
     hideBtn.type = 'button';
     hideBtn.className = 'audio-mixer-hide-btn';
-    hideBtn.title = 'Скрыть из микшера';
-    hideBtn.setAttribute('aria-label', 'Скрыть из микшера');
+    hideBtn.title = t('audio.hideFromMixer');
+    hideBtn.setAttribute('aria-label', t('audio.hideFromMixer'));
     hideBtn.appendChild(createEyeOffSvg());
 
     row.append(appMuteBtn, pickBtn, mediaBtn, slider, pctEl, hideBtn);
@@ -1792,7 +1808,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mediaBtn.hidden = false;
         mediaBtn.textContent = playing ? '⏸' : '▶';
         mediaBtn.classList.toggle('is-playing', playing);
-        mediaBtn.title = playing ? 'Пауза' : 'Воспроизвести';
+        mediaBtn.title = playing ? t('audio.pause') : t('audio.play');
       } else {
         mediaBtn.hidden = true;
       }
@@ -1819,7 +1835,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     mixerHiddenSectionEl.hidden = false;
-    mixerHiddenLabelEl.textContent = `Скрытые (${count})`;
+    mixerHiddenLabelEl.textContent = t('audio.hiddenCount', { count });
     mixerHiddenToggleBtn.setAttribute('aria-expanded', isTopHiddenExpanded ? 'true' : 'false');
     mixerHiddenListEl.hidden = !isTopHiddenExpanded;
     if (!isTopHiddenExpanded) return;
@@ -1834,7 +1850,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'audio-mixer-unhide-btn';
-      btn.textContent = 'Вернуть';
+      btn.textContent = t('audio.restore');
       btn.addEventListener('click', async () => {
         try {
           const nextList = await tauriInvoke('unhide_audio_app', { appKey: key });
@@ -1884,7 +1900,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (visibleSessions.length === 0) {
       frozenTopMixerOrder = null;
       mixerRowMap.clear();
-      mixerAppsListEl.innerHTML = '<div class="audio-mixer-empty">Нет активных аудио-приложений</div>';
+      mixerAppsListEl.innerHTML = `<div class="audio-mixer-empty">${t('audio.noActiveApps')}</div>`;
       return;
     }
 
@@ -2134,7 +2150,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const devices = await tauriInvoke('list_audio_outputs');
       if (!Array.isArray(devices) || devices.length === 0) return;
       if (devices.length === 1) {
-        audioDevBtn.title = `Единственный выход: ${devices[0].name}`;
+        audioDevBtn.title = t('audio.outputDeviceSingle', {
+          name: localizeAudioDeviceName(devices[0].name),
+        });
         return;
       }
       const curIdx = devices.findIndex((d) => d.isDefault);
@@ -2191,9 +2209,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  let lastCloseToTray = true;
   const syncCloseBtnTooltip = (closeToTray) => {
+    lastCloseToTray = Boolean(closeToTray);
     if (!windowCloseBtn) return;
-    windowCloseBtn.title = closeToTray ? 'Свернуть в трей' : 'Закрыть Slate';
+    windowCloseBtn.title = lastCloseToTray ? t('topbar.minimizeToTray') : t('topbar.closeSlate');
   };
 
   windowCloseBtn?.addEventListener('click', () => {
@@ -2238,7 +2258,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const closeBtn = document.createElement('button');
     closeBtn.className = 'slate-modal-close';
     closeBtn.textContent = '✕';
-    closeBtn.title = 'Закрыть';
+    closeBtn.title = t('common.close');
 
     const body = document.createElement('div');
     body.className = 'slate-modal-body';
@@ -2284,12 +2304,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.appendChild(overlay);
     syncWebviewModalOverlay();
 
-    render(body, closeModal);
+    render(body, closeModal, { titleEl, closeBtn });
   };
 
   // --- OTA-обновления (GitHub Releases) и Настройки ------------------------
   const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
-  let currentAppVersion = '1.4.0';
+  let currentAppVersion = '';
   let pendingUpdateInfo = null;
   let notifiedUpdateVersion = null;
   let isUpdateBannerOpen = false;
@@ -2320,7 +2340,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateReadyBtn.textContent = updateState.installing
           ? `↑ ${updateState.percent}%`
           : `↑ v${pendingUpdateInfo.version}`;
-        updateReadyBtn.title = `Доступно обновление Slate v${pendingUpdateInfo.version}`;
+        updateReadyBtn.title = t('topbar.updateAvailableTitle', { version: pendingUpdateInfo.version });
       }
     }
     settingsBtn?.classList.toggle('has-update', hasUpdate);
@@ -2337,7 +2357,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (updateBannerTitleEl) {
-      updateBannerTitleEl.textContent = `Доступно обновление Slate v${pendingUpdateInfo.version}`;
+      updateBannerTitleEl.textContent = t('updates.bannerTitleVersion', {
+        version: pendingUpdateInfo.version,
+      });
     }
 
     const notesText = String(pendingUpdateInfo.notes || '').trim();
@@ -2361,8 +2383,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (updateBannerProgTextEl) {
           updateBannerProgTextEl.textContent =
             updateState.stage === 'installing'
-              ? 'Установка и перезапуск...'
-              : `Загрузка... ${updateState.percent}%`;
+              ? t('updates.installingRestart')
+              : t('updates.downloadingPercent', { percent: updateState.percent });
         }
       }
     }
@@ -2371,9 +2393,9 @@ document.addEventListener('DOMContentLoaded', () => {
       updateBannerInstallBtn.disabled = updateState.installing;
       updateBannerInstallBtn.textContent = updateState.installing
         ? updateState.stage === 'installing'
-          ? 'Установка...'
-          : `Загрузка ${updateState.percent}%`
-        : 'Обновить сейчас';
+          ? t('updates.installingShort')
+          : t('updates.downloadingShort', { percent: updateState.percent })
+        : t('updates.updateNow');
     }
 
     return true;
@@ -2418,9 +2440,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const formatBytesMb = (bytes) => {
     const n = Number(bytes) || 0;
-    if (n <= 0) return '0 МБ';
-    if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} КБ`;
-    return `${(n / (1024 * 1024)).toFixed(1)} МБ`;
+    if (n <= 0) return `0 ${t('common.unitMb')}`;
+    if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} ${t('common.unitKb')}`;
+    return `${(n / (1024 * 1024)).toFixed(1)} ${t('common.unitMb')}`;
   };
 
   tauriInvoke('get_app_version')
@@ -2445,8 +2467,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       updateState.statusText =
         updateState.stage === 'installing'
-          ? 'Запуск установщика... Slate перезапустится автоматически.'
-          : `Загрузка обновления: ${updateState.percent}%`;
+          ? t('updates.installerLaunching')
+          : t('updates.downloadingProgress', { percent: updateState.percent });
       syncUpdateBadges();
       notifyUpdateSubscribers();
     })
@@ -2458,7 +2480,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateState.checking = true;
     if (!silent) {
       updateState.isError = false;
-      updateState.statusText = 'Проверка обновлений на GitHub...';
+      updateState.statusText = t('updates.checkingGithub');
       notifyUpdateSubscribers();
     }
 
@@ -2472,7 +2494,7 @@ document.addEventListener('DOMContentLoaded', () => {
           notifiedUpdateVersion = info.version;
         }
         updateState.isError = false;
-        updateState.statusText = `Найдена новая версия v${info.version}`;
+        updateState.statusText = t('updates.foundVersion', { version: info.version });
         if (silent && isFirstSessionNotify) {
           showUpdateBanner();
         }
@@ -2481,13 +2503,13 @@ document.addEventListener('DOMContentLoaded', () => {
         hideUpdateBanner();
         if (!silent) {
           updateState.isError = false;
-          updateState.statusText = `У вас актуальная версия Slate (v${currentAppVersion}).`;
+          updateState.statusText = t('updates.upToDate', { version: currentAppVersion });
         }
       }
     } catch (err) {
       if (!silent) {
         updateState.isError = true;
-        updateState.statusText = String(err || 'Не удалось проверить обновления.');
+        updateState.statusText = String(err || t('updates.checkFailed'));
       }
     } finally {
       updateState.checking = false;
@@ -2504,7 +2526,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateState.downloaded = 0;
     updateState.total = null;
     updateState.stage = 'downloading';
-    updateState.statusText = 'Подключение к GitHub Releases...';
+    updateState.statusText = t('updates.connectingGithub');
     syncUpdateBadges();
     notifyUpdateSubscribers();
 
@@ -2514,7 +2536,7 @@ document.addEventListener('DOMContentLoaded', () => {
       updateState.installing = false;
       updateState.stage = '';
       updateState.isError = true;
-      updateState.statusText = String(err || 'Не удалось установить обновление.');
+      updateState.statusText = String(err || t('updates.installFailed'));
       syncUpdateBadges();
       notifyUpdateSubscribers();
     }
@@ -2523,15 +2545,35 @@ document.addEventListener('DOMContentLoaded', () => {
   // --- Модальное окно «Настройки» ----------------------------------------
   const openSettingsModal = ({ focusUpdates = false } = {}) => {
     openSlateModal({
-      title: 'Настройки Slate',
+      title: t('settings.title'),
       maxWidth: '490px',
-      render: async (body) => {
+      render: async (body, _closeModal, modalRefs = {}) => {
         const sec = document.createElement('div');
         sec.className = 'slate-modal-section';
 
         const secTitle = document.createElement('div');
         secTitle.className = 'slate-section-label';
-        secTitle.textContent = 'Система и запуск';
+        secTitle.textContent = t('settings.systemSection');
+
+        const langField = document.createElement('div');
+        langField.className = 'slate-monitor-field';
+        const langLbl = document.createElement('div');
+        langLbl.className = 'slate-setting-title';
+        langLbl.textContent = t('settings.languageLabel');
+        const langSelect = document.createElement('select');
+        langSelect.className = 'slate-select';
+        [
+          { value: 'en', label: 'English' },
+          { value: 'uk', label: 'Українська' },
+          { value: 'ru', label: 'Русский' },
+        ].forEach((optItem) => {
+          const opt = document.createElement('option');
+          opt.value = optItem.value;
+          opt.textContent = optItem.label;
+          langSelect.appendChild(opt);
+        });
+        langSelect.value = getLang();
+        langField.append(langLbl, langSelect);
 
         const createToggleRow = (title, desc) => {
           const item = document.createElement('div');
@@ -2543,8 +2585,9 @@ document.addEventListener('DOMContentLoaded', () => {
           titleEl.className = 'slate-setting-title';
           titleEl.textContent = title;
           copy.appendChild(titleEl);
+          let descEl = null;
           if (desc) {
-            const descEl = document.createElement('div');
+            descEl = document.createElement('div');
             descEl.className = 'slate-setting-desc';
             descEl.textContent = desc;
             copy.appendChild(descEl);
@@ -2559,36 +2602,33 @@ document.addEventListener('DOMContentLoaded', () => {
           swLabel.append(input, track);
 
           item.append(copy, swLabel);
-          return { item, input };
+          return { item, input, titleEl, descEl };
         };
 
-        const launchToggle = createToggleRow(
-          'Автоматически открывать Slate при запуске компьютера',
-          null,
-        );
+        const launchToggle = createToggleRow(t('settings.launchAtStartup'), null);
         const startMinToggle = createToggleRow(
-          'Запускать Slate в свёрнутом виде',
-          'Запускайте Slate в фоновом режиме в трее, чтобы окно не мешало.',
+          t('settings.startMinimized'),
+          t('settings.startMinimizedDesc'),
         );
         const trayToggle = createToggleRow(
-          'Сворачивать Slate в трей',
-          'Кнопка «×» сворачивает Slate в трей, не закрывая программу.',
+          t('settings.closeToTray'),
+          t('settings.closeToTrayDesc'),
         );
         const gameMinToggle = createToggleRow(
-          'Сворачивать Slate в трей при запуске игры',
-          'Игры открываются сразу поверх экрана без Alt+Tab.',
+          t('settings.minimizeOnGameLaunch'),
+          t('settings.minimizeOnGameLaunchDesc'),
         );
 
         const monitorField = document.createElement('div');
         monitorField.className = 'slate-monitor-field';
         const monitorLbl = document.createElement('div');
         monitorLbl.className = 'slate-setting-title';
-        monitorLbl.textContent = 'Монитор отображения';
+        monitorLbl.textContent = t('settings.monitorLabel');
         const monitorSelect = document.createElement('select');
         monitorSelect.className = 'slate-select';
         const primaryOpt = document.createElement('option');
         primaryOpt.value = '';
-        primaryOpt.textContent = 'Основной монитор';
+        primaryOpt.textContent = t('settings.monitorPrimary');
         monitorSelect.appendChild(primaryOpt);
         monitorField.append(monitorLbl, monitorSelect);
 
@@ -2597,6 +2637,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         sec.append(
           secTitle,
+          langField,
           launchToggle.item,
           startMinToggle.item,
           trayToggle.item,
@@ -2610,7 +2651,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const updTitle = document.createElement('div');
         updTitle.className = 'slate-section-label';
-        updTitle.textContent = 'Обновления';
+        updTitle.textContent = t('updates.sectionTitle');
 
         const updTopRow = document.createElement('div');
         updTopRow.className = 'slate-update-row';
@@ -2620,7 +2661,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const checkUpdBtn = document.createElement('button');
         checkUpdBtn.className = 'slate-btn slate-btn-sm';
-        checkUpdBtn.textContent = 'Проверить обновления';
+        checkUpdBtn.textContent = t('updates.checkBtn');
 
         updTopRow.append(verBadge, checkUpdBtn);
 
@@ -2661,16 +2702,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const renderUpdateSection = () => {
           if (!updSec.isConnected) return false;
-          verBadge.textContent = `Slate v${currentAppVersion}`;
+          verBadge.textContent = currentAppVersion ? `Slate v${currentAppVersion}` : 'Slate';
           checkUpdBtn.disabled = updateState.checking || updateState.installing;
-          checkUpdBtn.textContent = updateState.checking ? 'Проверка...' : 'Проверить обновления';
+          checkUpdBtn.textContent = updateState.checking ? t('updates.checkingBtn') : t('updates.checkBtn');
 
           updStatusEl.textContent = updateState.statusText || '';
           updStatusEl.classList.toggle('is-error', Boolean(updateState.isError));
 
           if (pendingUpdateInfo?.available && pendingUpdateInfo?.version) {
             updCard.hidden = false;
-            updCardHead.textContent = `Доступна версия v${pendingUpdateInfo.version}`;
+            updCardHead.textContent = t('updates.availableVersion', {
+              version: pendingUpdateInfo.version,
+            });
             const notesText = String(pendingUpdateInfo.notes || '').trim();
             updNotes.hidden = !notesText;
             updNotes.textContent = notesText;
@@ -2681,16 +2724,16 @@ document.addEventListener('DOMContentLoaded', () => {
               const totalText = updateState.total ? ` / ${formatBytesMb(updateState.total)}` : '';
               updProgMeta.textContent =
                 updateState.stage === 'installing'
-                  ? 'Установка обновления...'
+                  ? t('updates.installingProgress')
                   : `${updateState.percent}% · ${formatBytesMb(updateState.downloaded)}${totalText}`;
             }
 
             installUpdBtn.disabled = updateState.installing;
             installUpdBtn.textContent = updateState.installing
               ? updateState.stage === 'installing'
-                ? 'Установка...'
-                : `Загрузка ${updateState.percent}%`
-              : `Скачать и установить v${pendingUpdateInfo.version}`;
+                ? t('updates.installingShort')
+                : t('updates.downloadingShort', { percent: updateState.percent })
+              : t('updates.downloadInstallVersion', { version: pendingUpdateInfo.version });
           } else {
             updCard.hidden = true;
           }
@@ -2740,21 +2783,78 @@ document.addEventListener('DOMContentLoaded', () => {
           syncCloseBtnTooltip(currentCfg.close_to_tray);
         };
 
-        if (Array.isArray(monitors)) {
-          for (const mon of monitors) {
-            const opt = document.createElement('option');
-            opt.value = mon.id;
-            opt.textContent = `${mon.name} — ${mon.resolution}${mon.is_primary ? ' (основной)' : ''}`;
-            monitorSelect.appendChild(opt);
-          }
-          monitorField.hidden = monitors.length <= 1 && !currentCfg.target_monitor;
-        } else {
-          monitorField.hidden = true;
-        }
+        const formatMonitorOptionLabel = (mon, idx) => {
+          const num = Number.isFinite(Number(mon?.index)) && Number(mon.index) > 0 ? Number(mon.index) : idx + 1;
+          const dev = typeof mon?.device_name === 'string' && mon.device_name.trim() ? mon.device_name.trim() : '';
+          const base = dev
+            ? t('settings.monitorOption', { index: num, device: dev })
+            : t('settings.monitorOptionSimple', { index: num });
+          return `${base} — ${mon.resolution}${mon.is_primary ? t('settings.monitorPrimaryTag') : ''}`;
+        };
 
+        const renderMonitorOptions = () => {
+          const curVal = currentCfg.target_monitor || '';
+          monitorSelect.replaceChildren();
+          const pOpt = document.createElement('option');
+          pOpt.value = '';
+          pOpt.textContent = t('settings.monitorPrimary');
+          monitorSelect.appendChild(pOpt);
+          if (Array.isArray(monitors)) {
+            monitors.forEach((mon, idx) => {
+              const opt = document.createElement('option');
+              opt.value = mon.id;
+              opt.textContent = formatMonitorOptionLabel(mon, idx);
+              monitorSelect.appendChild(opt);
+            });
+            monitorField.hidden = monitors.length <= 1 && !currentCfg.target_monitor;
+          } else {
+            monitorField.hidden = true;
+          }
+          monitorSelect.value = curVal;
+        };
+
+        renderMonitorOptions();
         syncControls();
 
-        const persistCfg = async (patch, successMessage) => {
+        let lastStatusKey = null;
+        const refreshSettingsTexts = () => {
+          if (!sec.isConnected) return false;
+          if (modalRefs.titleEl) modalRefs.titleEl.textContent = t('settings.title');
+          if (modalRefs.closeBtn) modalRefs.closeBtn.title = t('common.close');
+          secTitle.textContent = t('settings.systemSection');
+          langLbl.textContent = t('settings.languageLabel');
+          langSelect.value = getLang();
+          launchToggle.titleEl.textContent = t('settings.launchAtStartup');
+          startMinToggle.titleEl.textContent = t('settings.startMinimized');
+          if (startMinToggle.descEl) startMinToggle.descEl.textContent = t('settings.startMinimizedDesc');
+          trayToggle.titleEl.textContent = t('settings.closeToTray');
+          if (trayToggle.descEl) trayToggle.descEl.textContent = t('settings.closeToTrayDesc');
+          gameMinToggle.titleEl.textContent = t('settings.minimizeOnGameLaunch');
+          if (gameMinToggle.descEl) gameMinToggle.descEl.textContent = t('settings.minimizeOnGameLaunchDesc');
+          monitorLbl.textContent = t('settings.monitorLabel');
+          renderMonitorOptions();
+          updTitle.textContent = t('updates.sectionTitle');
+          renderUpdateSection();
+          if (lastStatusKey) statusEl.textContent = t(lastStatusKey);
+          return true;
+        };
+        onLanguageChange(refreshSettingsTexts);
+
+        langSelect.addEventListener('change', async () => {
+          const nextLang = langSelect.value;
+          try {
+            const saved = await setLanguage(nextLang);
+            currentCfg.language = saved;
+            lastStatusKey = 'settings.languageChanged';
+            statusEl.textContent = t(lastStatusKey);
+          } catch (err) {
+            lastStatusKey = null;
+            langSelect.value = getLang();
+            statusEl.textContent = t('common.errorPrefix', { error: err });
+          }
+        });
+
+        const persistCfg = async (patch, successKey) => {
           const prevCfg = { ...currentCfg };
           const nextCfg = { ...currentCfg, ...patch };
           statusEl.textContent = '';
@@ -2762,11 +2862,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const saved = await tauriInvoke('update_app_settings', { settings: nextCfg });
             currentCfg = saved || nextCfg;
             syncControls();
-            statusEl.textContent = successMessage;
+            lastStatusKey = successKey;
+            statusEl.textContent = t(successKey);
           } catch (err) {
+            lastStatusKey = null;
             currentCfg = prevCfg;
             syncControls();
-            statusEl.textContent = `Ошибка: ${err}`;
+            statusEl.textContent = t('common.errorPrefix', { error: err });
           }
         };
 
@@ -2777,7 +2879,7 @@ document.addEventListener('DOMContentLoaded', () => {
               launch_at_startup: enabled,
               start_minimized: enabled ? currentCfg.start_minimized : false,
             },
-            enabled ? 'Автозапуск Slate включён' : 'Автозапуск Slate выключен',
+            enabled ? 'settings.statusAutostartOn' : 'settings.statusAutostartOff',
           );
         });
 
@@ -2785,7 +2887,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const enabled = startMinToggle.input.checked;
           persistCfg(
             { start_minimized: enabled },
-            enabled ? 'Запуск в свёрнутом виде включён' : 'Slate будет открываться сразу на экране',
+            enabled ? 'settings.statusStartMinOn' : 'settings.statusStartMinOff',
           );
         });
 
@@ -2793,9 +2895,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const enabled = trayToggle.input.checked;
           persistCfg(
             { close_to_tray: enabled },
-            enabled
-              ? 'Кнопка «×» сворачивает Slate в трей'
-              : 'Кнопка «×» полностью закрывает Slate',
+            enabled ? 'settings.statusCloseToTray' : 'settings.statusCloseExits',
           );
         });
 
@@ -2803,9 +2903,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const enabled = gameMinToggle.input.checked;
           persistCfg(
             { minimize_on_game_launch: enabled },
-            enabled
-              ? 'Slate сворачивается в трей при запуске игры'
-              : 'Slate остаётся открытым при запуске игры',
+            enabled ? 'settings.statusGameMinOn' : 'settings.statusGameMinOff',
           );
         });
 
@@ -2813,7 +2911,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const target = monitorSelect.value || null;
           persistCfg(
             { target_monitor: target },
-            target ? 'Монитор отображения обновлён' : 'Выбран основной монитор',
+            target ? 'settings.statusMonitorUpdated' : 'settings.statusMonitorPrimary',
           );
         });
       },
@@ -2879,7 +2977,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     return {
       version: '1.1.0',
-      name: (name || '').trim() || `Сессия ${formatStamp()}`,
+      name: (name || '').trim() || t('sessions.defaultName', { stamp: formatStamp() }),
       savedAt,
       spacesCount: 3 + customSpaces.length,
       widgetsCount,
@@ -2891,7 +2989,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const applySessionStorage = async (rawOrObj) => {
     const parsed = typeof rawOrObj === 'string' ? JSON.parse(rawOrObj) : rawOrObj;
     if (!parsed || typeof parsed !== 'object') {
-      throw new Error('Некорректный формат сессии');
+      throw new Error(t('sessions.invalidFormat'));
     }
 
     const rawStorage =
@@ -2918,7 +3016,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   sessionsBtn?.addEventListener('click', () => {
     openSlateModal({
-      title: 'Сессии и сохранения',
+      title: t('sessions.title'),
       maxWidth: '580px',
       render: async (body) => {
         const statusEl = document.createElement('div');
@@ -2929,7 +3027,7 @@ document.addEventListener('DOMContentLoaded', () => {
         curSec.className = 'slate-modal-section';
         const curLbl = document.createElement('div');
         curLbl.className = 'slate-section-label';
-        curLbl.textContent = 'Текущая сессия';
+        curLbl.textContent = t('sessions.currentSection');
 
         const curRow = document.createElement('div');
         curRow.className = 'slate-row';
@@ -2937,16 +3035,16 @@ document.addEventListener('DOMContentLoaded', () => {
         nameInput.type = 'text';
         nameInput.className = 'slate-input';
         nameInput.maxLength = 48;
-        nameInput.value = `Сессия ${formatStamp()}`;
-        nameInput.placeholder = 'Название сохранения...';
+        nameInput.value = t('sessions.defaultName', { stamp: formatStamp() });
+        nameInput.placeholder = t('sessions.namePlaceholder');
 
         const saveBtn = document.createElement('button');
         saveBtn.className = 'slate-btn slate-btn-primary';
-        saveBtn.textContent = 'Сохранить';
+        saveBtn.textContent = t('sessions.saveBtn');
 
         const exportBtn = document.createElement('button');
         exportBtn.className = 'slate-btn';
-        exportBtn.textContent = 'В файл...';
+        exportBtn.textContent = t('sessions.toFileBtn');
 
         curRow.append(nameInput, saveBtn, exportBtn);
         curSec.append(curLbl, curRow);
@@ -2956,7 +3054,7 @@ document.addEventListener('DOMContentLoaded', () => {
         resetSec.className = 'slate-modal-section';
         const resetLbl = document.createElement('div');
         resetLbl.className = 'slate-section-label';
-        resetLbl.textContent = 'Новая чистая сессия';
+        resetLbl.textContent = t('sessions.newCleanSection');
 
         const resetRow = document.createElement('div');
         resetRow.className = 'slate-check-row';
@@ -2966,12 +3064,12 @@ document.addEventListener('DOMContentLoaded', () => {
         backupCheck.type = 'checkbox';
         backupCheck.checked = true;
         const backupText = document.createElement('span');
-        backupText.textContent = 'Сохранить текущую перед сбросом';
+        backupText.textContent = t('sessions.backupBeforeReset');
         backupLabel.append(backupCheck, backupText);
 
         const newSessionBtn = document.createElement('button');
         newSessionBtn.className = 'slate-btn slate-btn-danger';
-        newSessionBtn.textContent = 'Начать новую сессию';
+        newSessionBtn.textContent = t('sessions.startNewBtn');
 
         resetRow.append(backupLabel, newSessionBtn);
         resetSec.append(resetLbl, resetRow);
@@ -2981,14 +3079,14 @@ document.addEventListener('DOMContentLoaded', () => {
         listSec.className = 'slate-modal-section';
         const listLbl = document.createElement('div');
         listLbl.className = 'slate-section-label';
-        listLbl.textContent = 'Сохранённые сессии';
+        listLbl.textContent = t('sessions.savedSection');
 
         const listBox = document.createElement('div');
         listBox.className = 'slate-sessions-list';
 
         const importBtn = document.createElement('button');
         importBtn.className = 'slate-btn';
-        importBtn.textContent = 'Загрузить из файла (.slate / .json)';
+        importBtn.textContent = t('sessions.importBtn');
 
         listSec.append(listLbl, listBox, importBtn);
         body.append(curSec, resetSec, listSec, statusEl);
@@ -3000,7 +3098,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!Array.isArray(items) || items.length === 0) {
               const empty = document.createElement('div');
               empty.className = 'slate-empty-note';
-              empty.textContent = 'Пока нет сохранённых сессий';
+              empty.textContent = t('sessions.emptyList');
               listBox.appendChild(empty);
               return;
             }
@@ -3018,7 +3116,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
               const meta = document.createElement('div');
               meta.className = 'slate-session-meta';
-              meta.textContent = `${item.savedAt || '—'} • ${item.spacesCount} простр. • ${item.widgetsCount} видж.`;
+              meta.textContent = t('sessions.metaSummary', {
+                savedAt: item.savedAt || '—',
+                spaces: item.spacesCount,
+                widgets: item.widgetsCount,
+              });
 
               info.append(title, meta);
 
@@ -3027,23 +3129,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
               const loadBtn = document.createElement('button');
               loadBtn.className = 'slate-btn slate-btn-sm slate-btn-primary';
-              loadBtn.textContent = 'Загрузить';
+              loadBtn.textContent = t('sessions.loadBtn');
 
               const fileBtn = document.createElement('button');
               fileBtn.className = 'slate-btn slate-btn-sm';
-              fileBtn.textContent = 'Файл';
+              fileBtn.textContent = t('sessions.fileBtn');
 
               const delBtn = document.createElement('button');
               delBtn.className = 'slate-btn slate-btn-sm slate-btn-danger';
               delBtn.textContent = '✕';
-              delBtn.title = 'Удалить сохранение';
+              delBtn.title = t('sessions.deleteTitle');
 
               loadBtn.addEventListener('click', async () => {
                 try {
                   const raw = await tauriInvoke('load_session_snapshot', { id: item.id });
                   if (raw) await applySessionStorage(raw);
                 } catch (err) {
-                  statusEl.textContent = `Ошибка загрузки: ${err}`;
+                  statusEl.textContent = t('sessions.loadError', { error: err });
                 }
               });
 
@@ -3055,9 +3157,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     defaultName: item.name,
                     payloadJson: raw,
                   });
-                  if (savedPath) statusEl.textContent = `Экспортировано: ${savedPath}`;
+                  if (savedPath) statusEl.textContent = t('sessions.exportedStatus', { path: savedPath });
                 } catch (err) {
-                  statusEl.textContent = `Ошибка экспорта: ${err}`;
+                  statusEl.textContent = t('sessions.exportError', { error: err });
                 }
               });
 
@@ -3066,7 +3168,7 @@ document.addEventListener('DOMContentLoaded', () => {
                   await tauriInvoke('delete_session_snapshot', { id: item.id });
                   await renderSessionsList();
                 } catch (err) {
-                  statusEl.textContent = `Ошибка удаления: ${err}`;
+                  statusEl.textContent = t('sessions.deleteError', { error: err });
                 }
               });
 
@@ -3075,43 +3177,43 @@ document.addEventListener('DOMContentLoaded', () => {
               listBox.appendChild(row);
             });
           } catch (err) {
-            statusEl.textContent = `Не удалось загрузить список: ${err}`;
+            statusEl.textContent = t('sessions.listError', { error: err });
           }
         };
 
         saveBtn.addEventListener('click', async () => {
-          const title = nameInput.value.trim() || `Сессия ${formatStamp()}`;
+          const title = nameInput.value.trim() || t('sessions.defaultName', { stamp: formatStamp() });
           try {
             const payload = collectSessionPayload(title);
             await tauriInvoke('save_session_snapshot', {
               name: title,
               payloadJson: JSON.stringify(payload),
             });
-            statusEl.textContent = `Сохранено: «${title}»`;
+            statusEl.textContent = t('sessions.savedStatus', { name: title });
             await renderSessionsList();
           } catch (err) {
-            statusEl.textContent = `Ошибка сохранения: ${err}`;
+            statusEl.textContent = t('sessions.saveError', { error: err });
           }
         });
 
         exportBtn.addEventListener('click', async () => {
-          const title = nameInput.value.trim() || `Сессия ${formatStamp()}`;
+          const title = nameInput.value.trim() || t('sessions.defaultName', { stamp: formatStamp() });
           try {
             const payload = collectSessionPayload(title);
             const path = await tauriInvoke('export_session_to_file', {
               defaultName: title,
               payloadJson: JSON.stringify(payload),
             });
-            if (path) statusEl.textContent = `Файл сохранён: ${path}`;
+            if (path) statusEl.textContent = t('sessions.fileSavedStatus', { path });
           } catch (err) {
-            statusEl.textContent = `Ошибка экспорта: ${err}`;
+            statusEl.textContent = t('sessions.exportError', { error: err });
           }
         });
 
         newSessionBtn.addEventListener('click', async () => {
           try {
             if (backupCheck.checked) {
-              const autoName = `Автосохранение ${formatStamp()}`;
+              const autoName = t('sessions.autoBackupName', { stamp: formatStamp() });
               const payload = collectSessionPayload(autoName);
               await tauriInvoke('save_session_snapshot', {
                 name: autoName,
@@ -3120,7 +3222,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             await applySessionStorage({ storage: {} });
           } catch (err) {
-            statusEl.textContent = `Ошибка сброса: ${err}`;
+            statusEl.textContent = t('sessions.resetError', { error: err });
           }
         });
 
@@ -3129,7 +3231,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const raw = await tauriInvoke('import_session_from_file');
             if (raw) await applySessionStorage(raw);
           } catch (err) {
-            statusEl.textContent = `Ошибка импорта: ${err}`;
+            statusEl.textContent = t('sessions.importError', { error: err });
           }
         });
 
@@ -3146,7 +3248,7 @@ document.addEventListener('DOMContentLoaded', () => {
       dockBtn?.querySelector('.dock-space-name')?.textContent || dockBtn?.textContent || targetSpace;
 
     openSlateModal({
-      title: `Оформление: «${spaceLabel.trim()}»`,
+      title: t('theme.title', { name: spaceLabel.trim() }),
       maxWidth: '540px',
       render: (body) => {
         let theme = getSpaceTheme(targetSpace);
@@ -3161,7 +3263,7 @@ document.addEventListener('DOMContentLoaded', () => {
         accentSec.className = 'slate-modal-section';
         const accentLbl = document.createElement('div');
         accentLbl.className = 'slate-section-label';
-        accentLbl.textContent = 'Акцентный цвет';
+        accentLbl.textContent = t('theme.accentLabel');
 
         const carouselWrap = document.createElement('div');
         carouselWrap.className = 'theme-carousel-wrap';
@@ -3185,7 +3287,7 @@ document.addEventListener('DOMContentLoaded', () => {
         colorInput.type = 'color';
         colorInput.value = theme.accent;
         const colorText = document.createElement('span');
-        colorText.textContent = 'Свой';
+        colorText.textContent = t('theme.customColor');
         colorPickerLabel.append(colorInput, colorText);
 
         const presetBtns = [];
@@ -3204,7 +3306,7 @@ document.addEventListener('DOMContentLoaded', () => {
           dot.className = 'theme-accent-dot';
           dot.style.background = p.hex;
           const name = document.createElement('span');
-          name.textContent = p.name;
+          name.textContent = t(p.key);
           b.append(dot, name);
           b.addEventListener('click', () => {
             theme.accent = p.hex;
@@ -3232,7 +3334,7 @@ document.addEventListener('DOMContentLoaded', () => {
         bgSec.className = 'slate-modal-section';
         const bgLbl = document.createElement('div');
         bgLbl.className = 'slate-section-label';
-        bgLbl.textContent = 'Фон вкладки';
+        bgLbl.textContent = t('theme.backgroundLabel');
 
         const bgTabs = document.createElement('div');
         bgTabs.className = 'slate-row';
@@ -3246,11 +3348,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const pickImgBtn = document.createElement('button');
         pickImgBtn.type = 'button';
         pickImgBtn.className = 'slate-btn slate-btn-primary';
-        pickImgBtn.textContent = 'Выбрать картинку...';
+        pickImgBtn.textContent = t('theme.pickImage');
         const clearImgBtn = document.createElement('button');
         clearImgBtn.type = 'button';
         clearImgBtn.className = 'slate-btn';
-        clearImgBtn.textContent = 'Убрать картинку';
+        clearImgBtn.textContent = t('theme.clearImage');
         imageRow.append(pickImgBtn, clearImgBtn);
 
         const slidersBox = document.createElement('div');
@@ -3278,11 +3380,11 @@ document.addEventListener('DOMContentLoaded', () => {
           return { row, inp, val };
         };
 
-        const dimCtrl = makeSlider('Затемнение', 0, 85, theme.dim, '%', (n) => {
+        const dimCtrl = makeSlider(t('theme.dimSlider'), 0, 85, theme.dim, '%', (n) => {
           theme.dim = n;
           persistAndApply();
         });
-        const blurCtrl = makeSlider('Размытие', 0, 24, theme.blur, 'px', (n) => {
+        const blurCtrl = makeSlider(t('theme.blurSlider'), 0, 24, theme.blur, 'px', (n) => {
           theme.blur = n;
           persistAndApply();
         });
@@ -3298,9 +3400,9 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         [
-          { id: 'default', label: 'По умолчанию' },
-          { id: 'gradient', label: 'Градиент' },
-          { id: 'image', label: 'Картинка' },
+          { id: 'default', label: t('theme.modeDefault') },
+          { id: 'gradient', label: t('theme.modeGradient') },
+          { id: 'image', label: t('theme.modeImage') },
         ].forEach((m) => {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -3326,7 +3428,7 @@ document.addEventListener('DOMContentLoaded', () => {
           card.className = 'theme-gradient-card';
           card.style.backgroundImage = g.css;
           const cap = document.createElement('span');
-          cap.textContent = g.name;
+          cap.textContent = t(g.key);
           card.appendChild(cap);
           card.addEventListener('click', () => {
             theme.bgType = 'gradient';
@@ -3352,9 +3454,9 @@ document.addEventListener('DOMContentLoaded', () => {
             theme.hasImage = true;
             syncBgUi();
             persistAndApply();
-            statusEl.textContent = 'Обои вкладки обновлены';
+            statusEl.textContent = t('theme.wallpaperUpdated');
           } catch (err) {
-            statusEl.textContent = `Ошибка: ${err}`;
+            statusEl.textContent = t('common.errorPrefix', { error: err });
           }
         });
 
@@ -3365,13 +3467,13 @@ document.addEventListener('DOMContentLoaded', () => {
           theme.bgType = 'default';
           syncBgUi();
           persistAndApply();
-          statusEl.textContent = 'Картинка удалена';
+          statusEl.textContent = t('theme.imageRemoved');
         });
 
         const resetBtn = document.createElement('button');
         resetBtn.type = 'button';
         resetBtn.className = 'slate-btn slate-btn-danger';
-        resetBtn.textContent = 'Сбросить тему вкладки';
+        resetBtn.textContent = t('theme.resetBtn');
         resetBtn.addEventListener('click', async () => {
           await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
           wallpaperCache.set(targetSpace, '');
@@ -3384,7 +3486,7 @@ document.addEventListener('DOMContentLoaded', () => {
           syncBgUi();
           syncGradUi();
           persistAndApply();
-          statusEl.textContent = 'Тема сброшена';
+          statusEl.textContent = t('theme.themeReset');
         });
 
         bgSec.append(bgLbl, bgTabs, gradGrid, imageRow, slidersBox);
@@ -3442,7 +3544,7 @@ document.addEventListener('DOMContentLoaded', () => {
           );
           tauriInvoke('show_deadline_toast', {
             title: item.title,
-            subtitle: `Осталось: ${formatDeadlineCountdown(msLeft)}`,
+            subtitle: t('toast.deadlineRemaining', { time: formatDeadlineCountdown(msLeft) }),
             urgency,
           }).catch(() => {});
         }
@@ -3548,6 +3650,29 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
   };
+
+  onLanguageChange(() => {
+    applyTranslations(document);
+    syncCloseBtnTooltip(lastCloseToTray);
+    syncUpdateBadges();
+    renderUpdateBanner();
+    renderTopHiddenSection();
+    if (lastAudioMixerState) {
+      renderAudioMixer(lastAudioMixerState, { forceRebuild: true });
+    }
+    if (lastTopMediaState) {
+      applyMediaState(lastTopMediaState);
+    } else {
+      syncTopIslandAudioUi();
+    }
+    loadCustomSpaces().forEach((space) => {
+      const gridEl = document.getElementById('grid-' + space.id);
+      if (gridEl && gridEl.classList.contains('empty-grid') && gridEl.children.length === 0) {
+        gridEl.textContent = t('spaces.emptyCustom', { name: space.name });
+      }
+    });
+    syncDockPill(false);
+  });
 
   // Keep all Tauri event subscriptions alive during sleep so Quick Capture,
   // audio blacklist sync, and cross-window events continue working in tray.

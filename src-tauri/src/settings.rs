@@ -30,6 +30,30 @@ fn default_toggle_hotkey() -> String {
     DEFAULT_TOGGLE_HOTKEY.to_string()
 }
 
+pub fn detect_os_language() -> &'static str {
+    #[cfg(windows)]
+    {
+        let lang_id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+        match lang_id & 0x03FF {
+            0x22 => "uk",
+            0x19 => "ru",
+            _ => "en",
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        "en"
+    }
+}
+
+pub fn normalize_language(raw: Option<&str>) -> Option<String> {
+    let cleaned = raw?.trim().to_ascii_lowercase();
+    match cleaned.as_str() {
+        "en" | "uk" | "ru" => Some(cleaned),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -47,6 +71,8 @@ pub struct AppSettings {
     pub minimize_on_game_launch: bool,
     #[serde(default, alias = "hiddenAudioApps")]
     pub hidden_audio_apps: Vec<String>,
+    #[serde(default, alias = "language")]
+    pub language: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -59,6 +85,7 @@ impl Default for AppSettings {
             toggle_hotkey: default_toggle_hotkey(),
             minimize_on_game_launch: true,
             hidden_audio_apps: Vec::new(),
+            language: None,
         }
     }
 }
@@ -80,6 +107,8 @@ pub struct UpdateAppSettingsInput {
     pub minimize_on_game_launch: bool,
     #[serde(default, alias = "hiddenAudioApps")]
     pub hidden_audio_apps: Option<Vec<String>>,
+    #[serde(default, alias = "language")]
+    pub language: Option<String>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -92,6 +121,7 @@ impl Default for UpdateAppSettingsInput {
             toggle_hotkey: default_toggle_hotkey(),
             minimize_on_game_launch: true,
             hidden_audio_apps: None,
+            language: None,
         }
     }
 }
@@ -123,12 +153,28 @@ impl SettingsState {
             .map(|s| s.minimize_on_game_launch)
             .unwrap_or(true)
     }
+
+    pub fn effective_language(&self) -> String {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|s| normalize_language(s.language.as_deref()))
+            .unwrap_or_else(|| detect_os_language().to_string())
+    }
+}
+
+pub fn app_effective_language(app: &tauri::AppHandle) -> String {
+    app.try_state::<SettingsState>()
+        .map(|s| s.effective_language())
+        .unwrap_or_else(|| detect_os_language().to_string())
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MonitorInfo {
     pub id: String,
     pub name: String,
+    pub index: usize,
+    pub device_name: Option<String>,
     pub resolution: String,
     pub width: u32,
     pub height: u32,
@@ -180,6 +226,7 @@ fn normalize_settings(settings: &mut AppSettings) {
     }
     settings.hidden_audio_apps =
         normalize_hidden_audio_list(std::mem::take(&mut settings.hidden_audio_apps));
+    settings.language = normalize_language(settings.language.as_deref());
 }
 
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -347,16 +394,17 @@ fn monitor_stable_id(m: &tauri::Monitor) -> String {
         .unwrap_or_else(|| format!("pos:{},{}", m.position().x, m.position().y))
 }
 
+fn short_monitor_device_name(raw: Option<&str>) -> Option<String> {
+    let name = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    let short = name.rsplit('\\').next().unwrap_or(name).trim();
+    (!short.is_empty()).then(|| short.to_string())
+}
+
 pub fn friendly_monitor_name(raw: Option<&str>, index: usize) -> String {
     let base = format!("Монитор {}", index + 1);
-    let Some(name) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return base;
-    };
-    let short = name.rsplit('\\').next().unwrap_or(name).trim();
-    if short.is_empty() {
-        base
-    } else {
-        format!("{base} ({short})")
+    match short_monitor_device_name(raw) {
+        Some(short) => format!("{base} ({short})"),
+        None => base,
     }
 }
 
@@ -599,13 +647,45 @@ pub fn get_app_settings(state: tauri::State<'_, SettingsState>) -> AppSettings {
 }
 
 #[tauri::command]
+pub fn get_app_language(state: tauri::State<'_, SettingsState>) -> String {
+    state.effective_language()
+}
+
+#[tauri::command]
+pub fn set_app_language(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SettingsState>,
+    language: String,
+) -> Result<String, String> {
+    let lang = normalize_language(Some(&language))
+        .ok_or_else(|| format!("Unsupported language: {language}"))?;
+    let mut updated = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?
+        .clone();
+    updated.language = Some(lang.clone());
+    save_settings_atomic(&app, &updated)?;
+    {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|_| "SettingsState lock poisoned".to_string())?;
+        guard.language = Some(lang.clone());
+    }
+    crate::system_app::refresh_tray_menu(&app, &lang);
+    let _ = app.emit("slate://language-changed", &lang);
+    Ok(lang)
+}
+
+#[tauri::command]
 pub fn update_app_settings(
     app: tauri::AppHandle,
     state: tauri::State<'_, SettingsState>,
     tray_state: tauri::State<'_, crate::system_app::AppTrayState>,
     settings: UpdateAppSettingsInput,
 ) -> Result<AppSettings, String> {
-    let (prev_hidden, prev_hotkey, prev_monitor) = {
+    let (prev_hidden, prev_hotkey, prev_monitor, prev_lang) = {
         let guard = state
             .0
             .lock()
@@ -614,8 +694,11 @@ pub fn update_app_settings(
             guard.hidden_audio_apps.clone(),
             guard.toggle_hotkey.clone(),
             guard.target_monitor.clone(),
+            guard.language.clone(),
         )
     };
+    let prev_effective_lang = normalize_language(prev_lang.as_deref())
+        .unwrap_or_else(|| detect_os_language().to_string());
 
     let mut full = AppSettings {
         launch_at_startup: settings.launch_at_startup,
@@ -625,6 +708,10 @@ pub fn update_app_settings(
         toggle_hotkey: settings.toggle_hotkey,
         minimize_on_game_launch: settings.minimize_on_game_launch,
         hidden_audio_apps: settings.hidden_audio_apps.unwrap_or_else(|| prev_hidden.clone()),
+        language: match settings.language {
+            Some(raw) => normalize_language(Some(&raw)).or(prev_lang),
+            None => prev_lang,
+        },
     };
     normalize_settings(&mut full);
     save_settings_atomic(&app, &full)?;
@@ -636,6 +723,9 @@ pub fn update_app_settings(
     let blacklist_changed = prev_hidden != full.hidden_audio_apps;
     let hotkey_changed = prev_hotkey != full.toggle_hotkey;
     let monitor_changed = prev_monitor != full.target_monitor;
+    let next_effective_lang = normalize_language(full.language.as_deref())
+        .unwrap_or_else(|| detect_os_language().to_string());
+    let lang_changed = prev_effective_lang != next_effective_lang;
 
     {
         let mut guard = state
@@ -647,6 +737,10 @@ pub fn update_app_settings(
 
     if blacklist_changed {
         let _ = app.emit("slate://audio-blacklist-changed", &full.hidden_audio_apps);
+    }
+    if lang_changed {
+        crate::system_app::refresh_tray_menu(&app, &next_effective_lang);
+        let _ = app.emit("slate://language-changed", &next_effective_lang);
     }
     if hotkey_changed {
         sync_main_toggle_shortcut(&app, &full.toggle_hotkey);
@@ -755,8 +849,11 @@ pub fn list_monitors(app: tauri::AppHandle) -> Result<Vec<MonitorInfo>, String> 
             let id = monitor_stable_id(&m);
             let size = m.size();
             let is_primary = primary_id.as_deref() == Some(id.as_str());
+            let raw_name = m.name().map(|s| s.as_str());
             MonitorInfo {
-                name: friendly_monitor_name(m.name().map(|s| s.as_str()), idx),
+                name: friendly_monitor_name(raw_name, idx),
+                index: idx + 1,
+                device_name: short_monitor_device_name(raw_name),
                 resolution: format!("{}×{}", size.width, size.height),
                 width: size.width,
                 height: size.height,
@@ -787,7 +884,7 @@ pub fn close_main_window(
 mod tests {
     use super::{
         friendly_monitor_name, normalize_hidden_audio_key, normalize_hidden_audio_list,
-        parse_toggle_shortcut, AppSettings,
+        normalize_language, normalize_settings, parse_toggle_shortcut, AppSettings,
     };
 
     #[test]
@@ -848,5 +945,29 @@ mod tests {
             "Монитор 1 (DISPLAY1)"
         );
         assert_eq!(friendly_monitor_name(None, 1), "Монитор 2");
+    }
+
+    #[test]
+    fn normalizes_supported_languages() {
+        assert_eq!(normalize_language(Some("en")), Some("en".to_string()));
+        assert_eq!(normalize_language(Some("UK")), Some("uk".to_string()));
+        assert_eq!(normalize_language(Some(" ru ")), Some("ru".to_string()));
+        assert_eq!(normalize_language(Some("")), None);
+        assert_eq!(normalize_language(Some("auto")), None);
+        assert_eq!(normalize_language(Some("de")), None);
+        assert_eq!(normalize_language(None), None);
+    }
+
+    #[test]
+    fn deserializes_language_field_safely() {
+        let missing: AppSettings = serde_json::from_str(r#"{"launch_at_startup":true}"#).unwrap();
+        assert_eq!(missing.language, None);
+
+        let valid: AppSettings = serde_json::from_str(r#"{"language":"uk"}"#).unwrap();
+        assert_eq!(valid.language, Some("uk".to_string()));
+
+        let mut invalid: AppSettings = serde_json::from_str(r#"{"language":"fr"}"#).unwrap();
+        normalize_settings(&mut invalid);
+        assert_eq!(invalid.language, None);
     }
 }

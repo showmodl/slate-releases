@@ -68,19 +68,33 @@ pub fn cleanup_tray(app: &tauri::AppHandle) {
     }
 }
 
-pub fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    if app.tray_by_id(TRAY_ID).is_some() {
-        return Ok(());
-    }
+fn build_tray_menu(
+    app: &tauri::AppHandle,
+    lang: &str,
+) -> Result<Menu<tauri::Wry>, tauri::Error> {
+    let (open_lbl, island_lbl, capture_lbl, quit_lbl) = match lang {
+        "uk" => (
+            "Відкрити Slate",
+            "Динамічний острів",
+            "Швидкий ввід",
+            "Вихід зі Slate",
+        ),
+        "ru" => (
+            "Открыть Slate",
+            "Динамический остров",
+            "Быстрый ввод",
+            "Выход из Slate",
+        ),
+        _ => ("Open Slate", "Dynamic Island", "Quick Capture", "Quit Slate"),
+    };
 
-    let open_item = MenuItem::with_id(app, "open", "Открыть Slate", true, None::<&str>)?;
-    let island_item =
-        MenuItem::with_id(app, "island", "Динамический остров", true, None::<&str>)?;
-    let capture_item = MenuItem::with_id(app, "capture", "Быстрый ввод", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, "open", open_lbl, true, None::<&str>)?;
+    let island_item = MenuItem::with_id(app, "island", island_lbl, true, None::<&str>)?;
+    let capture_item = MenuItem::with_id(app, "capture", capture_lbl, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Выход из Slate", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
 
-    let menu = Menu::with_items(
+    Menu::with_items(
         app,
         &[
             &open_item,
@@ -89,7 +103,27 @@ pub fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Erro
             &separator,
             &quit_item,
         ],
-    )?;
+    )
+}
+
+pub fn refresh_tray_menu(app: &tauri::AppHandle, lang: &str) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app, lang) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+pub fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    if app.tray_by_id(TRAY_ID).is_some() {
+        return Ok(());
+    }
+
+    let lang = app
+        .try_state::<crate::settings::SettingsState>()
+        .map(|s| s.effective_language())
+        .unwrap_or_else(|| crate::settings::detect_os_language().to_string());
+    let menu = build_tray_menu(app, &lang)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Slate")
@@ -240,11 +274,20 @@ pub async fn pick_space_wallpaper(
     space_id: String,
 ) -> Result<Option<String>, String> {
     let safe_id = validate_space_id(&space_id)?.to_string();
+    let lang = app
+        .try_state::<crate::settings::SettingsState>()
+        .map(|s| s.effective_language())
+        .unwrap_or_else(|| crate::settings::detect_os_language().to_string());
+    let (title, filter_label) = match lang.as_str() {
+        "uk" => ("Вибрати шпалери простору", "Зображення"),
+        "ru" => ("Выбрать обои пространства", "Изображения"),
+        _ => ("Choose workspace wallpaper", "Images"),
+    };
 
-    let picked = crate::run_on_sta_thread(|| {
+    let picked = crate::run_on_sta_thread(move || {
         rfd::FileDialog::new()
-            .set_title("Выбрать обои пространства")
-            .add_filter("Images", ALLOWED_EXTS)
+            .set_title(title)
+            .add_filter(filter_label, ALLOWED_EXTS)
             .pick_file()
     })
     .await?;
@@ -571,17 +614,26 @@ mod win_shelf {
         }
     }
 
-    pub fn pick_files_no_dereference() -> Vec<String> {
-        let _com = StaComGuard::init();
+    fn file_filter_labels(lang: &str) -> (&'static str, &'static str) {
+        match lang {
+            "en" => ("All files & shortcuts", "Programs & shortcuts"),
+            "uk" => ("Усі файли та ярлики", "Програми та ярлики"),
+            _ => ("Все файлы и ярлыки", "Программы и ярлыки"),
+        }
+    }
 
-        if let Some(paths) = try_native_open_dialog() {
+    pub fn pick_files_no_dereference(lang: &str) -> Vec<String> {
+        let _com = StaComGuard::init();
+        let (all_label, prog_label) = file_filter_labels(lang);
+
+        if let Some(paths) = try_native_open_dialog(all_label, prog_label) {
             return paths;
         }
 
         rfd::FileDialog::new()
-            .add_filter("Все файлы и ярлыки", &["*"])
+            .add_filter(all_label, &["*"])
             .add_filter(
-                "Программы и ярлыки",
+                prog_label,
                 &["exe", "lnk", "url", "bat", "cmd", "appref-ms"],
             )
             .pick_files()
@@ -591,7 +643,7 @@ mod win_shelf {
             .collect()
     }
 
-    fn try_native_open_dialog() -> Option<Vec<String>> {
+    fn try_native_open_dialog(all_label: &str, prog_label: &str) -> Option<Vec<String>> {
         unsafe {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -603,9 +655,9 @@ mod win_shelf {
                 )
                 .ok()?;
 
-            let n1 = to_wide_null("Все файлы и ярлыки");
+            let n1 = to_wide_null(all_label);
             let s1 = to_wide_null("*.*");
-            let n2 = to_wide_null("Программы и ярлыки");
+            let n2 = to_wide_null(prog_label);
             let s2 = to_wide_null("*.exe;*.lnk;*.url;*.bat;*.cmd;*.appref-ms");
             let specs = [
                 COMDLG_FILTERSPEC {
@@ -824,9 +876,14 @@ mod win_shelf {
 
 #[cfg(not(windows))]
 mod win_shelf {
-    pub fn pick_files_no_dereference() -> Vec<String> {
+    pub fn pick_files_no_dereference(lang: &str) -> Vec<String> {
+        let all_label = match lang {
+            "en" => "All files & shortcuts",
+            "uk" => "Усі файли та ярлики",
+            _ => "Все файлы и ярлыки",
+        };
         rfd::FileDialog::new()
-            .add_filter("All Files", &["*"])
+            .add_filter(all_label, &["*"])
             .pick_files()
             .unwrap_or_default()
             .into_iter()
@@ -843,8 +900,8 @@ mod win_shelf {
     }
 }
 
-pub fn pick_files_no_dereference() -> Vec<String> {
-    win_shelf::pick_files_no_dereference()
+pub fn pick_files_no_dereference(lang: &str) -> Vec<String> {
+    win_shelf::pick_files_no_dereference(lang)
 }
 
 pub fn extract_path_icon_data_url(path: &str) -> Option<String> {

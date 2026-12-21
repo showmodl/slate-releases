@@ -1,3 +1,5 @@
+import { getLang, t, onLanguageChange, getAllTranslations } from './i18n.js';
+
 const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
 
 const shelfRegistry = new Map();
@@ -25,33 +27,40 @@ const STRIP_DISPLAY_EXTS = new Set(['lnk', 'url', 'exe']);
 const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
 
 const POMO_MODES = [
-  { id: 'focus', label: 'Фокус', key: 'focusMin', min: 1, max: 180, def: 25 },
-  { id: 'short', label: 'Перерыв', key: 'shortMin', min: 1, max: 60, def: 5 },
-  { id: 'long', label: 'Длинный', key: 'longMin', min: 1, max: 90, def: 15 }
+  { id: 'focus', labelKey: 'pomodoro.modeFocus', key: 'focusMin', min: 1, max: 180, def: 25 },
+  { id: 'short', labelKey: 'pomodoro.modeShort', key: 'shortMin', min: 1, max: 60, def: 5 },
+  { id: 'long', labelKey: 'pomodoro.modeLong', key: 'longMin', min: 1, max: 90, def: 15 }
 ];
 const POMO_MODE_MAP = new Map(POMO_MODES.map((m) => [m.id, m]));
 
 const NOISE_OPTIONS = [
-  { value: 'off', label: 'Шум: Выкл' },
-  { value: 'brown', label: 'Коричневый шум' },
-  { value: 'pink', label: 'Розовый шум' },
-  { value: 'rain', label: 'Дождь' }
+  { value: 'off', labelKey: 'pomodoro.noiseOff' },
+  { value: 'brown', labelKey: 'pomodoro.noiseBrown' },
+  { value: 'pink', labelKey: 'pomodoro.noisePink' },
+  { value: 'rain', labelKey: 'pomodoro.noiseRain' }
 ];
 const VALID_NOISE = new Set(NOISE_OPTIONS.map((o) => o.value));
 
 export const DEADLINE_THRESHOLD_DEFS = [
-  { min: 10080, label: '7 дн' },
-  { min: 4320, label: '3 дн' },
-  { min: 1440, label: '1 дн' },
-  { min: 720, label: '12 ч' },
-  { min: 360, label: '6 ч' },
-  { min: 180, label: '3 ч' },
-  { min: 120, label: '2 ч' },
-  { min: 60, label: '1 ч' },
-  { min: 30, label: '30 мин' }
+  { min: 10080, labelKey: 'deadlines.thresh7d' },
+  { min: 4320, labelKey: 'deadlines.thresh3d' },
+  { min: 1440, labelKey: 'deadlines.thresh1d' },
+  { min: 720, labelKey: 'deadlines.thresh12h' },
+  { min: 360, labelKey: 'deadlines.thresh6h' },
+  { min: 180, labelKey: 'deadlines.thresh3h' },
+  { min: 120, labelKey: 'deadlines.thresh2h' },
+  { min: 60, labelKey: 'deadlines.thresh1h' },
+  { min: 30, labelKey: 'deadlines.thresh30m' }
 ];
 const VALID_DEADLINE_THRESHOLDS = new Set(DEADLINE_THRESHOLD_DEFS.map((d) => d.min));
 const DEFAULT_DEADLINE_THRESHOLDS = DEADLINE_THRESHOLD_DEFS.map((d) => d.min);
+
+function formatCategoryName(cat) {
+  if (cat?.id === 'cat-default' && getAllTranslations('shelf.defaultCategory').includes(cat.name)) {
+    return t('shelf.defaultCategory');
+  }
+  return cat?.name || '';
+}
 
 function cleanPathString(raw) {
   return String(raw ?? '').trim().replace(/^"+|"+$/g, '').trim();
@@ -158,7 +167,7 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
             return { id, name };
           })
           .filter(Boolean)
-      : [{ id: 'cat-default', name: 'Основное' }];
+      : [{ id: 'cat-default', name: t('shelf.defaultCategory') }];
 
     const seenCatIds = new Set();
     const categories = [];
@@ -406,7 +415,7 @@ function bindGlobalShelfDragDrop() {
 export function renderShelfBody(bodyEl, widget, _state, helpers) {
   bindGlobalShelfDragDrop();
   if (!Array.isArray(widget.data.categories)) {
-    widget.data.categories = [{ id: 'cat-default', name: 'Основное' }];
+    widget.data.categories = [{ id: 'cat-default', name: t('shelf.defaultCategory') }];
   }
   if (!widget.data.activeCategoryId) {
     widget.data.activeCategoryId = 'all';
@@ -420,20 +429,20 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   const pickFileBtn = document.createElement('button');
   pickFileBtn.type = 'button';
   pickFileBtn.className = 'shelf-action-btn';
-  pickFileBtn.title = 'Выбрать файлы и ярлыки с ПК';
-  pickFileBtn.textContent = '+ Файл';
+  pickFileBtn.title = t('shelf.addFileTitle');
+  pickFileBtn.textContent = t('shelf.addFile');
 
   const pickFolderBtn = document.createElement('button');
   pickFolderBtn.type = 'button';
   pickFolderBtn.className = 'shelf-action-btn';
-  pickFolderBtn.title = 'Выбрать папку с ПК';
-  pickFolderBtn.textContent = '+ Папка';
+  pickFolderBtn.title = t('shelf.addFolderTitle');
+  pickFolderBtn.textContent = t('shelf.addFolder');
 
   const toggleLinkBtn = document.createElement('button');
   toggleLinkBtn.type = 'button';
   toggleLinkBtn.className = 'shelf-action-btn';
-  toggleLinkBtn.title = 'Добавить веб-ссылку или путь вручную';
-  toggleLinkBtn.textContent = '+ Ссылка';
+  toggleLinkBtn.title = t('shelf.addLinkTitle');
+  toggleLinkBtn.textContent = t('shelf.addLink');
 
   toolbarEl.append(pickFileBtn, pickFolderBtn, toggleLinkBtn);
 
@@ -444,7 +453,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   const titleInput = document.createElement('input');
   titleInput.type = 'text';
   titleInput.className = 'shelf-link-input';
-  titleInput.placeholder = 'Название (необязательно)';
+  titleInput.placeholder = t('shelf.nameOptionalPlaceholder');
   titleInput.maxLength = 64;
 
   const urlRow = document.createElement('div');
@@ -453,12 +462,12 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   const targetInput = document.createElement('input');
   targetInput.type = 'text';
   targetInput.className = 'shelf-link-input';
-  targetInput.placeholder = 'URL (github.com) или путь';
+  targetInput.placeholder = t('shelf.targetPlaceholder');
 
   const submitBtn = document.createElement('button');
   submitBtn.type = 'submit';
   submitBtn.className = 'shelf-link-submit';
-  submitBtn.textContent = 'Ок';
+  submitBtn.textContent = t('common.ok');
 
   urlRow.append(targetInput, submitBtn);
   linkForm.append(titleInput, urlRow);
@@ -478,7 +487,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
   const emptyEl = document.createElement('div');
   emptyEl.className = 'shelf-empty-hint';
-  emptyEl.textContent = 'Перетащите ярлыки, файлы или папки сюда';
+  emptyEl.textContent = t('shelf.emptyAll');
 
   dropzoneEl.append(listEl, emptyEl);
   bodyEl.append(toolbarEl, linkForm, tabsBarEl, dropzoneEl);
@@ -521,12 +530,12 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
     const popTitle = document.createElement('div');
     popTitle.className = 'shelf-edit-title';
-    popTitle.textContent = 'Свойства элемента';
+    popTitle.textContent = t('shelf.itemPropsTitle');
 
     const nameField = document.createElement('label');
     nameField.className = 'shelf-edit-field';
     const nameLbl = document.createElement('span');
-    nameLbl.textContent = 'Своё название';
+    nameLbl.textContent = t('shelf.customNameLabel');
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
     nameInput.className = 'shelf-link-input';
@@ -538,18 +547,18 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     const catField = document.createElement('label');
     catField.className = 'shelf-edit-field';
     const catLbl = document.createElement('span');
-    catLbl.textContent = 'Категория';
+    catLbl.textContent = t('shelf.categoryLabel');
     const catSelect = document.createElement('select');
     catSelect.className = 'shelf-edit-select';
 
     const noneOpt = document.createElement('option');
     noneOpt.value = '';
-    noneOpt.textContent = 'Без категории (только «Все»)';
+    noneOpt.textContent = t('shelf.noCategoryOption');
     catSelect.appendChild(noneOpt);
     for (const cat of widget.data.categories) {
       const opt = document.createElement('option');
       opt.value = cat.id;
-      opt.textContent = cat.name;
+      opt.textContent = formatCategoryName(cat);
       catSelect.appendChild(opt);
     }
     catSelect.value = item.categoryId || '';
@@ -575,12 +584,12 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     const saveBtn = document.createElement('button');
     saveBtn.type = 'submit';
     saveBtn.className = 'shelf-link-submit';
-    saveBtn.textContent = 'Сохранить';
+    saveBtn.textContent = t('common.save');
 
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'shelf-action-btn';
-    cancelBtn.textContent = 'Отмена';
+    cancelBtn.textContent = t('common.cancel');
 
     actions.append(saveBtn);
 
@@ -588,8 +597,8 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       const resetBtn = document.createElement('button');
       resetBtn.type = 'button';
       resetBtn.className = 'shelf-action-btn';
-      resetBtn.textContent = 'Сбросить';
-      resetBtn.title = 'Вернуть исходное название';
+      resetBtn.textContent = t('common.reset');
+      resetBtn.title = t('shelf.resetNameTitle');
       resetBtn.addEventListener('click', () => {
         item.customName = '';
         helpers.save();
@@ -678,13 +687,13 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       menu.appendChild(btn);
     };
 
-    addMenuItem('✎ Переименовать / Категория…', () => {
+    addMenuItem(t('shelf.ctxRenameCategory'), () => {
       const rect = anchorEl.getBoundingClientRect();
       openItemEditPopover(item, rect);
     });
 
     if (item.customName) {
-      addMenuItem('↺ Сбросить название', () => {
+      addMenuItem(t('shelf.ctxResetName'), () => {
         item.customName = '';
         helpers.save();
         renderList();
@@ -692,7 +701,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     }
 
     if (!isHttpUrl(item.path)) {
-      addMenuItem('📂 Открыть папку файла', () => {
+      addMenuItem(t('shelf.ctxRevealFolder'), () => {
         helpers.invoke('reveal_local_path', { path: item.path }).catch((err) => {
           console.warn('Slate: не удалось показать путь:', err);
         });
@@ -700,7 +709,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     }
 
     addMenuItem(
-      '× Удалить с Полки',
+      t('shelf.ctxRemoveFromShelf'),
       () => {
         widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
         helpers.save();
@@ -781,8 +790,8 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     const allTab = document.createElement('button');
     allTab.type = 'button';
     allTab.className = `shelf-tab${activeCat === 'all' ? ' is-active' : ''}`;
-    allTab.textContent = `Все (${widget.data.items.length})`;
-    allTab.title = 'Все элементы Полки (перетащите сюда, чтобы убрать из категории)';
+    allTab.textContent = t('shelf.allTab', { count: widget.data.items.length });
+    allTab.title = t('shelf.allTabTitle');
     allTab.addEventListener('click', () => {
       widget.data.activeCategoryId = 'all';
       helpers.save();
@@ -829,14 +838,15 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
         continue;
       }
 
+      const catDisplayName = formatCategoryName(cat);
       const isAct = activeCat === cat.id;
       const tabEl = document.createElement('div');
       tabEl.className = `shelf-tab${isAct ? ' is-active' : ''}`;
-      tabEl.title = `${cat.name} (двойной клик для переименования)`;
+      tabEl.title = t('shelf.catTabTitle', { name: catDisplayName });
 
       const nameSpan = document.createElement('span');
       nameSpan.className = 'shelf-tab-label';
-      nameSpan.textContent = cat.name;
+      nameSpan.textContent = catDisplayName;
       tabEl.appendChild(nameSpan);
 
       if (isAct) {
@@ -844,7 +854,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
         editBtn.type = 'button';
         editBtn.className = 'shelf-tab-edit';
         editBtn.textContent = '✎';
-        editBtn.title = 'Переименовать категорию';
+        editBtn.title = t('shelf.renameCatTitle');
         editBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           startInlineCategoryRename(cat.id);
@@ -856,7 +866,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       closeBtn.type = 'button';
       closeBtn.className = 'shelf-tab-close';
       closeBtn.textContent = '×';
-      closeBtn.title = 'Удалить вкладку (элементы останутся во вкладке «Все»)';
+      closeBtn.title = t('shelf.deleteCatTitle');
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         widget.data.categories = widget.data.categories.filter((c) => c.id !== cat.id);
@@ -892,7 +902,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       const input = document.createElement('input');
       input.type = 'text';
       input.className = 'shelf-tab-input';
-      input.placeholder = 'Категория...';
+      input.placeholder = t('shelf.catPlaceholder');
       input.maxLength = 32;
       let done = false;
       const finishCreate = (commit) => {
@@ -927,7 +937,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       addTabBtn.type = 'button';
       addTabBtn.className = 'shelf-tab-add';
       addTabBtn.textContent = '+';
-      addTabBtn.title = 'Создать категорию';
+      addTabBtn.title = t('shelf.createCatTitle');
       addTabBtn.addEventListener('click', startInlineCategoryCreate);
       tabsBarEl.appendChild(addTabBtn);
     }
@@ -966,9 +976,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     emptyEl.hidden = !isEmpty;
     emptyEl.style.display = isEmpty ? 'flex' : 'none';
     emptyEl.textContent =
-      activeCat === 'all'
-        ? 'Перетащите ярлыки, файлы или папки сюда'
-        : 'В этой категории пока пусто — перетащите файлы или карточки на вкладку';
+      activeCat === 'all' ? t('shelf.emptyAll') : t('shelf.emptyCategory');
 
     if (isEmpty) return;
 
@@ -1002,7 +1010,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       const newWinBtn = document.createElement('button');
       newWinBtn.type = 'button';
       newWinBtn.className = 'shelf-item-btn is-new';
-      newWinBtn.title = 'Открыть в новом окне';
+      newWinBtn.title = t('shelf.openNewWindowTitle');
       newWinBtn.textContent = '+';
       newWinBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -1014,7 +1022,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'shelf-item-btn is-edit';
-      editBtn.title = 'Переименовать / категория';
+      editBtn.title = t('shelf.renameOrCatTitle');
       editBtn.textContent = '✎';
       editBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -1026,7 +1034,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'shelf-item-btn is-del';
-      delBtn.title = 'Убрать с полки';
+      delBtn.title = t('shelf.removeFromShelfTitle');
       delBtn.textContent = '×';
       delBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -1222,11 +1230,28 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     }
   });
 
+  const refreshLang = () => {
+    pickFileBtn.title = t('shelf.addFileTitle');
+    pickFileBtn.textContent = t('shelf.addFile');
+    pickFolderBtn.title = t('shelf.addFolderTitle');
+    pickFolderBtn.textContent = t('shelf.addFolder');
+    toggleLinkBtn.title = t('shelf.addLinkTitle');
+    toggleLinkBtn.textContent = t('shelf.addLink');
+    titleInput.placeholder = t('shelf.nameOptionalPlaceholder');
+    targetInput.placeholder = t('shelf.targetPlaceholder');
+    submitBtn.textContent = t('common.ok');
+    if (!tabsBarEl.querySelector('input')) {
+      renderTabs();
+    }
+    renderList();
+  };
+
   shelfRegistry.set(widget.id, {
     widget,
     cardEl,
     dropzoneEl,
-    addPaths: (paths) => addLocalPaths(paths)
+    addPaths: (paths) => addLocalPaths(paths),
+    refreshLang
   });
   renderTabs();
   renderList();
@@ -1466,19 +1491,19 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pomo-mode-btn';
-    btn.textContent = modeDef.label;
+    btn.textContent = t(modeDef.labelKey);
     modeBtns.set(modeDef.id, btn);
     modesRow.appendChild(btn);
   }
 
   const minWrap = document.createElement('label');
   minWrap.className = 'pomo-min-wrap';
-  minWrap.title = 'Длительность активного режима (мин)';
+  minWrap.title = t('pomodoro.durationTitle');
   const minInput = document.createElement('input');
   minInput.type = 'number';
   minInput.className = 'pomo-min-input';
   const minUnit = document.createElement('span');
-  minUnit.textContent = 'м';
+  minUnit.textContent = t('pomodoro.minShort');
   minWrap.append(minInput, minUnit);
   modesRow.appendChild(minWrap);
 
@@ -1507,7 +1532,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
   resetBtn.className = 'pomo-btn';
-  resetBtn.textContent = 'Сброс';
+  resetBtn.textContent = t('pomodoro.resetBtn');
 
   controlsEl.append(startBtn, resetBtn);
   centerEl.append(clockEl, metaEl, progressBar, controlsEl);
@@ -1523,7 +1548,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   for (const optDef of NOISE_OPTIONS) {
     const opt = document.createElement('option');
     opt.value = optDef.value;
-    opt.textContent = optDef.label;
+    opt.textContent = t(optDef.labelKey);
     noiseSelect.appendChild(opt);
   }
   noiseSelect.value = widget.data.noiseType;
@@ -1534,7 +1559,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   volInput.min = '0';
   volInput.max = '1';
   volInput.step = '0.02';
-  volInput.title = 'Громкость шума';
+  volInput.title = t('pomodoro.noiseVolumeTitle');
   volInput.value = String(widget.data.volume);
 
   noiseRow.append(noiseSelect, volInput);
@@ -1545,7 +1570,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   onlyFocusCb.type = 'checkbox';
   onlyFocusCb.checked = Boolean(widget.data.noiseOnlyInFocus);
   const onlyFocusText = document.createElement('span');
-  onlyFocusText.textContent = 'Только в фокусе';
+  onlyFocusText.textContent = t('pomodoro.onlyInFocus');
   onlyFocusLabel.append(onlyFocusCb, onlyFocusText);
 
   noiseBox.append(noiseRow, onlyFocusLabel);
@@ -1561,11 +1586,28 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     minInput.value = String(widget.data[activeDef.key]);
 
     clockEl.textContent = formatSeconds(ctrl.remainingSec);
-    metaEl.textContent = `Сессий: ${widget.data.completedSessions}`;
+    metaEl.textContent = t('pomodoro.sessionsCount', { count: widget.data.completedSessions });
     const doneRatio =
       ctrl.totalSec > 0 ? clamp((ctrl.totalSec - ctrl.remainingSec) / ctrl.totalSec, 0, 1) : 0;
     progressFill.style.width = `${Math.round(doneRatio * 100)}%`;
-    startBtn.textContent = ctrl.running ? 'Пауза' : 'Старт';
+    startBtn.textContent = ctrl.running ? t('pomodoro.pauseBtn') : t('pomodoro.startBtn');
+  };
+
+  ctrl.refreshLang = () => {
+    for (const modeDef of POMO_MODES) {
+      const btn = modeBtns.get(modeDef.id);
+      if (btn) btn.textContent = t(modeDef.labelKey);
+    }
+    minWrap.title = t('pomodoro.durationTitle');
+    minUnit.textContent = t('pomodoro.minShort');
+    resetBtn.textContent = t('pomodoro.resetBtn');
+    Array.from(noiseSelect.options).forEach((opt) => {
+      const def = NOISE_OPTIONS.find((o) => o.value === opt.value);
+      if (def) opt.textContent = t(def.labelKey);
+    });
+    volInput.title = t('pomodoro.noiseVolumeTitle');
+    onlyFocusText.textContent = t('pomodoro.onlyInFocus');
+    syncUi();
   };
 
   const stopInterval = () => {
@@ -1794,6 +1836,55 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
   bodyEl.appendChild(wrap);
 
   let inFlight = false;
+  let lastStats = null;
+  const renderStats = (stats) => {
+    if (!stats || typeof stats !== 'object' || !bodyEl.isConnected) return;
+    lastStats = stats;
+
+    const cpuPct = Math.round(clamp(Number(stats.cpuUsage) || 0, 0, 100));
+    cpu.val.textContent = `${cpuPct}%`;
+    cpu.fill.style.width = `${cpuPct}%`;
+    setTempBadge(cpu.temp, stats.cpuTemp);
+
+    const ramUsed = Number(stats.ramUsedGb) || 0;
+    const ramTotal = Number(stats.ramTotalGb) || 0;
+    const ramPct = Math.round(clamp(Number(stats.ramPercent) || 0, 0, 100));
+    ram.val.textContent = t('monitor.ramFormat', {
+      used: ramUsed.toFixed(1),
+      total: ramTotal.toFixed(1),
+      percent: ramPct
+    });
+    ram.fill.style.width = `${ramPct}%`;
+
+    const hasGpu = Boolean(stats.gpuName) || typeof stats.gpuUsage === 'number';
+    gpuSection.hidden = !hasGpu;
+    if (hasGpu) {
+      const shortName = formatShortGpuName(stats.gpuName);
+      gpu.label.textContent = shortName || 'GPU';
+      gpu.label.title = stats.gpuName || 'GPU';
+
+      if (typeof stats.gpuUsage === 'number') {
+        const gPct = Math.round(clamp(stats.gpuUsage, 0, 100));
+        gpu.val.textContent = `${gPct}%`;
+        gpu.fill.style.width = `${gPct}%`;
+      } else {
+        gpu.val.textContent = '—';
+        gpu.fill.style.width = '0%';
+      }
+      setTempBadge(gpu.temp, stats.gpuTemp);
+
+      const hasVram = typeof stats.vramUsedGb === 'number' && typeof stats.vramTotalGb === 'number' && stats.vramTotalGb > 0;
+      vram.row.hidden = !hasVram;
+      if (hasVram) {
+        const vPct = Math.round(clamp((stats.vramUsedGb / stats.vramTotalGb) * 100, 0, 100));
+        vram.val.textContent = t('monitor.vramFormat', {
+          used: stats.vramUsedGb.toFixed(1),
+          total: stats.vramTotalGb.toFixed(1)
+        });
+        vram.fill.style.width = `${vPct}%`;
+      }
+    }
+  };
   const pollStats = async () => {
     if (inFlight || !bodyEl.isConnected) return;
     if (document.visibilityState !== 'visible' || document.body.classList.contains('slate-sleeping')) return;
@@ -1803,44 +1894,7 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
     inFlight = true;
     try {
       const stats = await helpers.invoke('get_system_stats');
-      if (!stats || typeof stats !== 'object' || !bodyEl.isConnected) return;
-
-      const cpuPct = Math.round(clamp(Number(stats.cpuUsage) || 0, 0, 100));
-      cpu.val.textContent = `${cpuPct}%`;
-      cpu.fill.style.width = `${cpuPct}%`;
-      setTempBadge(cpu.temp, stats.cpuTemp);
-
-      const ramUsed = Number(stats.ramUsedGb) || 0;
-      const ramTotal = Number(stats.ramTotalGb) || 0;
-      const ramPct = Math.round(clamp(Number(stats.ramPercent) || 0, 0, 100));
-      ram.val.textContent = `${ramUsed.toFixed(1)} / ${ramTotal.toFixed(1)} ГБ (${ramPct}%)`;
-      ram.fill.style.width = `${ramPct}%`;
-
-      const hasGpu = Boolean(stats.gpuName) || typeof stats.gpuUsage === 'number';
-      gpuSection.hidden = !hasGpu;
-      if (hasGpu) {
-        const shortName = formatShortGpuName(stats.gpuName);
-        gpu.label.textContent = shortName || 'GPU';
-        gpu.label.title = stats.gpuName || 'GPU';
-
-        if (typeof stats.gpuUsage === 'number') {
-          const gPct = Math.round(clamp(stats.gpuUsage, 0, 100));
-          gpu.val.textContent = `${gPct}%`;
-          gpu.fill.style.width = `${gPct}%`;
-        } else {
-          gpu.val.textContent = '—';
-          gpu.fill.style.width = '0%';
-        }
-        setTempBadge(gpu.temp, stats.gpuTemp);
-
-        const hasVram = typeof stats.vramUsedGb === 'number' && typeof stats.vramTotalGb === 'number' && stats.vramTotalGb > 0;
-        vram.row.hidden = !hasVram;
-        if (hasVram) {
-          const vPct = Math.round(clamp((stats.vramUsedGb / stats.vramTotalGb) * 100, 0, 100));
-          vram.val.textContent = `${stats.vramUsedGb.toFixed(1)} / ${stats.vramTotalGb.toFixed(1)} ГБ`;
-          vram.fill.style.width = `${vPct}%`;
-        }
-      }
+      renderStats(stats);
     } catch {
       // ignore transient IPC error
     } finally {
@@ -1877,7 +1931,10 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
   document.addEventListener('visibilitychange', onWake);
   window.addEventListener('slate:sleep-changed', onSleepChanged);
 
-  monitorControllers.set(widget.id, { stopPoll, onWake, onSleepChanged });
+  const refreshLang = () => {
+    if (lastStats) renderStats(lastStats);
+  };
+  monitorControllers.set(widget.id, { stopPoll, onWake, onSleepChanged, refreshLang });
   startPoll();
   pollStats();
 }
@@ -1887,7 +1944,7 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
  * ========================================================================== */
 
 export function formatDeadlineCountdown(msLeft) {
-  if (!Number.isFinite(msLeft) || msLeft <= 0) return 'Срок вышел';
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return t('deadlines.expired');
   const totalSec = Math.floor(msLeft / 1000);
   const days = Math.floor(totalSec / 86400);
   const hours = Math.floor((totalSec % 86400) / 3600);
@@ -1895,8 +1952,8 @@ export function formatDeadlineCountdown(msLeft) {
   const secs = totalSec % 60;
   const p = (n) => String(n).padStart(2, '0');
 
-  if (days >= 3) return `${days}д ${hours}ч`;
-  if (days >= 1) return `${days}д ${p(hours)}ч ${p(mins)}м`;
+  if (days >= 3) return t('deadlines.fmtDaysHours', { days, hours });
+  if (days >= 1) return t('deadlines.fmtDaysHoursMins', { days, hours: p(hours), mins: p(mins) });
   return `${p(hours)}:${p(mins)}:${p(secs)}`;
 }
 
@@ -1946,13 +2003,13 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const addToggleBtn = document.createElement('button');
   addToggleBtn.type = 'button';
   addToggleBtn.className = 'shelf-action-btn deadlines-add-btn';
-  addToggleBtn.textContent = '+ Добавить';
+  addToggleBtn.textContent = t('deadlines.addBtn');
 
   const notifBtn = document.createElement('button');
   notifBtn.type = 'button';
   notifBtn.className = 'shelf-action-btn deadlines-notif-btn';
-  notifBtn.textContent = '🔔 Уведомления';
-  notifBtn.title = 'Настроить интервалы боковых напоминаний';
+  notifBtn.textContent = t('deadlines.notificationsBtn');
+  notifBtn.title = t('deadlines.notificationsTitle');
 
   toolbar.append(addToggleBtn, notifBtn);
 
@@ -1967,7 +2024,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   masterCheck.type = 'checkbox';
   masterCheck.checked = Boolean(widget.data.defaultNotify);
   const masterSpan = document.createElement('span');
-  masterSpan.textContent = 'Боковые уведомления для новых дедлайнов';
+  masterSpan.textContent = t('deadlines.sideNotifMaster');
   masterLabel.append(masterCheck, masterSpan);
 
   const pillsGrid = document.createElement('div');
@@ -1986,7 +2043,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     const pill = document.createElement('button');
     pill.type = 'button';
     pill.className = 'deadline-threshold-pill';
-    pill.textContent = def.label;
+    pill.textContent = t(def.labelKey);
     pill.addEventListener('click', () => {
       const set = new Set(widget.data.defaultThresholds || []);
       if (set.has(def.min)) set.delete(def.min);
@@ -2013,12 +2070,12 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const testToastBtn = document.createElement('button');
   testToastBtn.type = 'button';
   testToastBtn.className = 'shelf-action-btn';
-  testToastBtn.textContent = 'Тест уведомления';
+  testToastBtn.textContent = t('deadlines.testToastBtn');
   testToastBtn.addEventListener('click', () => {
     helpers
       .invoke('show_deadline_toast', {
-        title: 'Тестовый дедлайн Slate',
-        subtitle: 'Осталось: 2ч 15м',
+        title: t('deadlines.testToastTitle'),
+        subtitle: t('deadlines.testToastSubtitle'),
         urgency: 'warn'
       })
       .catch(() => {});
@@ -2039,7 +2096,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const titleInput = document.createElement('input');
   titleInput.type = 'text';
   titleInput.className = 'todo-input';
-  titleInput.placeholder = 'Название события или сдачи...';
+  titleInput.placeholder = t('deadlines.eventTitlePlaceholder');
   titleInput.maxLength = 90;
 
   const dtRow = document.createElement('div');
@@ -2054,7 +2111,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const itemNotifyCheck = document.createElement('input');
   itemNotifyCheck.type = 'checkbox';
   const itemNotifyText = document.createElement('span');
-  itemNotifyText.textContent = 'Напоминать';
+  itemNotifyText.textContent = t('deadlines.remindCheck');
   itemNotifyLabel.append(itemNotifyCheck, itemNotifyText);
 
   dtRow.append(dateInput, itemNotifyLabel);
@@ -2064,12 +2121,12 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const saveBtn = document.createElement('button');
   saveBtn.type = 'submit';
   saveBtn.className = 'shelf-action-btn deadlines-save-btn';
-  saveBtn.textContent = 'Сохранить';
+  saveBtn.textContent = t('common.save');
 
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
   cancelBtn.className = 'shelf-action-btn';
-  cancelBtn.textContent = 'Отмена';
+  cancelBtn.textContent = t('common.cancel');
 
   formBtns.append(saveBtn, cancelBtn);
   formEl.append(titleInput, dtRow, formBtns);
@@ -2122,7 +2179,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       const urgency = getDeadlineUrgency(item, now);
       ref.row.classList.remove('is-calm', 'is-warn', 'is-critical', 'is-expired', 'is-done');
       ref.row.classList.add(`is-${urgency}`);
-      ref.countdown.textContent = item.done ? 'Готово' : formatDeadlineCountdown(msLeft);
+      ref.countdown.textContent = item.done ? t('deadlines.doneStatus') : formatDeadlineCountdown(msLeft);
     });
   };
 
@@ -2138,7 +2195,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     if (sorted.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'shelf-empty';
-      empty.textContent = 'Нет дедлайнов — нажмите «+ Добавить», чтобы начать отсчёт';
+      empty.textContent = t('deadlines.emptyList');
       listEl.appendChild(empty);
       return;
     }
@@ -2152,7 +2209,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       doneCheck.type = 'checkbox';
       doneCheck.className = 'deadline-done-check';
       doneCheck.checked = Boolean(item.done);
-      doneCheck.title = 'Отметить выполненным';
+      doneCheck.title = t('deadlines.markDoneTitle');
       doneCheck.addEventListener('change', () => {
         item.done = doneCheck.checked;
         helpers.save();
@@ -2169,7 +2226,8 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       const metaEl = document.createElement('div');
       metaEl.className = 'deadline-meta';
       const dt = new Date(item.targetIso);
-      metaEl.textContent = dt.toLocaleString('ru-RU', {
+      const localeTag = getLang() === 'uk' ? 'uk-UA' : getLang() === 'ru' ? 'ru-RU' : 'en-US';
+      metaEl.textContent = dt.toLocaleString(localeTag, {
         day: '2-digit',
         month: '2-digit',
         hour: '2-digit',
@@ -2181,7 +2239,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       const countdown = document.createElement('span');
       countdown.className = 'deadline-countdown';
       countdown.textContent = item.done
-        ? 'Готово'
+        ? t('deadlines.doneStatus')
         : formatDeadlineCountdown(Date.parse(item.targetIso) - now);
 
       const actions = document.createElement('div');
@@ -2191,7 +2249,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       bellBtn.type = 'button';
       bellBtn.className = 'shelf-row-btn';
       bellBtn.textContent = item.notifyEnabled ? '🔔' : '🔕';
-      bellBtn.title = item.notifyEnabled ? 'Уведомления включены' : 'Уведомления выключены';
+      bellBtn.title = item.notifyEnabled ? t('deadlines.notifOnTitle') : t('deadlines.notifOffTitle');
       bellBtn.addEventListener('click', () => {
         item.notifyEnabled = !item.notifyEnabled;
         helpers.save();
@@ -2202,14 +2260,14 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       editBtn.type = 'button';
       editBtn.className = 'shelf-row-btn';
       editBtn.textContent = '✎';
-      editBtn.title = 'Редактировать';
+      editBtn.title = t('deadlines.editTitle');
       editBtn.addEventListener('click', () => openFormFor(item));
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'shelf-row-btn shelf-row-del';
       delBtn.textContent = '✕';
-      delBtn.title = 'Удалить';
+      delBtn.title = t('deadlines.deleteTitle');
       delBtn.addEventListener('click', () => {
         widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
         helpers.save();
@@ -2288,13 +2346,37 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       startTick();
     }
   };
+  const refreshLang = () => {
+    addToggleBtn.textContent = t('deadlines.addBtn');
+    notifBtn.textContent = t('deadlines.notificationsBtn');
+    notifBtn.title = t('deadlines.notificationsTitle');
+    masterSpan.textContent = t('deadlines.sideNotifMaster');
+    DEADLINE_THRESHOLD_DEFS.forEach((def) => {
+      const pill = pillMap.get(def.min);
+      if (pill) pill.textContent = t(def.labelKey);
+    });
+    testToastBtn.textContent = t('deadlines.testToastBtn');
+    titleInput.placeholder = t('deadlines.eventTitlePlaceholder');
+    itemNotifyText.textContent = t('deadlines.remindCheck');
+    saveBtn.textContent = t('common.save');
+    cancelBtn.textContent = t('common.cancel');
+    renderList();
+  };
+
   window.addEventListener('slate:sleep-changed', onSleepChanged);
   startTick();
-  deadlineControllers.set(widget.id, { stopTick, onFired, onSleepChanged });
+  deadlineControllers.set(widget.id, { stopTick, onFired, onSleepChanged, refreshLang });
 
   syncNotifUi();
   renderList();
 }
+
+onLanguageChange(() => {
+  shelfRegistry.forEach((entry) => entry.refreshLang?.());
+  pomoControllers.forEach((ctrl) => ctrl.refreshLang?.());
+  monitorControllers.forEach((mon) => mon.refreshLang?.());
+  deadlineControllers.forEach((dl) => dl.refreshLang?.());
+});
 
 export function cleanupWidgetResources(widgetId) {
   if (!widgetId) return;

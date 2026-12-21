@@ -1,16 +1,16 @@
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use nvml_wrapper::Nvml;
 use serde::Serialize;
-use std::sync::Mutex;
-use sysinfo::{Components, System};
+use std::sync::{Arc, Mutex, OnceLock};
+use sysinfo::System;
 
-pub struct MonitorState {
+struct MonitorInner {
     sys: Mutex<System>,
     nvml: Mutex<Option<Nvml>>,
 }
 
-impl MonitorState {
-    pub fn new() -> Self {
+impl MonitorInner {
+    fn init() -> Self {
         let mut sys = System::new();
         sys.refresh_cpu_usage();
         sys.refresh_memory();
@@ -21,7 +21,7 @@ impl MonitorState {
         }
     }
 
-    pub fn collect(&self) -> Result<SystemStats, String> {
+    fn collect(&self) -> Result<SystemStats, String> {
         let (cpu_usage, ram_used_gb, ram_total_gb, ram_percent) = {
             let mut sys = self.sys.lock().map_err(|e| e.to_string())?;
             sys.refresh_cpu_usage();
@@ -41,7 +41,7 @@ impl MonitorState {
             (cpu, used_gb, total_gb, ram_pct)
         };
 
-        let cpu_temp = read_cpu_temp();
+        let cpu_temp = None;
 
         let (gpu_name, gpu_usage, gpu_temp, vram_used_gb, vram_total_gb) = {
             let mut nvml_guard = self.nvml.lock().map_err(|e| e.to_string())?;
@@ -81,6 +81,22 @@ impl MonitorState {
     }
 }
 
+pub struct MonitorState {
+    inner: Arc<OnceLock<MonitorInner>>,
+}
+
+impl MonitorState {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(OnceLock::new()),
+        }
+    }
+
+    pub fn collect(&self) -> Result<SystemStats, String> {
+        self.inner.get_or_init(MonitorInner::init).collect()
+    }
+}
+
 impl Default for MonitorState {
     fn default() -> Self {
         Self::new()
@@ -106,35 +122,16 @@ fn round1(val: f64) -> f64 {
     (val * 10.0).round() / 10.0
 }
 
-fn read_cpu_temp() -> Option<f32> {
-    let components = Components::new_with_refreshed_list();
-    let mut best: Option<f32> = None;
-    for comp in &components {
-        let Some(temp) = comp.temperature() else {
-            continue;
-        };
-        if !temp.is_finite() || temp <= 0.5 || temp >= 130.0 {
-            continue;
-        }
-        let label = comp.label().to_ascii_lowercase();
-        if label.contains("cpu")
-            || label.contains("core")
-            || label.contains("package")
-            || label.contains("tctl")
-            || label.contains("tdie")
-        {
-            best = Some(match best {
-                Some(prev) => prev.max(temp),
-                None => temp,
-            });
-        }
-    }
-    best
-}
-
 #[tauri::command]
-pub fn get_system_stats(state: tauri::State<'_, MonitorState>) -> Result<SystemStats, String> {
-    state.collect()
+pub async fn get_system_stats(
+    state: tauri::State<'_, MonitorState>,
+) -> Result<SystemStats, String> {
+    let monitor = MonitorState {
+        inner: Arc::clone(&state.inner),
+    };
+    tauri::async_runtime::spawn_blocking(move || monitor.collect())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -147,5 +144,6 @@ mod tests {
         let stats = state.collect().expect("system stats");
         assert!(stats.ram_total_gb > 0.0);
         assert!((0.0..=100.0).contains(&stats.cpu_usage));
+        assert!(stats.cpu_temp.is_none());
     }
 }

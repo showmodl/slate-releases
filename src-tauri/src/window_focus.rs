@@ -40,8 +40,11 @@ fn file_url_to_path(url: &str) -> Option<String> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() + 0 && i + 2 <= bytes.len() - 1 {
-            if let Ok(v) = u8::from_str_radix(&rest[i + 1..i + 3], 16) {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Some(v) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
                 out.push(v);
                 i += 3;
                 continue;
@@ -52,6 +55,34 @@ fn file_url_to_path(url: &str) -> Option<String> {
     }
     let s = String::from_utf8_lossy(&out).replace('/', "\\");
     Some(if unc { format!("\\\\{s}") } else { s })
+}
+
+struct StaComGuard(bool);
+
+impl StaComGuard {
+    fn new() -> Self {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Self(hr.is_ok())
+    }
+}
+
+impl Drop for StaComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+fn wide_buf_to_string(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+struct LnkInfo {
+    target: String,
+    args: String,
+    working_dir: String,
 }
 
 fn bring_to_front(hwnd: HWND) {
@@ -75,10 +106,9 @@ fn bring_to_front(hwnd: HWND) {
 
 fn focus_explorer_folder(target: &str) -> bool {
     let want = norm(target);
-    unsafe {
-        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let inited = hr.is_ok();
-        let found = (|| -> Option<HWND> {
+    let _com = StaComGuard::new();
+    let found = unsafe {
+        (|| -> Option<HWND> {
             let shell: IShellWindows =
                 CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).ok()?;
             let count = shell.Count().ok()?;
@@ -94,35 +124,46 @@ fn focus_explorer_folder(target: &str) -> bool {
                 }
             }
             None
-        })();
-        let ok = found.map(bring_to_front).is_some();
-        if inited {
-            CoUninitialize();
-        }
-        ok
-    }
+        })()
+    };
+    found.map(bring_to_front).is_some()
 }
 
-fn resolve_lnk_target(lnk: &str) -> Option<String> {
+fn resolve_lnk_info(lnk: &str) -> Option<LnkInfo> {
+    let _com = StaComGuard::new();
     unsafe {
-        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let inited = hr.is_ok();
-        let res = (|| -> Option<String> {
-            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-            let file: IPersistFile = link.cast().ok()?;
-            let wide: Vec<u16> = lnk.encode_utf16().chain(Some(0)).collect();
-            file.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
-            let mut buf = [0u16; MAX_PATH as usize];
-            let mut fd = WIN32_FIND_DATAW::default();
-            link.GetPath(&mut buf, &mut fd, 0).ok()?;
-            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-            let s = String::from_utf16_lossy(&buf[..len]);
-            (!s.is_empty()).then_some(s)
-        })();
-        if inited {
-            CoUninitialize();
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = link.cast().ok()?;
+        let wide: Vec<u16> = lnk.encode_utf16().chain(Some(0)).collect();
+        file.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+
+        let mut path_buf = [0u16; MAX_PATH as usize];
+        let mut fd = WIN32_FIND_DATAW::default();
+        link.GetPath(&mut path_buf, &mut fd, 0).ok()?;
+        let target = wide_buf_to_string(&path_buf);
+        if target.is_empty() {
+            return None;
         }
-        res
+
+        let mut args_buf = [0u16; 2048];
+        let args = if link.GetArguments(&mut args_buf).is_ok() {
+            wide_buf_to_string(&args_buf)
+        } else {
+            String::new()
+        };
+
+        let mut dir_buf = [0u16; MAX_PATH as usize];
+        let working_dir = if link.GetWorkingDirectory(&mut dir_buf).is_ok() {
+            wide_buf_to_string(&dir_buf)
+        } else {
+            String::new()
+        };
+
+        Some(LnkInfo {
+            target,
+            args,
+            working_dir,
+        })
     }
 }
 
@@ -183,9 +224,9 @@ fn try_focus(path: &str) -> bool {
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "exe" => focus_exe_window(path),
-        "lnk" => resolve_lnk_target(path)
-            .filter(|t| t.to_ascii_lowercase().ends_with(".exe"))
-            .map(|t| focus_exe_window(&t))
+        "lnk" => resolve_lnk_info(path)
+            .filter(|i| i.target.to_ascii_lowercase().ends_with(".exe"))
+            .map(|i| focus_exe_window(&i.target))
             .unwrap_or(false),
         _ => false,
     }
@@ -202,15 +243,24 @@ fn launch_new_instance(path: &str) -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let exe = match ext.as_str() {
-        "exe" => Some(path.to_string()),
-        "lnk" => resolve_lnk_target(path).filter(|t| t.to_ascii_lowercase().ends_with(".exe")),
+    let info = match ext.as_str() {
+        "exe" => Some(LnkInfo {
+            target: path.to_string(),
+            args: String::new(),
+            working_dir: String::new(),
+        }),
+        "lnk" => resolve_lnk_info(path).filter(|i| i.target.to_ascii_lowercase().ends_with(".exe")),
         _ => None,
     };
-    if let Some(exe_path) = exe {
-        let mut cmd = Command::new(&exe_path);
-        if let Some(dir) = Path::new(&exe_path).parent().filter(|d| !d.as_os_str().is_empty()) {
+    if let Some(info) = info {
+        let mut cmd = Command::new(&info.target);
+        if !info.working_dir.is_empty() && Path::new(&info.working_dir).is_dir() {
+            cmd.current_dir(&info.working_dir);
+        } else if let Some(dir) = Path::new(&info.target).parent().filter(|d| !d.as_os_str().is_empty()) {
             cmd.current_dir(dir);
+        }
+        if !info.args.is_empty() {
+            cmd.raw_arg(&info.args);
         }
         return cmd.spawn().map(|_| ()).map_err(|e| e.to_string());
     }
@@ -236,4 +286,37 @@ pub async fn focus_or_launch_shelf_item(path: String, force_new: bool) -> Result
         return Ok(());
     }
     crate::system_app::launch_with_shell_execute(&trimmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_url_to_path;
+
+    #[test]
+    fn decodes_ascii_and_spaces() {
+        assert_eq!(
+            file_url_to_path("file:///C:/Program%20Files/My%20App").as_deref(),
+            Some(r"C:\Program Files\My App")
+        );
+    }
+
+    #[test]
+    fn decodes_utf8_cyrillic() {
+        assert_eq!(
+            file_url_to_path("file:///C:/Users/%D0%9F%D0%B0%D0%BF%D0%BA%D0%B0").as_deref(),
+            Some(r"C:\Users\Папка")
+        );
+    }
+
+    #[test]
+    fn handles_invalid_percent_before_cyrillic_without_panic() {
+        assert_eq!(
+            file_url_to_path("file:///C:/100%папка").as_deref(),
+            Some(r"C:\100%папка")
+        );
+        assert_eq!(
+            file_url_to_path("file:///C:/trailing%").as_deref(),
+            Some(r"C:\trailing%")
+        );
+    }
 }

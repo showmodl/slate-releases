@@ -680,17 +680,17 @@
         <div class="island-top">
           <div class="island-eq" id="island-dot" aria-hidden="true"><span></span><span></span><span></span></div>
           <div class="island-track">
-            <span class="island-title" id="island-title">Ничего не играет</span>
+            <span class="island-title" id="island-title" data-i18n="island.nothingPlaying">Nothing playing</span>
             <span class="island-artist" id="island-artist">Windows Media</span>
           </div>
           <div class="island-controls">
-            <button type="button" class="island-btn" id="island-prev" title="Предыдущий" aria-label="Предыдущий трек">
+            <button type="button" class="island-btn" id="island-prev" title="Previous" data-i18n-title="island.prevTitle" aria-label="Previous track" data-i18n-aria="island.prevAria">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <rect x="4" y="5.5" width="2.4" height="13" rx="1.2" />
                 <path d="M18.2 6.2a1.2 1.2 0 0 1 1.8 1.04v9.52a1.2 1.2 0 0 1-1.8 1.04l-8.1-4.76a1.2 1.2 0 0 1 0-2.08l8.1-4.76Z" />
               </svg>
             </button>
-            <button type="button" class="island-btn island-play-btn" id="island-play" title="Воспроизведение / Пауза" aria-label="Воспроизведение / Пауза">
+            <button type="button" class="island-btn island-play-btn" id="island-play" title="Play / Pause" data-i18n-title="island.playPauseTitle" aria-label="Play / Pause" data-i18n-aria="island.playPauseTitle">
               <svg class="icon-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M7.5 5.4a1.3 1.3 0 0 1 1.96-1.12l10.2 6.1a1.3 1.3 0 0 1 0 2.24l-10.2 6.1A1.3 1.3 0 0 1 7.5 17.6V5.4Z" />
               </svg>
@@ -699,17 +699,17 @@
                 <rect x="13.5" y="5" width="4" height="14" rx="1.6" />
               </svg>
             </button>
-            <button type="button" class="island-btn" id="island-next" title="Следующий" aria-label="Следующий трек">
+            <button type="button" class="island-btn" id="island-next" title="Next" data-i18n-title="island.nextTitle" aria-label="Next track" data-i18n-aria="island.nextAria">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <rect x="17.6" y="5.5" width="2.4" height="13" rx="1.2" />
                 <path d="M5.8 6.2A1.2 1.2 0 0 0 4 7.24v9.52a1.2 1.2 0 0 0 1.8 1.04l8.1-4.76a1.2 1.2 0 0 0 0-2.08L5.8 6.2Z" />
               </svg>
             </button>
-            <button type="button" class="island-btn is-close" id="island-close" title="Скрыть">×</button>
+            <button type="button" class="island-btn is-close" id="island-close" title="Hide" data-i18n-title="island.hideTitle">×</button>
           </div>
         </div>
         <div class="island-bottom">
-          <button type="button" class="island-btn island-mute-btn" id="island-mute" title="Без звука" aria-label="Без звука">
+          <button type="button" class="island-btn island-mute-btn" id="island-mute" title="Mute" data-i18n-title="island.muteTitle" aria-label="Mute" data-i18n-aria="island.muteTitle">
             <svg class="icon-vol-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
               <path d="M15.4 8.6a5 5 0 0 1 0 6.8" />
@@ -722,17 +722,17 @@
             </svg>
           </button>
           <input type="range" class="island-vol-slider" id="island-vol" min="0" max="100" value="50" />
-          <button type="button" class="island-vol-target" id="island-vol-target" title="Открыть микшер приложений">
-            <span class="island-pill-text" id="island-vol-target-text">Система · 50%</span>
+          <button type="button" class="island-vol-target" id="island-vol-target" title="Open app mixer" data-i18n-title="island.openMixerTitle">
+            <span class="island-pill-text" id="island-vol-target-text">System · 50%</span>
             <span class="island-chevron" aria-hidden="true">▾</span>
           </button>
-          <button type="button" class="island-device-btn" id="island-device-btn" title="Выбрать устройство вывода">
+          <button type="button" class="island-device-btn" id="island-device-btn" title="Choose output device" data-i18n-title="island.chooseOutputTitle">
             <svg class="island-device-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 13a8 8 0 0 1 16 0" />
               <rect x="2.5" y="13" width="4" height="7" rx="1.8" fill="currentColor" stroke="none" />
               <rect x="17.5" y="13" width="4" height="7" rx="1.8" fill="currentColor" stroke="none" />
             </svg>
-            <span class="island-pill-text" id="island-device-label">Динамики</span>
+            <span class="island-pill-text" id="island-device-label" data-i18n="audio.speakers">Speakers</span>
             <span class="island-chevron" aria-hidden="true">▾</span>
           </button>
         </div>
@@ -742,14 +742,14 @@
         <div class="island-accordion-inner">
           <div class="island-mixer-panel" id="island-mixer-panel">
             <div class="island-mixer-head">
-              <span class="island-mixer-title">Микшер (без игр)</span>
-              <button type="button" class="island-mixer-auto-btn is-active" id="island-mixer-auto" title="Автоматический выбор активного источника">Авто</button>
+              <span class="island-mixer-title" data-i18n="island.mixerTitle">Mixer (no games)</span>
+              <button type="button" class="island-mixer-auto-btn is-active" id="island-mixer-auto" title="Automatically follow the active audio source" data-i18n="island.autoBtn" data-i18n-title="island.autoBtnTitle">Auto</button>
             </div>
             <div class="island-mixer-list" id="island-mixer-list"></div>
             <button type="button" class="island-mixer-quiet-btn" id="island-mixer-quiet-toggle" hidden></button>
             <div class="island-hidden-section" id="island-hidden-section" hidden>
               <button type="button" class="island-hidden-toggle" id="island-hidden-toggle" aria-expanded="false">
-                <span id="island-hidden-label">Скрытые (0)</span>
+                <span id="island-hidden-label">Hidden (0)</span>
                 <span class="island-hidden-chevron" aria-hidden="true">▾</span>
               </button>
               <div class="island-hidden-list" id="island-hidden-list" hidden></div>
@@ -762,7 +762,7 @@
         <div class="island-accordion-inner">
           <div class="island-devices-panel" id="island-devices-panel">
             <div class="island-mixer-head">
-              <span class="island-mixer-title">Устройство вывода</span>
+              <span class="island-mixer-title" data-i18n="island.outputDeviceHeader">Output device</span>
             </div>
             <div class="island-devices-list" id="island-devices-list"></div>
           </div>

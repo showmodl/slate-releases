@@ -1,3 +1,5 @@
+import { t, onLanguageChange } from './i18n.js';
+
 const DRAWER_STATE_KEY = 'slate_ai_drawer';
 const LOCAL_HISTORY_KEY = 'slate_ai_local_history';
 const PORT_KEY = 'slate_local_ai_port';
@@ -132,16 +134,19 @@ function renderMessageContent(container, text) {
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'ai-code-copy';
-    copyBtn.textContent = 'Копировать';
+    copyBtn.textContent = t('common.copy');
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(codeText);
-        copyBtn.textContent = 'Скопировано ✓';
+        copyBtn.dataset.state = 'copied';
+        copyBtn.textContent = t('common.copied');
         setTimeout(() => {
-          copyBtn.textContent = 'Копировать';
+          delete copyBtn.dataset.state;
+          copyBtn.textContent = t('common.copy');
         }, 1400);
       } catch {
-        copyBtn.textContent = 'Ошибка';
+        copyBtn.dataset.state = 'error';
+        copyBtn.textContent = t('common.error');
       }
     });
 
@@ -199,6 +204,7 @@ export function initAiDrawer() {
   let isModalOpen = false;
   let isGridDragging = false;
   let isSendingLocal = false;
+  let lmStatusState = { kind: 'unchecked', port: getAiPort(), model: '' };
   let edgeOpenTimer = null;
   let autoCloseTimer = null;
   let syncOpenTimer = null;
@@ -319,11 +325,28 @@ export function initAiDrawer() {
     });
 
     if (skeletonTitleEl) skeletonTitleEl.textContent = prov.label;
-    if (skeletonSubEl) skeletonSubEl.textContent = `Подключение ${prov.label}...`;
+    if (skeletonSubEl) {
+      skeletonSubEl.textContent = t('ai.connectingProvider', { provider: prov.label });
+    }
 
     webHostEl.hidden = isLocal;
     localEl.hidden = !isLocal;
     if (!isLocal && portPopoverEl) portPopoverEl.hidden = true;
+  };
+
+  const renderLmStatus = () => {
+    if (!localStatusEl) return;
+    if (lmStatusState.kind === 'checking') {
+      localStatusEl.textContent = t('ai.lmChecking', { port: lmStatusState.port });
+    } else if (lmStatusState.kind === 'online_model') {
+      localStatusEl.textContent = t('ai.lmConnectedModel', { model: lmStatusState.model });
+    } else if (lmStatusState.kind === 'online') {
+      localStatusEl.textContent = t('ai.lmOnlinePort', { port: lmStatusState.port });
+    } else if (lmStatusState.kind === 'offline') {
+      localStatusEl.textContent = t('ai.lmOfflinePort', { port: lmStatusState.port });
+    } else {
+      localStatusEl.textContent = t('ai.lmStudioNotChecked');
+    }
   };
 
   const checkLocalLmStudio = async () => {
@@ -333,7 +356,8 @@ export function initAiDrawer() {
     if (localDotEl) {
       localDotEl.classList.remove('is-online', 'is-offline');
     }
-    if (localStatusEl) localStatusEl.textContent = `LM Studio :${port} • проверка...`;
+    lmStatusState = { kind: 'checking', port, model: '' };
+    renderLmStatus();
 
     try {
       const controller = new AbortController();
@@ -349,20 +373,18 @@ export function initAiDrawer() {
         localDotEl.classList.remove('is-offline');
         localDotEl.classList.add('is-online');
       }
-      if (localStatusEl) {
-        localStatusEl.textContent = firstId
-          ? `Подключено • ${firstId}`
-          : `LM Studio :${port} • онлайн`;
-      }
+      lmStatusState = firstId
+        ? { kind: 'online_model', port, model: firstId }
+        : { kind: 'online', port, model: '' };
+      renderLmStatus();
     } catch {
       activeModelId = 'local-model';
       if (localDotEl) {
         localDotEl.classList.remove('is-online');
         localDotEl.classList.add('is-offline');
       }
-      if (localStatusEl) {
-        localStatusEl.textContent = `LM Studio не отвечает (:${port})`;
-      }
+      lmStatusState = { kind: 'offline', port, model: '' };
+      renderLmStatus();
     }
   };
 
@@ -714,7 +736,7 @@ export function initAiDrawer() {
     if (localHistory.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'ai-local-empty';
-      empty.textContent = 'Локальный чат LM Studio готов к работе. Задайте вопрос ниже.';
+      empty.textContent = t('ai.localEmptyReady');
       messagesEl.appendChild(empty);
       return;
     }
@@ -795,7 +817,7 @@ export function initAiDrawer() {
     isSendingLocal = true;
     localSendBtn?.classList.add('is-loading');
     if (localSendBtn) localSendBtn.disabled = true;
-    const thinkingEl = appendBubbleEl('system', 'Модель печатает...');
+    const thinkingEl = appendBubbleEl('system', t('ai.modelTyping'));
 
     try {
       const res = await fetch(`http://localhost:${port}/v1/chat/completions`, {
@@ -811,7 +833,7 @@ export function initAiDrawer() {
       const data = await res.json().catch(() => null);
       const reply = data?.choices?.[0]?.message?.content;
       if (!res.ok || typeof reply !== 'string' || !reply.trim()) {
-        const msg = data?.error?.message || (!res.ok ? `Ошибка HTTP ${res.status}` : 'Пустой ответ модели');
+        const msg = data?.error?.message || (!res.ok ? t('ai.httpError', { status: res.status }) : t('ai.emptyReply'));
         appendBubbleEl('system', msg);
         return;
       }
@@ -820,10 +842,7 @@ export function initAiDrawer() {
       saveLocalHistory(localHistory);
       appendBubbleEl('assistant', reply);
     } catch {
-      appendBubbleEl(
-        'system',
-        `Не удалось подключиться к LM Studio на порту ${port}. Проверьте запуск локального сервера и CORS.`,
-      );
+      appendBubbleEl('system', t('ai.connectError', { port }));
     } finally {
       thinkingEl.remove();
       isSendingLocal = false;
@@ -835,6 +854,21 @@ export function initAiDrawer() {
   // Initial setup — keep AI WebView2 strictly lazy until user explicitly opens the drawer.
   applyProviderUi();
   syncCssWidth();
+  renderLmStatus();
   renderLocalHistory();
+  onLanguageChange(() => {
+    const prov = PROVIDERS[state.provider] || PROVIDERS.gemini;
+    if (skeletonSubEl) {
+      skeletonSubEl.textContent = t('ai.connectingProvider', { provider: prov.label });
+    }
+    renderLmStatus();
+    const emptyEl = messagesEl.querySelector('.ai-local-empty');
+    if (emptyEl) emptyEl.textContent = t('ai.localEmptyReady');
+    messagesEl.querySelectorAll('.ai-code-copy').forEach((btn) => {
+      if (btn.dataset.state === 'copied') btn.textContent = t('common.copied');
+      else if (btn.dataset.state === 'error') btn.textContent = t('common.error');
+      else btn.textContent = t('common.copy');
+    });
+  });
   if (portToggleBtn) portToggleBtn.textContent = `:${getAiPort()}`;
 }

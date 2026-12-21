@@ -1163,12 +1163,18 @@ fn cover_file_to_data_url(path: &Path, mime: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn pick_custom_game_exe() -> Result<Option<CustomGamePick>, String> {
-    let picked = crate::run_on_sta_thread(|| {
+pub async fn pick_custom_game_exe(app: tauri::AppHandle) -> Result<Option<CustomGamePick>, String> {
+    let lang = crate::settings::app_effective_language(&app);
+    let (title, filter_games, filter_all) = match lang.as_str() {
+        "en" => ("Choose game file", "Games & shortcuts", "All files"),
+        "uk" => ("Вибрати файл гри", "Ігри та ярлики", "Усі файли"),
+        _ => ("Выбрать файл игры", "Игры и ярлыки", "Все файлы"),
+    };
+    let picked = crate::run_on_sta_thread(move || {
         rfd::FileDialog::new()
-            .set_title("Выбрать файл игры")
-            .add_filter("Игры и ярлыки", &["exe", "lnk", "bat", "cmd"])
-            .add_filter("Все файлы", &["*"])
+            .set_title(title)
+            .add_filter(filter_games, &["exe", "lnk", "bat", "cmd"])
+            .add_filter(filter_all, &["*"])
             .pick_file()
     })
     .await?;
@@ -1201,10 +1207,16 @@ pub async fn pick_game_cover(
 ) -> Result<Option<String>, String> {
     let safe_id = validate_game_id(&game_id)?.to_string();
 
-    let picked = crate::run_on_sta_thread(|| {
+    let lang = crate::settings::app_effective_language(&app);
+    let (title, filter_images) = match lang.as_str() {
+        "en" => ("Choose game cover", "Images"),
+        "uk" => ("Вибрати обкладинку гри", "Зображення"),
+        _ => ("Выбрать обложку игры", "Изображения"),
+    };
+    let picked = crate::run_on_sta_thread(move || {
         rfd::FileDialog::new()
-            .set_title("Выбрать обложку игры")
-            .add_filter("Изображения", ALLOWED_COVER_EXTS)
+            .set_title(title)
+            .add_filter(filter_images, ALLOWED_COVER_EXTS)
             .pick_file()
     })
     .await?;

@@ -1,10 +1,13 @@
+import {
+  initI18n,
+  t,
+  applyTranslations,
+  onLanguageChange,
+  getBaseSpaceName,
+} from './i18n.js';
+
 const GREETING_DURATION_MS = 10000;
 const DEADLINE_DURATION_MS = 12000;
-const BASE_SPACES = {
-  games: 'Игры',
-  study: 'Учёба',
-  work: 'Работа',
-};
 
 const invoke = (cmd, args = {}) => {
   const fn = window.__TAURI__?.core?.invoke;
@@ -13,7 +16,9 @@ const invoke = (cmd, args = {}) => {
 
 function resolveLastSpaceName() {
   const lastId = localStorage.getItem('slate_last_workspace') || 'games';
-  if (BASE_SPACES[lastId]) return BASE_SPACES[lastId];
+  if (lastId === 'games' || lastId === 'study' || lastId === 'work') {
+    return getBaseSpaceName(lastId);
+  }
 
   try {
     const raw = localStorage.getItem('slate_custom_spaces');
@@ -28,7 +33,7 @@ function resolveLastSpaceName() {
     // ignore malformed custom spaces
   }
 
-  return 'Игры';
+  return getBaseSpaceName('games');
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -44,6 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const closeBtn = document.getElementById('toast-close');
 
   let currentMode = 'greeting';
+  let lastDeadlinePayload = {};
   let activeDurationMs = GREETING_DURATION_MS;
   let remainingMs = GREETING_DURATION_MS;
   let lastTick = 0;
@@ -105,24 +111,19 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   };
 
-  const showGreetingToast = () => {
-    currentMode = 'greeting';
-    cardEl.classList.remove('is-deadline', 'urgency-calm', 'urgency-warn', 'urgency-critical');
+  const renderGreetingContent = () => {
     if (logoSvgEl) logoSvgEl.hidden = false;
     if (urgencyIconEl) urgencyIconEl.hidden = true;
     if (badgeTextEl) badgeTextEl.textContent = 'SLATE';
-    if (titleEl) titleEl.textContent = 'Готов поработать, поучиться или поиграть?';
-    if (contextEl) contextEl.textContent = `Последнее пространство: ${resolveLastSpaceName()}`;
-    yesBtn.textContent = 'Да';
-    noBtn.textContent = 'Нет';
-    startCountdown(GREETING_DURATION_MS);
+    if (titleEl) titleEl.textContent = t('toast.greetingTitle');
+    if (contextEl) contextEl.textContent = t('toast.lastSpace', { name: resolveLastSpaceName() });
+    yesBtn.textContent = t('toast.yes');
+    noBtn.textContent = t('toast.no');
   };
 
-  const showDeadlineToast = (payload = {}) => {
-    currentMode = 'deadline';
+  const renderDeadlineContent = (payload = {}) => {
     const urgency =
       payload.urgency === 'critical' || payload.urgency === 'warn' ? payload.urgency : 'calm';
-
     cardEl.classList.remove('urgency-calm', 'urgency-warn', 'urgency-critical');
     cardEl.classList.add('is-deadline', `urgency-${urgency}`);
 
@@ -131,13 +132,40 @@ document.addEventListener('DOMContentLoaded', () => {
       urgencyIconEl.hidden = false;
       urgencyIconEl.textContent = urgency === 'critical' ? '🔥' : urgency === 'warn' ? '⏰' : '⏳';
     }
-    if (badgeTextEl) badgeTextEl.textContent = 'ДЕДЛАЙН';
-    if (titleEl) titleEl.textContent = String(payload.title || 'Приближается срок');
-    if (contextEl) contextEl.textContent = String(payload.subtitle || 'Проверьте расписание в Slate');
-    yesBtn.textContent = 'Открыть Slate';
-    noBtn.textContent = 'Понятно';
+    if (badgeTextEl) badgeTextEl.textContent = t('toast.deadlineBadge');
+    if (titleEl) titleEl.textContent = String(payload.title || t('toast.deadlineDefaultTitle'));
+    if (contextEl) {
+      contextEl.textContent = String(payload.subtitle || t('toast.deadlineDefaultSubtitle'));
+    }
+    yesBtn.textContent = t('toast.openSlate');
+    noBtn.textContent = t('toast.gotIt');
+  };
+
+  const showGreetingToast = () => {
+    currentMode = 'greeting';
+    cardEl.classList.remove('is-deadline', 'urgency-calm', 'urgency-warn', 'urgency-critical');
+    renderGreetingContent();
+    startCountdown(GREETING_DURATION_MS);
+  };
+
+  const showDeadlineToast = (payload = {}) => {
+    currentMode = 'deadline';
+    lastDeadlinePayload = payload || {};
+    renderDeadlineContent(lastDeadlinePayload);
     startCountdown(DEADLINE_DURATION_MS);
   };
+
+  applyTranslations(document);
+  renderGreetingContent();
+  initI18n();
+  onLanguageChange(() => {
+    applyTranslations(document);
+    if (currentMode === 'deadline') {
+      renderDeadlineContent(lastDeadlinePayload);
+    } else {
+      renderGreetingContent();
+    }
+  });
 
   cardEl.addEventListener('mouseenter', () => {
     isHovered = true;
@@ -167,8 +195,4 @@ document.addEventListener('DOMContentLoaded', () => {
   window.__TAURI__?.event?.listen?.('slate:deadline-toast', (event) => {
     showDeadlineToast(event?.payload || {});
   });
-
-  if (document.visibilityState === 'visible') {
-    showGreetingToast();
-  }
 });

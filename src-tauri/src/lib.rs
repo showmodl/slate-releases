@@ -103,14 +103,22 @@ where
 }
 
 #[tauri::command]
-async fn pick_local_files() -> Result<Vec<String>, String> {
-    run_on_sta_thread(system_app::pick_files_no_dereference).await
+async fn pick_local_files(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let lang = crate::settings::app_effective_language(&app);
+    run_on_sta_thread(move || system_app::pick_files_no_dereference(&lang)).await
 }
 
 #[tauri::command]
-async fn pick_local_folder() -> Result<Option<String>, String> {
-    run_on_sta_thread(|| {
+async fn pick_local_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let lang = crate::settings::app_effective_language(&app);
+    let title = match lang.as_str() {
+        "en" => "Choose folder",
+        "uk" => "Вибрати папку",
+        _ => "Выбрать папку",
+    };
+    run_on_sta_thread(move || {
         rfd::FileDialog::new()
+            .set_title(title)
             .pick_folder()
             .map(|p| p.to_string_lossy().into_owned())
     })
@@ -257,6 +265,8 @@ pub fn run() {
             games::set_registered_games_filter,
             settings::get_app_settings,
             settings::update_app_settings,
+            settings::get_app_language,
+            settings::set_app_language,
             settings::get_hidden_audio_apps,
             settings::hide_audio_app,
             settings::unhide_audio_app,

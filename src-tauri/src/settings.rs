@@ -30,6 +30,14 @@ fn default_toggle_hotkey() -> String {
     DEFAULT_TOGGLE_HOTKEY.to_string()
 }
 
+fn default_notification_sound_mode() -> String {
+    "critical".to_string()
+}
+
+pub fn normalize_notification_sound_mode(raw: &str) -> String {
+    crate::notify_sound::normalize_sound_mode(raw).to_string()
+}
+
 pub fn detect_os_language() -> &'static str {
     #[cfg(windows)]
     {
@@ -73,6 +81,10 @@ pub struct AppSettings {
     pub hidden_audio_apps: Vec<String>,
     #[serde(default, alias = "language")]
     pub language: Option<String>,
+    #[serde(default = "default_notification_sound_mode", alias = "notificationSoundMode")]
+    pub notification_sound_mode: String,
+    #[serde(default = "default_true", alias = "startupGreetingEnabled")]
+    pub startup_greeting_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -86,6 +98,8 @@ impl Default for AppSettings {
             minimize_on_game_launch: true,
             hidden_audio_apps: Vec::new(),
             language: None,
+            notification_sound_mode: default_notification_sound_mode(),
+            startup_greeting_enabled: true,
         }
     }
 }
@@ -109,6 +123,10 @@ pub struct UpdateAppSettingsInput {
     pub hidden_audio_apps: Option<Vec<String>>,
     #[serde(default, alias = "language")]
     pub language: Option<String>,
+    #[serde(default, alias = "notificationSoundMode")]
+    pub notification_sound_mode: Option<String>,
+    #[serde(default, alias = "startupGreetingEnabled")]
+    pub startup_greeting_enabled: Option<bool>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -122,6 +140,8 @@ impl Default for UpdateAppSettingsInput {
             minimize_on_game_launch: true,
             hidden_audio_apps: None,
             language: None,
+            notification_sound_mode: None,
+            startup_greeting_enabled: None,
         }
     }
 }
@@ -160,6 +180,20 @@ impl SettingsState {
             .ok()
             .and_then(|s| normalize_language(s.language.as_deref()))
             .unwrap_or_else(|| detect_os_language().to_string())
+    }
+
+    pub fn notification_sound_mode(&self) -> String {
+        self.0
+            .lock()
+            .map(|s| normalize_notification_sound_mode(&s.notification_sound_mode))
+            .unwrap_or_else(|_| default_notification_sound_mode())
+    }
+
+    pub fn startup_greeting_enabled(&self) -> bool {
+        self.0
+            .lock()
+            .map(|s| s.startup_greeting_enabled)
+            .unwrap_or(true)
     }
 }
 
@@ -227,6 +261,35 @@ fn normalize_settings(settings: &mut AppSettings) {
     settings.hidden_audio_apps =
         normalize_hidden_audio_list(std::mem::take(&mut settings.hidden_audio_apps));
     settings.language = normalize_language(settings.language.as_deref());
+    settings.notification_sound_mode =
+        normalize_notification_sound_mode(&settings.notification_sound_mode);
+}
+
+#[derive(Deserialize)]
+struct LegacyGreetingFile {
+    enabled: bool,
+}
+
+fn apply_legacy_greeting_if_missing(
+    raw_settings_json: Option<&str>,
+    settings: &mut AppSettings,
+    raw_legacy_json: Option<&str>,
+) {
+    let has_key = raw_settings_json
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .is_some_and(|obj| {
+            obj.contains_key("startup_greeting_enabled")
+                || obj.contains_key("startupGreetingEnabled")
+        });
+    if has_key {
+        return;
+    }
+    if let Some(legacy) =
+        raw_legacy_json.and_then(|s| serde_json::from_str::<LegacyGreetingFile>(s).ok())
+    {
+        settings.startup_greeting_enabled = legacy.enabled;
+    }
 }
 
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -238,15 +301,25 @@ fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 pub fn load_settings_from_disk(app: &tauri::AppHandle) -> AppSettings {
+    let raw_legacy = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .and_then(|d| fs::read_to_string(d.join("startup_greeting.json")).ok());
     let Ok(path) = settings_file_path(app) else {
-        return AppSettings::default();
+        let mut def = AppSettings::default();
+        apply_legacy_greeting_if_missing(None, &mut def, raw_legacy.as_deref());
+        return def;
     };
     let Ok(raw) = fs::read_to_string(&path) else {
-        return AppSettings::default();
+        let mut def = AppSettings::default();
+        apply_legacy_greeting_if_missing(None, &mut def, raw_legacy.as_deref());
+        return def;
     };
     match serde_json::from_str::<AppSettings>(&raw) {
         Ok(mut parsed) => {
             normalize_settings(&mut parsed);
+            apply_legacy_greeting_if_missing(Some(&raw), &mut parsed, raw_legacy.as_deref());
             parsed
         }
         Err(err) => {
@@ -254,7 +327,9 @@ pub fn load_settings_from_disk(app: &tauri::AppHandle) -> AppSettings {
                 "Slate: файл {} повреждён ({err}), используются настройки по умолчанию",
                 path.display()
             );
-            AppSettings::default()
+            let mut def = AppSettings::default();
+            apply_legacy_greeting_if_missing(None, &mut def, raw_legacy.as_deref());
+            def
         }
     }
 }
@@ -408,16 +483,17 @@ pub fn friendly_monitor_name(raw: Option<&str>, index: usize) -> String {
     }
 }
 
+pub fn monitor_matches_target(m: &tauri::Monitor, target: &str) -> bool {
+    monitor_stable_id(m) == target || m.name().map(|s| s.as_str()) == Some(target)
+}
+
 fn resolve_target_monitor(
     window: &tauri::Window,
     target_monitor: Option<&str>,
 ) -> Option<tauri::Monitor> {
     let available = window.available_monitors().unwrap_or_default();
     if let Some(target) = target_monitor.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(found) = available
-            .iter()
-            .find(|m| monitor_stable_id(m) == target || m.name().map(|s| s.as_str()) == Some(target))
-        {
+        if let Some(found) = available.iter().find(|m| monitor_matches_target(m, target)) {
             return Some(found.clone());
         }
     }
@@ -685,7 +761,7 @@ pub fn update_app_settings(
     tray_state: tauri::State<'_, crate::system_app::AppTrayState>,
     settings: UpdateAppSettingsInput,
 ) -> Result<AppSettings, String> {
-    let (prev_hidden, prev_hotkey, prev_monitor, prev_lang) = {
+    let (prev_hidden, prev_hotkey, prev_monitor, prev_lang, prev_sound_mode, prev_greeting) = {
         let guard = state
             .0
             .lock()
@@ -695,6 +771,8 @@ pub fn update_app_settings(
             guard.toggle_hotkey.clone(),
             guard.target_monitor.clone(),
             guard.language.clone(),
+            guard.notification_sound_mode.clone(),
+            guard.startup_greeting_enabled,
         )
     };
     let prev_effective_lang = normalize_language(prev_lang.as_deref())
@@ -712,6 +790,8 @@ pub fn update_app_settings(
             Some(raw) => normalize_language(Some(&raw)).or(prev_lang),
             None => prev_lang,
         },
+        notification_sound_mode: settings.notification_sound_mode.unwrap_or(prev_sound_mode),
+        startup_greeting_enabled: settings.startup_greeting_enabled.unwrap_or(prev_greeting),
     };
     normalize_settings(&mut full);
     save_settings_atomic(&app, &full)?;
@@ -897,6 +977,8 @@ mod tests {
         assert_eq!(def.toggle_hotkey, "Ctrl+Alt+S");
         assert!(def.minimize_on_game_launch);
         assert!(def.hidden_audio_apps.is_empty());
+        assert_eq!(def.notification_sound_mode, "critical");
+        assert!(def.startup_greeting_enabled);
 
         let partial: AppSettings = serde_json::from_str(r#"{"launch_at_startup":true}"#).unwrap();
         assert!(partial.launch_at_startup);
@@ -904,6 +986,46 @@ mod tests {
         assert_eq!(partial.toggle_hotkey, "Ctrl+Alt+S");
         assert!(partial.minimize_on_game_launch);
         assert!(partial.hidden_audio_apps.is_empty());
+        assert_eq!(partial.notification_sound_mode, "critical");
+        assert!(partial.startup_greeting_enabled);
+    }
+
+    #[test]
+    fn sound_mode_and_legacy_greeting_migration_work() {
+        let mut s = AppSettings {
+            notification_sound_mode: "LOUD".to_string(),
+            ..AppSettings::default()
+        };
+        normalize_settings(&mut s);
+        assert_eq!(s.notification_sound_mode, "critical");
+
+        let mut all: AppSettings =
+            serde_json::from_str(r#"{"notificationSoundMode":"all","startupGreetingEnabled":false}"#)
+                .unwrap();
+        normalize_settings(&mut all);
+        assert_eq!(all.notification_sound_mode, "all");
+        assert!(!all.startup_greeting_enabled);
+
+        // Migrates from legacy file when key is absent in settings.json.
+        let mut migrated = AppSettings::default();
+        super::apply_legacy_greeting_if_missing(
+            Some(r#"{"launch_at_startup":false}"#),
+            &mut migrated,
+            Some(r#"{"enabled":false}"#),
+        );
+        assert!(!migrated.startup_greeting_enabled);
+
+        // Does NOT overwrite explicit value already saved in settings.json.
+        let mut explicit = AppSettings {
+            startup_greeting_enabled: true,
+            ..AppSettings::default()
+        };
+        super::apply_legacy_greeting_if_missing(
+            Some(r#"{"startup_greeting_enabled":true}"#),
+            &mut explicit,
+            Some(r#"{"enabled":false}"#),
+        );
+        assert!(explicit.startup_greeting_enabled);
     }
 
     #[test]

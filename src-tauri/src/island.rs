@@ -1,5 +1,6 @@
-use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
@@ -9,11 +10,76 @@ const ISLAND_HEIGHT_LOGICAL: f64 = 104.0;
 const ISLAND_MIN_HEIGHT_LOGICAL: f64 = 72.0;
 const ISLAND_TOP_MARGIN_LOGICAL: f64 = 14.0;
 
-static ISLAND_VISIBLE: AtomicBool = AtomicBool::new(false);
+static ISLAND_WINDOW_VISIBLE: AtomicBool = AtomicBool::new(false);
+static ISLAND_MEDIA_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ISLAND_JS_READY: AtomicBool = AtomicBool::new(false);
+static PREV_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(0);
+static NOTIFICATION_SEQ: AtomicU64 = AtomicU64::new(1);
+static PENDING_NOTIFICATIONS: OnceLock<Mutex<Vec<IslandNotificationPayload>>> = OnceLock::new();
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IslandInputMode {
+    Interactive,
+    ClickThrough,
+}
 
 #[derive(Clone, Serialize)]
 struct IslandVisibilityPayload {
     visible: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IslandNotificationAction {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub primary: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IslandNotificationPayload {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_notif_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default = "default_notif_urgency")]
+    pub urgency: String,
+    #[serde(default = "default_notif_duration")]
+    pub duration_ms: u64,
+    #[serde(default = "default_notif_sound")]
+    pub sound: String,
+    #[serde(default)]
+    pub interactive: bool,
+    #[serde(default)]
+    pub actions: Vec<IslandNotificationAction>,
+}
+
+fn default_notif_kind() -> String {
+    "info".to_string()
+}
+
+fn default_notif_urgency() -> String {
+    "calm".to_string()
+}
+
+fn default_notif_duration() -> u64 {
+    4500
+}
+
+fn default_notif_sound() -> String {
+    "normal".to_string()
+}
+
+fn pending_queue() -> &'static Mutex<Vec<IslandNotificationPayload>> {
+    PENDING_NOTIFICATIONS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 fn primary_shortcut() -> Shortcut {
@@ -28,45 +94,212 @@ pub fn is_island_shortcut(shortcut: &Shortcut) -> bool {
     *shortcut == primary_shortcut() || *shortcut == fallback_shortcut()
 }
 
-fn compute_top_center_physical(win: &tauri::WebviewWindow, width_logical: f64) -> Option<(i32, i32)> {
-    let monitor = win
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| win.current_monitor().ok().flatten())?;
-    let pos = monitor.position();
-    let size = monitor.size();
-    let scale = monitor.scale_factor();
+fn clamp_island_logical_width(target_w: f64, logical_monitor_w: f64) -> f64 {
+    target_w.min((logical_monitor_w - 32.0).max(320.0))
+}
 
-    let island_w = (width_logical * scale).round() as i32;
+fn center_island_physical_coords(
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: u32,
+    scale: f64,
+    clamped_w_logical: f64,
+) -> (i32, i32) {
+    let island_w = (clamped_w_logical * scale).round() as i32;
     let margin_y = (ISLAND_TOP_MARGIN_LOGICAL * scale).round() as i32;
-
-    let x = pos.x + ((size.width as i32 - island_w) / 2);
-    let y = pos.y + margin_y;
-    Some((x, y))
+    let x = mon_x + ((mon_w as i32 - island_w) / 2);
+    let y = mon_y + margin_y;
+    (x, y)
 }
 
 #[cfg(windows)]
-fn apply_no_activate_styles(win: &tauri::WebviewWindow) {
+fn monitor_under_cursor(available: &[tauri::Monitor]) -> Option<tauri::Monitor> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    if available.is_empty() {
+        return None;
+    }
+
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_err() {
+            return None;
+        }
+        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut info).as_bool() {
+            let left = info.rcMonitor.left;
+            let top = info.rcMonitor.top;
+            if let Some(found) = available
+                .iter()
+                .find(|m| m.position().x == left && m.position().y == top)
+            {
+                return Some(found.clone());
+            }
+        }
+
+        available
+            .iter()
+            .find(|m| {
+                let p = m.position();
+                let s = m.size();
+                pt.x >= p.x
+                    && pt.x < p.x + s.width as i32
+                    && pt.y >= p.y
+                    && pt.y < p.y + s.height as i32
+            })
+            .cloned()
+    }
+}
+
+#[cfg(not(windows))]
+fn monitor_under_cursor(_available: &[tauri::Monitor]) -> Option<tauri::Monitor> {
+    None
+}
+
+fn resolve_island_monitor(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+) -> Option<tauri::Monitor> {
+    let available = win.available_monitors().unwrap_or_default();
+    if let Some(target) = app
+        .try_state::<crate::settings::SettingsState>()
+        .and_then(|s| s.target_monitor())
+    {
+        if let Some(found) = available
+            .iter()
+            .find(|m| crate::settings::monitor_matches_target(m, &target))
+        {
+            return Some(found.clone());
+        }
+    }
+    if let Some(cursor_mon) = monitor_under_cursor(&available) {
+        return Some(cursor_mon);
+    }
+    win.primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.current_monitor().ok().flatten())
+        .or_else(|| available.into_iter().next())
+}
+
+fn compute_island_placement(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+    target_width_logical: f64,
+) -> Option<(f64, i32, i32)> {
+    let monitor = resolve_island_monitor(app, win)?;
+    let pos = monitor.position();
+    let size = monitor.size();
+    let scale = monitor.scale_factor().max(0.5);
+    let logical_monitor_w = size.width as f64 / scale;
+    let clamped_w = clamp_island_logical_width(target_width_logical, logical_monitor_w);
+    let (x, y) = center_island_physical_coords(pos.x, pos.y, size.width, scale, clamped_w);
+    Some((clamped_w, x, y))
+}
+
+#[cfg(windows)]
+fn apply_island_input_mode(win: &tauri::WebviewWindow, mode: IslandInputMode) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST,
+        WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     if let Ok(raw_hwnd) = win.hwnd() {
         let hwnd = HWND(raw_hwnd.0 as _);
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let next =
-                ex | (WS_EX_NOACTIVATE.0 as isize) | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_TOPMOST.0 as isize);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            let mut next = ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_TOPMOST.0 as isize);
+            match mode {
+                IslandInputMode::Interactive => {
+                    next &= !(WS_EX_TRANSPARENT.0 as isize);
+                    next &= !(WS_EX_NOACTIVATE.0 as isize);
+                }
+                IslandInputMode::ClickThrough => {
+                    next |= (WS_EX_TRANSPARENT.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
+                }
+            }
+            if next != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            }
         }
     }
 }
 
 #[cfg(not(windows))]
-fn apply_no_activate_styles(_win: &tauri::WebviewWindow) {}
+fn apply_island_input_mode(_win: &tauri::WebviewWindow, _mode: IslandInputMode) {}
+
+#[cfg(windows)]
+fn capture_prev_foreground_hwnd(app: &tauri::AppHandle) {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if (fg.0 as isize) == 0 {
+            return;
+        }
+        let mut fg_pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        let self_pid = GetCurrentProcessId();
+        if fg_pid != 0 && fg_pid != self_pid {
+            PREV_FOREGROUND_HWND.store(fg.0 as isize, Ordering::SeqCst);
+            return;
+        }
+        if let Some(main_win) = app.get_window("main") {
+            if let Ok(main_hwnd) = main_win.hwnd() {
+                if (main_hwnd.0 as isize) == (fg.0 as isize) {
+                    PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn capture_prev_foreground_hwnd(_app: &tauri::AppHandle) {}
+
+#[cfg(windows)]
+fn restore_prev_foreground_hwnd_if_needed(restore_focus: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+    };
+
+    let prev_raw = PREV_FOREGROUND_HWND.swap(0, Ordering::SeqCst);
+    if !restore_focus || prev_raw == 0 {
+        return;
+    }
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if (fg.0 as isize) != 0 {
+            let mut fg_pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            if fg_pid != GetCurrentProcessId() {
+                return;
+            }
+        }
+        let target = HWND(prev_raw as _);
+        if IsWindow(target).as_bool() {
+            let _ = SetForegroundWindow(target);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_prev_foreground_hwnd_if_needed(_restore_focus: bool) {
+    PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+}
 
 #[cfg(windows)]
 fn show_window_noactivate(win: &tauri::WebviewWindow, pos: Option<(i32, i32)>) {
@@ -140,45 +373,53 @@ fn hide_window_win32(win: &tauri::WebviewWindow) {
 }
 
 #[cfg(windows)]
-fn resize_island_noactivate(win: &tauri::WebviewWindow, width_logical: f64, height_logical: f64) {
+fn position_window_noactivate(win: &tauri::WebviewWindow, x: i32, y: i32) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     };
 
-    let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-        width_logical,
-        height_logical,
-    )));
-
-    if let Some((x, y)) = compute_top_center_physical(win, width_logical) {
-        if let Ok(raw_hwnd) = win.hwnd() {
-            let hwnd = HWND(raw_hwnd.0 as _);
-            unsafe {
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    x,
-                    y,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
-                );
-            }
-        } else {
-            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    if let Ok(raw_hwnd) = win.hwnd() {
+        let hwnd = HWND(raw_hwnd.0 as _);
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+            );
         }
+    } else {
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
     }
 }
 
 #[cfg(not(windows))]
-fn resize_island_noactivate(win: &tauri::WebviewWindow, width_logical: f64, height_logical: f64) {
-    let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-        width_logical,
-        height_logical,
-    )));
-    if let Some((x, y)) = compute_top_center_physical(win, width_logical) {
-        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+fn position_window_noactivate(win: &tauri::WebviewWindow, x: i32, y: i32) {
+    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+fn resize_island_noactivate(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+    width_logical: f64,
+    height_logical: f64,
+) {
+    if let Some((clamped_w, x, y)) = compute_island_placement(app, win, width_logical) {
+        position_window_noactivate(win, x, y);
+        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            clamped_w,
+            height_logical,
+        )));
+        position_window_noactivate(win, x, y);
+    } else {
+        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            width_logical,
+            height_logical,
+        )));
     }
 }
 
@@ -202,11 +443,15 @@ pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::
     .shadow(false)
     .build()?;
 
-    if let Some((x, y)) = compute_top_center_physical(&win, ISLAND_WIDTH_LOGICAL) {
+    if let Some((_clamped_w, x, y)) =
+        compute_island_placement(app.handle(), &win, ISLAND_WIDTH_LOGICAL)
+    {
         let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
     }
-    apply_no_activate_styles(&win);
-    ISLAND_VISIBLE.store(false, Ordering::SeqCst);
+    apply_island_input_mode(&win, IslandInputMode::Interactive);
+    ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+    ISLAND_MEDIA_ACTIVE.store(false, Ordering::SeqCst);
+    ISLAND_JS_READY.store(false, Ordering::SeqCst);
     crate::media_audio::set_island_visible_flag(false);
 
     if let Err(err) = app.global_shortcut().register(primary_shortcut()) {
@@ -220,7 +465,10 @@ pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::
 }
 
 pub fn set_island_visible(app: &tauri::AppHandle, visible: bool) {
-    ISLAND_VISIBLE.store(visible, Ordering::SeqCst);
+    ISLAND_MEDIA_ACTIVE.store(visible, Ordering::SeqCst);
+    if visible {
+        ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    }
     crate::media_audio::set_island_visible_flag(visible);
     if visible {
         let _ = app.emit("slate://island-wake", ());
@@ -237,20 +485,56 @@ fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         return Ok(());
     };
-    let pos = compute_top_center_physical(&win, ISLAND_WIDTH_LOGICAL);
-    apply_no_activate_styles(&win);
+    capture_prev_foreground_hwnd(app);
+    apply_island_input_mode(&win, IslandInputMode::Interactive);
+    let pos = compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL).map(|(clamped_w, x, y)| {
+        position_window_noactivate(&win, x, y);
+        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            clamped_w,
+            ISLAND_HEIGHT_LOGICAL,
+        )));
+        (x, y)
+    });
     show_window_noactivate(&win, pos);
+    ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
     set_island_visible(app, true);
     Ok(())
 }
 
 pub fn hide_island_for_app(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+        set_island_visible(app, false);
         return Ok(());
     };
+    // Must restore foreground BEFORE hiding our window so Windows grants SetForegroundWindow.
+    restore_prev_foreground_hwnd_if_needed(true);
     hide_window_win32(&win);
-    resize_island_noactivate(&win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+    ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+    resize_island_noactivate(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+    apply_island_input_mode(&win, IslandInputMode::Interactive);
     set_island_visible(app, false);
+    Ok(())
+}
+
+pub fn hide_dynamic_island_after_toast_internal(
+    app: &tauri::AppHandle,
+    restore_focus: bool,
+) -> Result<(), String> {
+    if ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+        crate::media_audio::set_island_visible_flag(false);
+        return Ok(());
+    };
+    restore_prev_foreground_hwnd_if_needed(restore_focus);
+    hide_window_win32(&win);
+    ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+    crate::media_audio::set_island_visible_flag(false);
+    resize_island_noactivate(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+    apply_island_input_mode(&win, IslandInputMode::Interactive);
     Ok(())
 }
 
@@ -259,11 +543,95 @@ fn hide_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn toggle_island_shortcut(app: &tauri::AppHandle) {
-    let _ = if ISLAND_VISIBLE.load(Ordering::SeqCst) {
+    let _ = if ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) {
         hide_island_internal(app)
     } else {
         show_island_internal(app)
     };
+}
+
+pub fn push_notification_internal(
+    app: &tauri::AppHandle,
+    mut payload: IslandNotificationPayload,
+) -> Result<(), String> {
+    if payload.id.trim().is_empty() {
+        payload.id = format!("notif-{}", NOTIFICATION_SEQ.fetch_add(1, Ordering::Relaxed));
+    }
+    let is_interactive = payload.interactive || !payload.actions.is_empty();
+    payload.interactive = is_interactive;
+
+    let sound = payload.sound.trim().to_ascii_lowercase();
+    payload.sound = if sound == "critical" || sound == "normal" {
+        sound
+    } else {
+        "none".to_string()
+    };
+
+    if payload.sound != "none" {
+        let mode = app
+            .try_state::<crate::settings::SettingsState>()
+            .map(|s| s.notification_sound_mode())
+            .unwrap_or_else(|| "critical".to_string());
+        crate::notify_sound::play_for_severity(&mode, &payload.sound);
+    }
+
+    if !ISLAND_JS_READY.load(Ordering::SeqCst) {
+        if let Ok(mut q) = pending_queue().lock() {
+            q.push(payload);
+        }
+        return Ok(());
+    }
+
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        return Ok(());
+    };
+
+    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+        if is_interactive {
+            capture_prev_foreground_hwnd(app);
+        }
+        let mode = if is_interactive {
+            IslandInputMode::Interactive
+        } else {
+            IslandInputMode::ClickThrough
+        };
+        apply_island_input_mode(&win, mode);
+        let pos = compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL)
+            .map(|(_clamped_w, x, y)| (x, y));
+        show_window_noactivate(&win, pos);
+        ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    } else if is_interactive {
+        capture_prev_foreground_hwnd(app);
+    }
+
+    let _ = app.emit("slate://island-notify", &payload);
+    Ok(())
+}
+
+pub fn push_startup_greeting(app: &tauri::AppHandle) -> Result<(), String> {
+    let payload = IslandNotificationPayload {
+        id: String::new(),
+        kind: "greeting".to_string(),
+        title: String::new(),
+        subtitle: String::new(),
+        urgency: "calm".to_string(),
+        duration_ms: 10_000,
+        sound: "normal".to_string(),
+        interactive: true,
+        actions: vec![
+            IslandNotificationAction {
+                id: "accept_greeting".to_string(),
+                label: String::new(),
+                primary: true,
+            },
+            IslandNotificationAction {
+                id: "dismiss".to_string(),
+                label: String::new(),
+                primary: false,
+            },
+        ],
+    };
+    push_notification_internal(app, payload)
 }
 
 #[tauri::command]
@@ -278,7 +646,7 @@ pub fn hide_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn toggle_dynamic_island(app: tauri::AppHandle) -> Result<bool, String> {
-    if ISLAND_VISIBLE.load(Ordering::SeqCst) {
+    if ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) {
         hide_island_internal(&app)?;
         Ok(false)
     } else {
@@ -293,7 +661,7 @@ pub fn set_dynamic_island_height(
     height: f64,
     width: Option<f64>,
 ) -> Result<(), String> {
-    if !ISLAND_VISIBLE.load(Ordering::SeqCst) {
+    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
         return Ok(());
     }
     let target_w = width.unwrap_or(ISLAND_WIDTH_LOGICAL).clamp(320.0, 560.0);
@@ -301,11 +669,139 @@ pub fn set_dynamic_island_height(
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         return Ok(());
     };
-    resize_island_noactivate(&win, target_w, target_h);
+    resize_island_noactivate(&app, &win, target_w, target_h);
     Ok(())
 }
 
 #[tauri::command]
 pub fn get_dynamic_island_visible() -> bool {
-    ISLAND_VISIBLE.load(Ordering::SeqCst)
+    ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+pub fn push_island_notification(
+    app: tauri::AppHandle,
+    _state: tauri::State<'_, crate::settings::SettingsState>,
+    payload: IslandNotificationPayload,
+) -> Result<(), String> {
+    push_notification_internal(&app, payload)
+}
+
+#[tauri::command]
+pub fn island_notification_action(
+    app: tauri::AppHandle,
+    action_id: String,
+    kind: String,
+) -> Result<(), String> {
+    match action_id.as_str() {
+        "open_main" | "accept_greeting" => {
+            let _ = hide_dynamic_island_after_toast_internal(&app, false);
+            if action_id == "accept_greeting" || kind == "greeting" {
+                let _ = app.emit("slate:fullscreen-reveal", ());
+            }
+            crate::system_app::show_main_window(&app);
+        }
+        "dismiss" => {
+            let _ = hide_dynamic_island_after_toast_internal(&app, true);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_island_input_mode(app: tauri::AppHandle, interactive: bool) -> Result<(), String> {
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        return Ok(());
+    };
+    if interactive {
+        capture_prev_foreground_hwnd(&app);
+    }
+    apply_island_input_mode(
+        &win,
+        if interactive {
+            IslandInputMode::Interactive
+        } else {
+            IslandInputMode::ClickThrough
+        },
+    );
+    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+        let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
+            .map(|(_clamped_w, x, y)| (x, y));
+        show_window_noactivate(&win, pos);
+        ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_island_media_active(active: bool) {
+    ISLAND_MEDIA_ACTIVE.store(active, Ordering::SeqCst);
+    crate::media_audio::set_island_visible_flag(active);
+}
+
+#[tauri::command]
+pub fn hide_dynamic_island_after_toast(
+    app: tauri::AppHandle,
+    restore_focus: bool,
+) -> Result<(), String> {
+    hide_dynamic_island_after_toast_internal(&app, restore_focus)
+}
+
+#[tauri::command]
+pub fn drain_pending_island_notifications(
+    app: tauri::AppHandle,
+) -> Result<Vec<IslandNotificationPayload>, String> {
+    ISLAND_JS_READY.store(true, Ordering::SeqCst);
+    let drained = pending_queue()
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default();
+
+    if let Some(first) = drained.first() {
+        if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+            if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
+                let is_interactive = first.interactive || !first.actions.is_empty();
+                if is_interactive {
+                    capture_prev_foreground_hwnd(&app);
+                }
+                apply_island_input_mode(
+                    &win,
+                    if is_interactive {
+                        IslandInputMode::Interactive
+                    } else {
+                        IslandInputMode::ClickThrough
+                    },
+                );
+                let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
+                    .map(|(_clamped_w, x, y)| (x, y));
+                show_window_noactivate(&win, pos);
+                ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    Ok(drained)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{center_island_physical_coords, clamp_island_logical_width};
+
+    #[test]
+    fn clamps_island_width_for_narrow_and_standard_monitors() {
+        assert_eq!(clamp_island_logical_width(452.0, 1920.0), 452.0);
+        assert_eq!(clamp_island_logical_width(452.0, 640.0), 452.0);
+        assert_eq!(clamp_island_logical_width(452.0, 420.0), 388.0);
+        assert_eq!(clamp_island_logical_width(452.0, 300.0), 320.0);
+    }
+
+    #[test]
+    fn centers_island_with_negative_monitor_origins_and_dpi() {
+        // Secondary left monitor at x=-1920, y=-100, 125% DPI.
+        let (x, y) = center_island_physical_coords(-1920, -100, 1920, 1.25, 452.0);
+        // island_w = round(452 * 1.25) = 565, margin_y = round(14 * 1.25) = 18
+        assert_eq!(x, -1920 + (1920 - 565) / 2);
+        assert_eq!(y, -100 + 18);
+    }
 }

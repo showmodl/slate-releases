@@ -1,6 +1,7 @@
 mod games;
 mod island;
 mod media_audio;
+mod notify_sound;
 mod quick_capture;
 mod routines;
 mod sessions;
@@ -154,7 +155,6 @@ pub fn run() {
         .manage(settings::SettingsState::default())
         .manage(web_panels::WebPanelState::default())
         .manage(sys_monitor::MonitorState::default())
-        .manage(startup_toast::StartupGreetingState::default())
         .manage(system_app::AppTrayState::default())
         .setup(|app| {
             let initial_settings = settings::load_settings_from_disk(app.handle());
@@ -167,7 +167,6 @@ pub fn run() {
 
             quick_capture::setup_quick_capture(app)?;
             island::setup_dynamic_island(app)?;
-            startup_toast::setup_startup_toast(app)?;
             system_app::setup_tray(app.handle())?;
             settings::sync_main_toggle_shortcut(app.handle(), &initial_settings.toggle_hotkey);
 
@@ -184,16 +183,16 @@ pub fn run() {
             let is_minimized = std::env::args().any(|a| a == "--minimized");
             let is_legacy_autostart = std::env::args().any(|a| a == "--autostart");
 
-            if is_minimized {
-                // Keep main window hidden in the system tray when launched with --minimized.
+            if is_minimized || is_legacy_autostart {
+                // Keep main window hidden in the system tray (0% CPU) and optionally greet in Dynamic Island.
                 media_audio::set_main_visible_flag(false);
-            } else if is_legacy_autostart {
-                media_audio::set_main_visible_flag(false);
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(700));
-                    startup_toast::trigger_autostart_greeting(&handle);
-                });
+                if initial_settings.startup_greeting_enabled {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(700));
+                        let _ = island::push_startup_greeting(&handle);
+                    });
+                }
             } else if let Some(main_win) = app.get_window("main") {
                 media_audio::set_main_visible_flag(true);
                 settings::force_apply_borderless_bounds(
@@ -311,6 +310,13 @@ pub fn run() {
             island::toggle_dynamic_island,
             island::set_dynamic_island_height,
             island::get_dynamic_island_visible,
+            island::push_island_notification,
+            island::island_notification_action,
+            island::set_island_input_mode,
+            island::set_island_media_active,
+            island::hide_dynamic_island_after_toast,
+            island::drain_pending_island_notifications,
+            notify_sound::play_notification_sound,
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,
             startup_toast::accept_startup_toast,

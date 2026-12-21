@@ -25,7 +25,8 @@
     }
     .island-stage {
       width: 100%;
-      padding: 0;
+      padding: 0 0 3px 0;
+      background: transparent;
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -655,6 +656,176 @@
     .island-btn:active {
       transform: scale(0.92);
     }
+    .island-main[hidden],
+    .island-accordion[hidden],
+    .island-toast[hidden],
+    .island-toast-actions[hidden],
+    .island-toast-close[hidden],
+    .island-toast-subtitle[hidden] {
+      display: none !important;
+    }
+    .island-capsule.toast-urgency-warn {
+      border-color: rgba(245, 158, 11, 0.42);
+    }
+    .island-capsule.toast-urgency-critical {
+      border-color: rgba(239, 68, 68, 0.54);
+    }
+    .island-toast {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 0;
+    }
+    .island-toast-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .island-toast-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      background: rgba(99, 102, 241, 0.22);
+      color: #c7d2fe;
+    }
+    .island-capsule.toast-urgency-warn .island-toast-icon {
+      background: rgba(245, 158, 11, 0.22);
+      color: #fcd34d;
+    }
+    .island-capsule.toast-urgency-critical .island-toast-icon {
+      background: rgba(239, 68, 68, 0.24);
+      color: #fca5a5;
+    }
+    .island-toast-badge {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #a5b4fc;
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .island-capsule.toast-urgency-warn .island-toast-badge {
+      color: #fbbf24;
+    }
+    .island-capsule.toast-urgency-critical .island-toast-badge {
+      color: #f87171;
+    }
+    .island-toast-close {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.06);
+      color: #d1d5db;
+      font-size: 13px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 160ms ease, color 160ms ease, transform 160ms var(--ease-spring);
+    }
+    .island-toast-close:hover {
+      background: rgba(239, 68, 68, 0.28);
+      color: #fecaca;
+    }
+    .island-toast-close:active {
+      transform: scale(0.92);
+    }
+    .island-toast-body {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .island-toast-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f9fafb;
+      line-height: 1.3;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .island-toast-subtitle {
+      font-size: 11.5px;
+      color: #9ca3af;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .island-toast-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 7px;
+      padding-top: 2px;
+    }
+    .island-toast-btn {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e5e7eb;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 150ms ease, border-color 150ms ease, transform 140ms var(--ease-spring);
+    }
+    .island-toast-btn:hover {
+      background: rgba(255, 255, 255, 0.13);
+      color: #ffffff;
+    }
+    .island-toast-btn.is-primary {
+      background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+      border-color: rgba(129, 140, 248, 0.55);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .island-toast-btn.is-primary:hover {
+      filter: brightness(1.08);
+    }
+    .island-toast-btn:active {
+      transform: scale(0.95);
+    }
+    .island-toast-progress-track {
+      width: 100%;
+      height: 2.5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      margin-top: 1px;
+    }
+    .island-toast-progress-bar {
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      transform-origin: left center;
+      transform: scaleX(1);
+      background: linear-gradient(90deg, #818cf8, #6366f1);
+      will-change: transform;
+    }
+    .island-capsule.toast-urgency-warn .island-toast-progress-bar {
+      background: linear-gradient(90deg, #fcd34d, #f59e0b);
+    }
+    .island-capsule.toast-urgency-critical .island-toast-progress-bar {
+      background: linear-gradient(90deg, #fca5a5, #ef4444);
+    }
     body.slate-sleeping,
     body.slate-sleeping *,
     body.slate-sleeping *::before,
@@ -766,6 +937,22 @@
             </div>
             <div class="island-devices-list" id="island-devices-list"></div>
           </div>
+        </div>
+      </div>
+
+      <div class="island-toast" id="island-toast-view" hidden>
+        <div class="island-toast-head">
+          <span class="island-toast-icon" id="island-toast-icon" aria-hidden="true">✦</span>
+          <span class="island-toast-badge" id="island-toast-badge">SLATE</span>
+          <button type="button" class="island-toast-close" id="island-toast-close" title="Hide" data-i18n-title="toast.hideTitle">×</button>
+        </div>
+        <div class="island-toast-body">
+          <div class="island-toast-title" id="island-toast-title"></div>
+          <div class="island-toast-subtitle" id="island-toast-subtitle"></div>
+        </div>
+        <div class="island-toast-actions" id="island-toast-actions" hidden></div>
+        <div class="island-toast-progress-track">
+          <div class="island-toast-progress-bar" id="island-toast-progress"></div>
         </div>
       </div>
     </div>

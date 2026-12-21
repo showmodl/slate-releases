@@ -4,6 +4,7 @@ import {
   applyTranslations,
   onLanguageChange,
   localizeAudioDeviceName,
+  getBaseSpaceName,
 } from './i18n.js';
 
 const AUTO_HIDE_MS = 3500;
@@ -13,6 +14,7 @@ const POLL_MS = 850;
 const RECENT_AUDIBLE_MS = 15000;
 const ISLAND_WIDTH = 452;
 const BASE_ISLAND_HEIGHT = 104;
+const HEIGHT_BUFFER_PX = 4;
 
 document.addEventListener('DOMContentLoaded', () => {
   const capsule = document.getElementById('island-capsule');
@@ -42,6 +44,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const devicesWrapEl = document.getElementById('island-devices-wrap');
   const devicesPanelEl = document.getElementById('island-devices-panel');
   const devicesListEl = document.getElementById('island-devices-list');
+  const toastViewEl = document.getElementById('island-toast-view');
+  const toastIconEl = document.getElementById('island-toast-icon');
+  const toastBadgeEl = document.getElementById('island-toast-badge');
+  const toastCloseBtn = document.getElementById('island-toast-close');
+  const toastTitleEl = document.getElementById('island-toast-title');
+  const toastSubtitleEl = document.getElementById('island-toast-subtitle');
+  const toastActionsEl = document.getElementById('island-toast-actions');
+  const toastProgressEl = document.getElementById('island-toast-progress');
 
   let pollTimer = null;
   let hideTimer = null;
@@ -50,8 +60,20 @@ document.addEventListener('DOMContentLoaded', () => {
   let followUpRefreshTimer = null;
   let unfreezeTimer = null;
   let revealRafId = null;
+  let revealCheckRafId = null;
   let accordionRafId = null;
+  let toastRafId = null;
+  let toastHeightRafId = null;
   let currentWindowHeight = BASE_ISLAND_HEIGHT;
+
+  let activeLayer = 'none'; // 'none' | 'media' | 'toast'
+  const notificationQueue = [];
+  let activeToast = null;
+  let toastDurationMs = 4500;
+  let toastRemainingMs = 4500;
+  let toastLastTick = 0;
+  let toastClosing = false;
+  let returnToMediaAfterToast = false;
 
   let islandSleeping = true;
   let wakeSessionSeq = 0;
@@ -255,9 +277,21 @@ document.addEventListener('DOMContentLoaded', () => {
       cancelAnimationFrame(revealRafId);
       revealRafId = null;
     }
+    if (revealCheckRafId !== null) {
+      cancelAnimationFrame(revealCheckRafId);
+      revealCheckRafId = null;
+    }
     if (accordionRafId !== null) {
       cancelAnimationFrame(accordionRafId);
       accordionRafId = null;
+    }
+    if (toastRafId !== null) {
+      cancelAnimationFrame(toastRafId);
+      toastRafId = null;
+    }
+    if (toastHeightRafId !== null) {
+      cancelAnimationFrame(toastHeightRafId);
+      toastHeightRafId = null;
     }
   };
 
@@ -305,12 +339,23 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const measureCompactHeight = () => {
-    const mainH = mainEl ? mainEl.getBoundingClientRect().height : 0;
+    const mainH = mainEl ? Math.max(mainEl.offsetHeight, mainEl.scrollHeight) : 0;
     if (mainH > 20) {
-      return Math.max(72, Math.ceil(mainH + 26));
+      return Math.max(72, Math.ceil(mainH + 26) + HEIGHT_BUFFER_PX);
     }
-    const capH = capsule ? capsule.getBoundingClientRect().height : 0;
-    return capH > 20 ? Math.max(72, Math.ceil(capH)) : BASE_ISLAND_HEIGHT;
+    const capH = capsule ? capsule.offsetHeight : 0;
+    return capH > 20
+      ? Math.max(72, Math.ceil(capH) + HEIGHT_BUFFER_PX)
+      : BASE_ISLAND_HEIGHT + HEIGHT_BUFFER_PX;
+  };
+
+  const ensureCapsuleHeightFits = (maxCap = 460) => {
+    if (!capsule || islandSleeping || !isVisible) return;
+    const needed = Math.max(72, Math.min(maxCap, Math.ceil(capsule.offsetHeight) + HEIGHT_BUFFER_PX));
+    if (needed > currentWindowHeight) {
+      currentWindowHeight = needed;
+      invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: needed }).catch(() => {});
+    }
   };
 
   const updateAccordionLayout = () => {
@@ -322,8 +367,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const compactH = measureCompactHeight();
     const activePanel = isMixerOpen ? mixerPanelEl : isDevicesOpen ? devicesPanelEl : null;
+    const panelH = activePanel ? Math.max(activePanel.offsetHeight, activePanel.scrollHeight) : 0;
     const targetHeight = activePanel
-      ? Math.min(460, Math.ceil(compactH + activePanel.scrollHeight + 12))
+      ? Math.min(460, Math.ceil(compactH + panelH + 12))
       : compactH;
 
     const applyClasses = () => {
@@ -353,14 +399,335 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  const measureToastHeight = () => {
+    const capH = capsule ? Math.max(capsule.offsetHeight, capsule.scrollHeight) : 0;
+    const toastH = toastViewEl ? Math.max(toastViewEl.offsetHeight, toastViewEl.scrollHeight) : 0;
+    const rawH = Math.max(capH, toastH > 20 ? toastH + 26 : 0);
+    if (rawH > 20) {
+      return Math.max(72, Math.min(260, Math.ceil(rawH) + HEIGHT_BUFFER_PX));
+    }
+    return BASE_ISLAND_HEIGHT + HEIGHT_BUFFER_PX;
+  };
+
+  const setLayerDom = (layer) => {
+    activeLayer = layer;
+    const isToast = layer === 'toast';
+    if (mainEl) mainEl.hidden = isToast;
+    if (mixerWrapEl) mixerWrapEl.hidden = isToast;
+    if (devicesWrapEl) devicesWrapEl.hidden = isToast;
+    if (toastViewEl) toastViewEl.hidden = !isToast;
+    if (!isToast) {
+      capsule.classList.remove('toast-urgency-calm', 'toast-urgency-warn', 'toast-urgency-critical');
+    }
+  };
+
+  const resolveLastSpaceName = () => {
+    const lastId = localStorage.getItem('slate_last_workspace') || 'games';
+    if (lastId === 'games' || lastId === 'study' || lastId === 'work') {
+      return getBaseSpaceName(lastId);
+    }
+    try {
+      const raw = localStorage.getItem('slate_custom_spaces');
+      if (raw) {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) {
+          const match = list.find((item) => item && item.id === lastId && item.name);
+          if (match) return match.name;
+        }
+      }
+    } catch {
+      // ignore malformed custom spaces
+    }
+    return getBaseSpaceName('games');
+  };
+
+  const stopToastTimer = () => {
+    if (toastRafId !== null) {
+      cancelAnimationFrame(toastRafId);
+      toastRafId = null;
+    }
+  };
+
+  const stopPollTimer = () => {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const syncToastWindowHeight = () => {
+    if (toastHeightRafId !== null) cancelAnimationFrame(toastHeightRafId);
+    toastHeightRafId = requestAnimationFrame(() => {
+      toastHeightRafId = null;
+      if (activeLayer !== 'toast' || islandSleeping || !isVisible) return;
+      const nextH = measureToastHeight();
+      if (nextH !== currentWindowHeight) {
+        currentWindowHeight = nextH;
+        invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: nextH }).catch(() => {});
+      }
+    });
+  };
+
+  const resolveToastActionLabel = (action, kind) => {
+    if (action?.label && String(action.label).trim()) return String(action.label).trim();
+    if (action?.id === 'accept_greeting') return t('toast.openSlate');
+    if (action?.id === 'open_main') return t('toast.openSlate');
+    if (action?.id === 'dismiss') {
+      return kind === 'greeting' ? t('toast.later') : t('toast.gotIt');
+    }
+    return String(action?.id || t('common.ok'));
+  };
+
+  const renderActiveToastText = (item) => {
+    if (!item || !toastViewEl) return;
+    const urgency =
+      item.urgency === 'critical' || item.urgency === 'warn' ? item.urgency : 'calm';
+    capsule.classList.remove('toast-urgency-calm', 'toast-urgency-warn', 'toast-urgency-critical');
+    capsule.classList.add(`toast-urgency-${urgency}`);
+
+    const kind = item.kind || 'info';
+    const isInteractive = Boolean(item.interactive || (Array.isArray(item.actions) && item.actions.length > 0));
+
+    let badge = t('toast.infoBadge');
+    let icon = '✦';
+    let title = String(item.title || '');
+    let subtitle = String(item.subtitle || '');
+
+    if (kind === 'greeting') {
+      badge = 'SLATE';
+      icon = '✦';
+      title = t('toast.greetingTitle');
+      subtitle = t('toast.lastSpace', { name: resolveLastSpaceName() });
+    } else if (kind === 'deadline') {
+      badge = t('toast.deadlineBadge');
+      icon = urgency === 'critical' ? '🔥' : urgency === 'warn' ? '⏰' : '⏳';
+      title = title || t('toast.deadlineDefaultTitle');
+      subtitle = subtitle || t('toast.deadlineDefaultSubtitle');
+    } else {
+      icon = urgency === 'critical' ? '!' : urgency === 'warn' ? '⏰' : '✦';
+    }
+
+    if (toastIconEl) toastIconEl.textContent = icon;
+    if (toastBadgeEl) toastBadgeEl.textContent = badge;
+    if (toastCloseBtn) {
+      toastCloseBtn.hidden = !isInteractive;
+      toastCloseBtn.title = t('toast.hideTitle');
+    }
+    if (toastTitleEl) toastTitleEl.textContent = title;
+    if (toastSubtitleEl) {
+      toastSubtitleEl.textContent = subtitle;
+      toastSubtitleEl.hidden = !subtitle;
+    }
+
+    if (toastActionsEl) {
+      toastActionsEl.replaceChildren();
+      const rawActions = Array.isArray(item.actions) ? item.actions : [];
+      if (isInteractive && rawActions.length > 0) {
+        toastActionsEl.hidden = false;
+        rawActions.forEach((act) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `island-toast-btn${act.primary ? ' is-primary' : ''}`;
+          btn.textContent = resolveToastActionLabel(act, kind);
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            handleToastAction(act.id, item);
+          });
+          toastActionsEl.appendChild(btn);
+        });
+      } else {
+        toastActionsEl.hidden = true;
+      }
+    }
+  };
+
+  const tickToast = (now) => {
+    if (activeLayer !== 'toast' || !activeToast || toastClosing) return;
+    if (!toastLastTick) toastLastTick = now;
+    const dt = now - toastLastTick;
+    toastLastTick = now;
+
+    if (!(activeToast.interactive && isPointerInside)) {
+      toastRemainingMs = Math.max(0, toastRemainingMs - dt);
+      const ratio = toastDurationMs > 0 ? toastRemainingMs / toastDurationMs : 0;
+      if (toastProgressEl) {
+        toastProgressEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+      if (toastRemainingMs <= 0) {
+        completeCurrentToast({ restoreFocus: true });
+        return;
+      }
+    }
+
+    toastRafId = requestAnimationFrame(tickToast);
+  };
+
+  const showToastItem = (item) => {
+    stopPollTimer();
+    clearAutoHideTimer();
+    if (hidingAnimTimer !== null) {
+      clearTimeout(hidingAnimTimer);
+      hidingAnimTimer = null;
+    }
+    if (windowShrinkTimer !== null) {
+      clearTimeout(windowShrinkTimer);
+      windowShrinkTimer = null;
+    }
+
+    activeToast = item;
+    toastClosing = false;
+    islandSleeping = false;
+    isVisible = true;
+    isHiding = false;
+    isMixerOpen = false;
+    isDevicesOpen = false;
+    isPointerInside = false;
+
+    document.body.classList.remove('slate-sleeping');
+    mixerWrapEl?.classList.remove('is-open');
+    devicesWrapEl?.classList.remove('is-open');
+    volTargetBtn?.classList.remove('is-expanded');
+    deviceBtn?.classList.remove('is-expanded');
+    capsule.classList.remove('island-hiding');
+
+    setLayerDom('toast');
+    renderActiveToastText(item);
+
+    const isInteractive = Boolean(
+      item.interactive || (Array.isArray(item.actions) && item.actions.length > 0),
+    );
+    invoke('set_island_input_mode', { interactive: isInteractive }).catch(() => {});
+
+    const rawDur = Number(item.durationMs) || 4500;
+    toastDurationMs = Math.max(1500, rawDur);
+    toastRemainingMs =
+      typeof item._remainingMs === 'number'
+        ? Math.min(toastDurationMs, Math.max(3500, item._remainingMs))
+        : toastDurationMs;
+    toastLastTick = 0;
+    if (toastProgressEl) {
+      const ratio = toastDurationMs > 0 ? toastRemainingMs / toastDurationMs : 1;
+      toastProgressEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    }
+
+    const initH = measureToastHeight();
+    currentWindowHeight = initH;
+    invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: initH }).catch(() => {});
+
+    if (revealRafId !== null) cancelAnimationFrame(revealRafId);
+    revealRafId = requestAnimationFrame(() => {
+      revealRafId = null;
+      if (activeLayer === 'toast' && !toastClosing) {
+        capsule.classList.add('island-visible');
+        syncToastWindowHeight();
+        stopToastTimer();
+        toastRafId = requestAnimationFrame(tickToast);
+      }
+    });
+  };
+
+  const completeCurrentToast = ({ restoreFocus = true } = {}) => {
+    if (toastClosing) return;
+    toastClosing = true;
+    stopToastTimer();
+    activeToast = null;
+
+    if (notificationQueue.length > 0) {
+      const next = notificationQueue.shift();
+      showToastItem(next);
+      return;
+    }
+
+    if (returnToMediaAfterToast) {
+      returnToMediaAfterToast = false;
+      wakeIsland();
+      return;
+    }
+
+    isHiding = true;
+    capsule.classList.remove('island-visible', 'is-visible');
+    capsule.classList.add('island-hiding');
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : HIDE_ANIM_MS;
+    hidingAnimTimer = setTimeout(() => {
+      hidingAnimTimer = null;
+      enterIslandSleep();
+      invoke('hide_dynamic_island_after_toast', { restoreFocus }).catch(() => {});
+    }, delay);
+  };
+
+  const handleToastAction = (actionId, item) => {
+    if (toastClosing) return;
+    if (actionId === 'open_main' || actionId === 'accept_greeting') {
+      toastClosing = true;
+      stopToastTimer();
+      notificationQueue.length = 0;
+      activeToast = null;
+      returnToMediaAfterToast = false;
+      enterIslandSleep();
+      invoke('island_notification_action', {
+        actionId,
+        kind: item?.kind || 'info',
+      }).catch(() => {});
+      return;
+    }
+    completeCurrentToast({ restoreFocus: true });
+  };
+
+  const enqueueNotification = (rawPayload) => {
+    if (!rawPayload || typeof rawPayload !== 'object') return;
+    const item = {
+      ...rawPayload,
+      interactive: Boolean(
+        rawPayload.interactive || (Array.isArray(rawPayload.actions) && rawPayload.actions.length > 0),
+      ),
+    };
+
+    if (activeLayer === 'media' && !islandSleeping && isVisible) {
+      if (item.urgency === 'critical') {
+        stopPollTimer();
+        clearAutoHideTimer();
+        returnToMediaAfterToast = true;
+        showToastItem(item);
+      } else {
+        notificationQueue.push(item);
+      }
+      return;
+    }
+
+    if (activeLayer === 'toast' && activeToast && !toastClosing) {
+      if (item.urgency === 'critical' && activeToast.urgency !== 'critical') {
+        const paused = { ...activeToast, _remainingMs: Math.max(3500, toastRemainingMs) };
+        notificationQueue.unshift(paused);
+        showToastItem(item);
+      } else {
+        notificationQueue.push(item);
+      }
+      return;
+    }
+
+    showToastItem(item);
+  };
+
+  toastCloseBtn?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    completeCurrentToast({ restoreFocus: true });
+  });
+
   const finishHideIsland = () => {
+    if (notificationQueue.length > 0) {
+      const next = notificationQueue.shift();
+      returnToMediaAfterToast = false;
+      invoke('set_island_media_active', { active: false }).catch(() => {});
+      showToastItem(next);
+      return;
+    }
     enterIslandSleep();
     invoke('hide_dynamic_island').catch(() => {});
   };
 
   const beginAutoHide = (force = false) => {
     clearAutoHideTimer();
-    if (!isVisible) return;
+    if (activeLayer !== 'media' || !isVisible) return;
     if (!force && shouldPauseAutoHide()) {
       return;
     }
@@ -392,7 +759,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const armAutoHideTimer = () => {
     clearAutoHideTimer();
-    if (!isVisible || isHiding || shouldPauseAutoHide()) {
+    if (activeLayer !== 'media' || !isVisible || isHiding || shouldPauseAutoHide()) {
       return;
     }
     hideTimer = setTimeout(() => {
@@ -973,7 +1340,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const renderCombined = (options = {}) => {
-    if (islandSleeping || !isVisible) {
+    if (islandSleeping || !isVisible || activeLayer !== 'media') {
       dotEl?.classList.remove('is-playing');
       playBtn?.classList.remove('is-playing');
       return;
@@ -1186,8 +1553,13 @@ document.addEventListener('DOMContentLoaded', () => {
     isDevicesOpen = false;
     frozenMixerOrder = null;
     lastTrackSig = null;
+    activeToast = null;
+    toastClosing = false;
+    returnToMediaAfterToast = false;
+    stopToastTimer();
     clearTimers();
     clearUnfreezeTimer();
+    setLayerDom('none');
     document.body.classList.add('slate-sleeping');
     dotEl?.classList.remove('is-playing');
     playBtn?.classList.remove('is-playing');
@@ -1200,12 +1572,20 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function wakeIsland() {
-    if (!islandSleeping && isVisible) {
+    if (!islandSleeping && isVisible && activeLayer === 'media') {
       if (pollTimer === null && document.visibilityState === 'visible') {
         pollTimer = setInterval(refreshMedia, POLL_MS);
       }
       armAutoHideTimer();
       return;
+    }
+    if (activeLayer === 'toast' && activeToast && !toastClosing) {
+      const deferred = { ...activeToast, _remainingMs: Math.max(3500, toastRemainingMs) };
+      notificationQueue.unshift(deferred);
+      activeToast = null;
+      toastClosing = false;
+      returnToMediaAfterToast = false;
+      stopToastTimer();
     }
     wakeSessionSeq += 1;
     clearTimers();
@@ -1222,6 +1602,9 @@ document.addEventListener('DOMContentLoaded', () => {
     lastTrackSig = null;
     document.body.classList.remove('slate-sleeping');
 
+    setLayerDom('media');
+    invoke('set_island_input_mode', { interactive: true }).catch(() => {});
+
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
     volTargetBtn?.classList.remove('is-expanded');
@@ -1234,7 +1617,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     revealRafId = requestAnimationFrame(() => {
       revealRafId = null;
-      if (!islandSleeping && isVisible && !isHiding) {
+      if (!islandSleeping && isVisible && !isHiding && activeLayer === 'media') {
         capsule.classList.add('island-visible');
         if (!isMixerOpen && !isDevicesOpen) {
           const syncedH = measureCompactHeight();
@@ -1242,6 +1625,13 @@ document.addEventListener('DOMContentLoaded', () => {
             currentWindowHeight = syncedH;
             invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: syncedH }).catch(() => {});
           }
+          if (revealCheckRafId !== null) cancelAnimationFrame(revealCheckRafId);
+          revealCheckRafId = requestAnimationFrame(() => {
+            revealCheckRafId = null;
+            if (!islandSleeping && isVisible && !isHiding && activeLayer === 'media' && !isMixerOpen && !isDevicesOpen) {
+              ensureCapsuleHeightFits(460);
+            }
+          });
         }
       }
     });
@@ -1442,27 +1832,36 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      if (pollTimer !== null) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
+      stopPollTimer();
       clearRafs();
-    } else if (!islandSleeping && isVisible) {
-      if (pollTimer !== null) clearInterval(pollTimer);
+    } else if (!islandSleeping && isVisible && activeLayer === 'media') {
+      stopPollTimer();
       refreshMedia();
       pollTimer = setInterval(refreshMedia, POLL_MS);
       armAutoHideTimer();
+    } else if (!islandSleeping && isVisible && activeLayer === 'toast' && activeToast && !toastClosing) {
+      toastLastTick = 0;
+      toastRafId = requestAnimationFrame(tickToast);
     }
   });
 
-  // Keep Tauri listeners alive permanently during sleep so wake & blacklist sync work instantly.
+  // Keep Tauri listeners alive permanently during sleep so wake, notify & blacklist sync work instantly.
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen === 'function') {
-    listen('slate://island-sleep', () => enterIslandSleep());
+    listen('slate://island-sleep', () => {
+      if (notificationQueue.length > 0 && activeLayer === 'media') {
+        const next = notificationQueue.shift();
+        returnToMediaAfterToast = false;
+        showToastItem(next);
+      } else {
+        enterIslandSleep();
+      }
+    });
     listen('slate://island-wake', () => wakeIsland());
+    listen('slate://island-notify', (event) => enqueueNotification(event?.payload));
     listen('slate:island-visibility', (event) => {
       if (event?.payload?.visible) wakeIsland();
-      else enterIslandSleep();
+      else if (activeLayer === 'media') enterIslandSleep();
     });
     listen('slate://audio-blacklist-changed', (event) => {
       if (Array.isArray(event?.payload)) {
@@ -1481,10 +1880,15 @@ document.addEventListener('DOMContentLoaded', () => {
       rowCache.clear();
     }
     if (!islandSleeping) {
-      renderHiddenSection();
-      if (cachedDevices.length > 0) renderDevicesPanel(cachedDevices);
-      if (lastMediaState || lastMixerState) {
-        renderCombined({ forceRebuild: true });
+      if (activeLayer === 'toast' && activeToast) {
+        renderActiveToastText(activeToast);
+        syncToastWindowHeight();
+      } else if (activeLayer === 'media') {
+        renderHiddenSection();
+        if (cachedDevices.length > 0) renderDevicesPanel(cachedDevices);
+        if (lastMediaState || lastMixerState) {
+          renderCombined({ forceRebuild: true });
+        }
       }
     }
   });
@@ -1501,6 +1905,12 @@ document.addEventListener('DOMContentLoaded', () => {
         wakeIsland();
       } else {
         enterIslandSleep();
+      }
+      return invoke('drain_pending_island_notifications');
+    })
+    .then((pending) => {
+      if (Array.isArray(pending) && pending.length > 0) {
+        pending.forEach((p) => enqueueNotification(p));
       }
     })
     .catch(() => {});

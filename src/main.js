@@ -2221,19 +2221,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   (async () => {
-    const settings = loadSlateSettings();
-    if (typeof settings.startupGreeting === 'boolean') {
-      await tauriInvoke('set_startup_greeting_enabled', {
-        enabled: settings.startupGreeting,
-      }).catch(() => {});
-    } else {
-      const enabled = await tauriInvoke('get_startup_greeting_enabled').catch(() => true);
-      saveSlateSettings({ startupGreeting: Boolean(enabled) });
-    }
-
     const appCfg = await tauriInvoke('get_app_settings').catch(() => null);
     if (appCfg && typeof appCfg.close_to_tray === 'boolean') {
       syncCloseBtnTooltip(appCfg.close_to_tray);
+    }
+    if (appCfg && typeof appCfg.startup_greeting_enabled === 'boolean') {
+      saveSlateSettings({ startupGreeting: appCfg.startup_greeting_enabled });
     }
   })();
 
@@ -2632,6 +2625,51 @@ document.addEventListener('DOMContentLoaded', () => {
         monitorSelect.appendChild(primaryOpt);
         monitorField.append(monitorLbl, monitorSelect);
 
+        const notifTitle = document.createElement('div');
+        notifTitle.className = 'slate-section-label';
+        notifTitle.style.marginTop = '4px';
+        notifTitle.textContent = t('settings.notificationsSection');
+
+        const greetingToggle = createToggleRow(
+          t('settings.startupGreeting'),
+          t('settings.startupGreetingDesc'),
+        );
+
+        const soundField = document.createElement('div');
+        soundField.className = 'slate-monitor-field';
+        const soundLbl = document.createElement('div');
+        soundLbl.className = 'slate-setting-title';
+        soundLbl.textContent = t('settings.notificationSoundLabel');
+        const soundRow = document.createElement('div');
+        soundRow.style.display = 'flex';
+        soundRow.style.alignItems = 'center';
+        soundRow.style.gap = '8px';
+        const soundSelect = document.createElement('select');
+        soundSelect.className = 'slate-select';
+        soundSelect.style.flex = '1';
+        const renderSoundOptions = (selectedValue) => {
+          const cur = selectedValue ?? soundSelect.value ?? 'critical';
+          soundSelect.replaceChildren();
+          [
+            { value: 'off', label: t('settings.soundOff') },
+            { value: 'critical', label: t('settings.soundCritical') },
+            { value: 'all', label: t('settings.soundAll') },
+          ].forEach((item) => {
+            const opt = document.createElement('option');
+            opt.value = item.value;
+            opt.textContent = item.label;
+            soundSelect.appendChild(opt);
+          });
+          soundSelect.value = ['off', 'critical', 'all'].includes(cur) ? cur : 'critical';
+        };
+        renderSoundOptions('critical');
+        const soundTestBtn = document.createElement('button');
+        soundTestBtn.type = 'button';
+        soundTestBtn.className = 'slate-btn';
+        soundTestBtn.textContent = t('settings.soundTestBtn');
+        soundRow.append(soundSelect, soundTestBtn);
+        soundField.append(soundLbl, soundRow);
+
         const statusEl = document.createElement('div');
         statusEl.className = 'slate-modal-status';
 
@@ -2643,6 +2681,9 @@ document.addEventListener('DOMContentLoaded', () => {
           trayToggle.item,
           gameMinToggle.item,
           monitorField,
+          notifTitle,
+          greetingToggle.item,
+          soundField,
         );
 
         const updSec = document.createElement('div');
@@ -2770,6 +2811,15 @@ document.addEventListener('DOMContentLoaded', () => {
             typeof loadedCfg?.minimize_on_game_launch === 'boolean'
               ? loadedCfg.minimize_on_game_launch
               : true,
+          startup_greeting_enabled:
+            typeof loadedCfg?.startup_greeting_enabled === 'boolean'
+              ? loadedCfg.startup_greeting_enabled
+              : true,
+          notification_sound_mode:
+            typeof loadedCfg?.notification_sound_mode === 'string' &&
+            ['off', 'critical', 'all'].includes(loadedCfg.notification_sound_mode)
+              ? loadedCfg.notification_sound_mode
+              : 'critical',
         };
 
         const syncControls = () => {
@@ -2779,8 +2829,11 @@ document.addEventListener('DOMContentLoaded', () => {
           startMinToggle.item.classList.toggle('is-disabled', !currentCfg.launch_at_startup);
           trayToggle.input.checked = currentCfg.close_to_tray;
           gameMinToggle.input.checked = currentCfg.minimize_on_game_launch;
+          greetingToggle.input.checked = currentCfg.startup_greeting_enabled;
+          soundSelect.value = currentCfg.notification_sound_mode;
           monitorSelect.value = currentCfg.target_monitor || '';
           syncCloseBtnTooltip(currentCfg.close_to_tray);
+          saveSlateSettings({ startupGreeting: currentCfg.startup_greeting_enabled });
         };
 
         const formatMonitorOptionLabel = (mon, idx) => {
@@ -2833,6 +2886,12 @@ document.addEventListener('DOMContentLoaded', () => {
           if (gameMinToggle.descEl) gameMinToggle.descEl.textContent = t('settings.minimizeOnGameLaunchDesc');
           monitorLbl.textContent = t('settings.monitorLabel');
           renderMonitorOptions();
+          notifTitle.textContent = t('settings.notificationsSection');
+          greetingToggle.titleEl.textContent = t('settings.startupGreeting');
+          if (greetingToggle.descEl) greetingToggle.descEl.textContent = t('settings.startupGreetingDesc');
+          soundLbl.textContent = t('settings.notificationSoundLabel');
+          renderSoundOptions(currentCfg.notification_sound_mode);
+          soundTestBtn.textContent = t('settings.soundTestBtn');
           updTitle.textContent = t('updates.sectionTitle');
           renderUpdateSection();
           if (lastStatusKey) statusEl.textContent = t(lastStatusKey);
@@ -2913,6 +2972,25 @@ document.addEventListener('DOMContentLoaded', () => {
             { target_monitor: target },
             target ? 'settings.statusMonitorUpdated' : 'settings.statusMonitorPrimary',
           );
+        });
+
+        greetingToggle.input.addEventListener('change', () => {
+          const enabled = greetingToggle.input.checked;
+          persistCfg(
+            { startup_greeting_enabled: enabled },
+            enabled ? 'settings.statusGreetingOn' : 'settings.statusGreetingOff',
+          );
+        });
+
+        soundSelect.addEventListener('change', () => {
+          const mode = ['off', 'critical', 'all'].includes(soundSelect.value)
+            ? soundSelect.value
+            : 'critical';
+          persistCfg({ notification_sound_mode: mode }, 'settings.statusSoundUpdated');
+        });
+
+        soundTestBtn.addEventListener('click', () => {
+          tauriInvoke('play_notification_sound', { severity: 'normal', force: true }).catch(() => {});
         });
       },
     });

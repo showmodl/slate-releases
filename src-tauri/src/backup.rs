@@ -292,7 +292,7 @@ pub async fn export_full_backup(
         .map_err(|_| "SettingsState lock poisoned".to_string())?
         .clone();
     let clipboard = if include_clipboard {
-        Some(clipboard_state.snapshot_items())
+        Some(clipboard_state.snapshot_text_items())
     } else {
         None
     };
@@ -377,7 +377,7 @@ pub async fn apply_full_backup(
         .lock()
         .map_err(|_| "SettingsState lock poisoned".to_string())?
         .clone();
-    let prev_clipboard = clipboard_state.snapshot_items();
+    let prev_clipboard = clipboard_state.snapshot_text_items();
 
     // Save an automatic safety snapshot of the user's current state before overwriting anything.
     let safety_backup_path = match app.path().app_data_dir() {

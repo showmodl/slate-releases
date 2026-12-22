@@ -356,6 +356,7 @@ pub fn run() {
             power_timer::snooze_power_timer,
             power_timer::cancel_power_timer,
             clipboard::get_clipboard_history,
+            clipboard::get_clipboard_image_preview,
             clipboard::copy_clipboard_item,
             clipboard::toggle_pin_clipboard_item,
             clipboard::delete_clipboard_item,

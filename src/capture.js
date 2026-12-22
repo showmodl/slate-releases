@@ -98,8 +98,19 @@ document.addEventListener('DOMContentLoaded', () => {
   let tabOrder = loadTabOrder();
   let currentType = 'note';
   let activeTab = tabOrder[0];
+  let clipboardAutoPaste = true;
   let suppressNextTabClick = false;
   let suppressClickTimer = null;
+
+  const refreshClipboardAutoPasteSetting = () => {
+    invoke('get_app_settings')
+      .then((cfg) => {
+        if (typeof cfg?.clipboard_auto_paste === 'boolean') {
+          clipboardAutoPaste = cfg.clipboard_auto_paste;
+        }
+      })
+      .catch(() => {});
+  };
 
   const applyTabOrderDom = () => {
     if (!tabsContainer) return;
@@ -223,8 +234,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const clipView = createClipboardTabView({
     container: panelClip,
     invoke,
-    onCopyDone: () => {
-      hidePanel(true);
+    getAutoPaste: () => clipboardAutoPaste,
+    onCopyDone: ({ autoPasted } = {}) => {
+      if (!autoPasted) hidePanel(true);
     },
     onSendToNote: (text) => {
       input.value = String(text || '').trim();
@@ -284,6 +296,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const resolved = normalizeTab(tab);
     document.body.classList.remove('slate-sleeping');
     syncAccentFromStorage();
+    refreshClipboardAutoPasteSetting();
     const prefs = loadPrefs();
     setActiveType(prefs.targetType);
     populateSpaces(prefs.spaceId);
@@ -307,6 +320,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setActiveType(prefs.targetType);
   populateSpaces(prefs.spaceId);
   syncSaveBtnState();
+  refreshClipboardAutoPasteSetting();
   initI18n();
   onLanguageChange(() => {
     applyTranslations(document);
@@ -474,6 +488,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     listen('slate://clipboard-updated', () => {
       clipView.refresh();
+    });
+    listen('slate://settings-changed', (ev) => {
+      if (typeof ev?.payload?.clipboard_auto_paste === 'boolean') {
+        clipboardAutoPaste = ev.payload.clipboard_auto_paste;
+      }
     });
   }
   switchTab(tabOrder[0], { notifyRust: tabOrder[0] !== 'palette', focus: true });

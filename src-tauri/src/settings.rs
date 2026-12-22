@@ -263,6 +263,8 @@ pub struct AppSettings {
     pub hotkeys: HotkeySettings,
     #[serde(default = "default_true", alias = "disableHotkeysInFullscreenGames")]
     pub disable_hotkeys_in_fullscreen_games: bool,
+    #[serde(default = "default_true", alias = "clipboardAutoPaste")]
+    pub clipboard_auto_paste: bool,
 }
 
 impl Default for AppSettings {
@@ -282,6 +284,7 @@ impl Default for AppSettings {
             last_seen_version: None,
             hotkeys: HotkeySettings::default(),
             disable_hotkeys_in_fullscreen_games: true,
+            clipboard_auto_paste: true,
         }
     }
 }
@@ -316,6 +319,8 @@ pub struct UpdateAppSettingsInput {
     pub last_seen_version: Option<String>,
     #[serde(default, alias = "disableHotkeysInFullscreenGames")]
     pub disable_hotkeys_in_fullscreen_games: Option<bool>,
+    #[serde(default, alias = "clipboardAutoPaste")]
+    pub clipboard_auto_paste: Option<bool>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -334,6 +339,7 @@ impl Default for UpdateAppSettingsInput {
             onboarding_completed: None,
             last_seen_version: None,
             disable_hotkeys_in_fullscreen_games: None,
+            clipboard_auto_paste: None,
         }
     }
 }
@@ -1020,6 +1026,7 @@ pub fn update_app_settings(
         prev_last_seen,
         prev_hotkeys,
         prev_disable_in_games,
+        prev_clipboard_auto_paste,
     ) = {
         let guard = state
             .0
@@ -1036,6 +1043,7 @@ pub fn update_app_settings(
             guard.last_seen_version.clone(),
             guard.hotkeys.clone(),
             guard.disable_hotkeys_in_fullscreen_games,
+            guard.clipboard_auto_paste,
         )
     };
     let prev_effective_lang = normalize_language(prev_lang.as_deref())
@@ -1061,6 +1069,9 @@ pub fn update_app_settings(
         disable_hotkeys_in_fullscreen_games: settings
             .disable_hotkeys_in_fullscreen_games
             .unwrap_or(prev_disable_in_games),
+        clipboard_auto_paste: settings
+            .clipboard_auto_paste
+            .unwrap_or(prev_clipboard_auto_paste),
     };
     normalize_settings(&mut full);
     save_settings_atomic(&app, &full)?;
@@ -1071,6 +1082,7 @@ pub fn update_app_settings(
 
     let blacklist_changed = prev_hidden != full.hidden_audio_apps;
     let monitor_changed = prev_monitor != full.target_monitor;
+    let auto_paste_changed = prev_clipboard_auto_paste != full.clipboard_auto_paste;
     let next_effective_lang = normalize_language(full.language.as_deref())
         .unwrap_or_else(|| detect_os_language().to_string());
     let lang_changed = prev_effective_lang != next_effective_lang;
@@ -1085,6 +1097,9 @@ pub fn update_app_settings(
 
     if blacklist_changed {
         let _ = app.emit("slate://audio-blacklist-changed", &full.hidden_audio_apps);
+    }
+    if auto_paste_changed {
+        let _ = app.emit("slate://settings-changed", &full);
     }
     if lang_changed {
         crate::system_app::refresh_tray_menu(&app, &next_effective_lang);
@@ -1246,6 +1261,7 @@ mod tests {
         assert!(def.startup_greeting_enabled);
         assert!(!def.onboarding_completed);
         assert!(def.last_seen_version.is_none());
+        assert!(def.clipboard_auto_paste);
 
         let partial: AppSettings = serde_json::from_str(r#"{"launch_at_startup":true}"#).unwrap();
         assert!(partial.launch_at_startup);
@@ -1257,6 +1273,12 @@ mod tests {
         assert!(partial.startup_greeting_enabled);
         assert!(!partial.onboarding_completed);
         assert!(partial.last_seen_version.is_none());
+        assert!(partial.clipboard_auto_paste);
+
+        let snake: AppSettings = serde_json::from_str(r#"{"clipboard_auto_paste":false}"#).unwrap();
+        assert!(!snake.clipboard_auto_paste);
+        let camel: AppSettings = serde_json::from_str(r#"{"clipboardAutoPaste":false}"#).unwrap();
+        assert!(!camel.clipboard_auto_paste);
     }
 
     #[test]

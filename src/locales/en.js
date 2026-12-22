@@ -239,6 +239,10 @@ export default {
     disableHotkeysInGamesDesc: 'Dynamic Island and microphone mute remain available over games.',
     statusGameGuardOn: 'Fullscreen game hotkey guard enabled',
     statusGameGuardOff: 'Fullscreen game hotkey guard disabled',
+    clipboardAutoPaste: 'Auto-paste from Clipboard History',
+    clipboardAutoPasteDesc: 'Immediately paste (Ctrl+V) the selected text or screenshot into the active window.',
+    statusClipboardAutoPasteOn: 'Clipboard auto-paste enabled',
+    statusClipboardAutoPasteOff: 'Clipboard auto-paste disabled',
   },
   sessions: {
     title: 'Sessions & Saves',
@@ -866,6 +870,10 @@ export default {
     hintSelect: 'select',
     hintCopy: 'copy',
     shieldTooltip: 'Passwords from password managers are automatically ignored',
+    imageLabel: 'Image',
+    imageSearchAliases: 'image photo screenshot screen img picture',
+    sizeKb: '{size} KB',
+    sizeMb: '{size} MB',
   },
   mic: {
     mutedTitle: 'Microphone muted',

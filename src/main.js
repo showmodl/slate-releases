@@ -2775,6 +2775,11 @@ document.addEventListener('DOMContentLoaded', () => {
           t('settings.minimizeOnGameLaunchDesc'),
         );
 
+        const clipboardAutoPasteToggle = createToggleRow(
+          t('settings.clipboardAutoPaste'),
+          t('settings.clipboardAutoPasteDesc'),
+        );
+
         const monitorField = document.createElement('div');
         monitorField.className = 'slate-monitor-field';
         const monitorLbl = document.createElement('div');
@@ -2843,6 +2848,7 @@ document.addEventListener('DOMContentLoaded', () => {
           startMinToggle.item,
           trayToggle.item,
           gameMinToggle.item,
+          clipboardAutoPasteToggle.item,
           monitorField,
           notifTitle,
           greetingToggle.item,
@@ -3280,6 +3286,10 @@ document.addEventListener('DOMContentLoaded', () => {
             typeof loadedCfg?.disable_hotkeys_in_fullscreen_games === 'boolean'
               ? loadedCfg.disable_hotkeys_in_fullscreen_games
               : true,
+          clipboard_auto_paste:
+            typeof loadedCfg?.clipboard_auto_paste === 'boolean'
+              ? loadedCfg.clipboard_auto_paste
+              : true,
         };
 
         const formatHotkeyDisplay = (raw) =>
@@ -3489,6 +3499,10 @@ document.addEventListener('DOMContentLoaded', () => {
           startMinToggle.item.classList.toggle('is-disabled', !currentCfg.launch_at_startup);
           trayToggle.input.checked = currentCfg.close_to_tray;
           gameMinToggle.input.checked = currentCfg.minimize_on_game_launch;
+          clipboardAutoPasteToggle.input.checked =
+            typeof currentCfg.clipboard_auto_paste === 'boolean'
+              ? currentCfg.clipboard_auto_paste
+              : true;
           gameGuardToggle.input.checked = Boolean(currentCfg.disable_hotkeys_in_fullscreen_games);
           renderHotkeysUI();
           greetingToggle.input.checked = currentCfg.startup_greeting_enabled;
@@ -3546,6 +3560,10 @@ document.addEventListener('DOMContentLoaded', () => {
           if (trayToggle.descEl) trayToggle.descEl.textContent = t('settings.closeToTrayDesc');
           gameMinToggle.titleEl.textContent = t('settings.minimizeOnGameLaunch');
           if (gameMinToggle.descEl) gameMinToggle.descEl.textContent = t('settings.minimizeOnGameLaunchDesc');
+          clipboardAutoPasteToggle.titleEl.textContent = t('settings.clipboardAutoPaste');
+          if (clipboardAutoPasteToggle.descEl) {
+            clipboardAutoPasteToggle.descEl.textContent = t('settings.clipboardAutoPasteDesc');
+          }
           monitorLbl.textContent = t('settings.monitorLabel');
           renderMonitorOptions();
           notifTitle.textContent = t('settings.notificationsSection');
@@ -3643,6 +3661,16 @@ document.addEventListener('DOMContentLoaded', () => {
           persistCfg(
             { minimize_on_game_launch: enabled },
             enabled ? 'settings.statusGameMinOn' : 'settings.statusGameMinOff',
+          );
+        });
+
+        clipboardAutoPasteToggle.input.addEventListener('change', () => {
+          const enabled = clipboardAutoPasteToggle.input.checked;
+          persistCfg(
+            { clipboard_auto_paste: enabled },
+            enabled
+              ? 'settings.statusClipboardAutoPasteOn'
+              : 'settings.statusClipboardAutoPasteOff',
           );
         });
 

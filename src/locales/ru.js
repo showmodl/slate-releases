@@ -239,6 +239,10 @@ export default {
     disableHotkeysInGamesDesc: 'Dynamic Island и отключение микрофона остаются доступны поверх игр.',
     statusGameGuardOn: 'Защита хоткеев в полноэкранных играх включена',
     statusGameGuardOff: 'Защита хоткеев в полноэкранных играх выключена',
+    clipboardAutoPaste: 'Авто-вставка из буфера обмена',
+    clipboardAutoPasteDesc: 'Сразу вставлять (Ctrl+V) выбранный текст или скриншот в активное окно.',
+    statusClipboardAutoPasteOn: 'Авто-вставка из буфера обмена включена',
+    statusClipboardAutoPasteOff: 'Авто-вставка из буфера обмена выключена',
   },
   sessions: {
     title: 'Сессии и сохранения',
@@ -866,6 +870,10 @@ export default {
     hintSelect: 'выбор',
     hintCopy: 'копировать',
     shieldTooltip: 'Пароли из менеджеров паролей игнорируются автоматически',
+    imageLabel: 'Изображение',
+    imageSearchAliases: 'изображение фото скрин скриншот картинка image screenshot',
+    sizeKb: '{size} КБ',
+    sizeMb: '{size} МБ',
   },
   mic: {
     mutedTitle: 'Микрофон выключен',

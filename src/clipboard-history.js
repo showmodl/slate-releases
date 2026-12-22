@@ -67,6 +67,21 @@ const makeClipboardSvg = (size = 18) => makeSvg(size, [
   ['path', { d: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2' }],
 ]);
 
+const makeImageSvg = (size = 16) => makeSvg(size, [
+  ['rect', { x: '3', y: '3', width: '18', height: '18', rx: '2' }],
+  ['circle', { cx: '8.5', cy: '8.5', r: '1.5' }],
+  ['path', { d: 'm21 15-5-5L5 21' }],
+]);
+
+function formatByteSize(bytes) {
+  const b = Number(bytes) || 0;
+  if (b >= 1024 * 1024) {
+    return t('clipboard.sizeMb', { size: (b / (1024 * 1024)).toFixed(1) });
+  }
+  const kb = Math.max(1, Math.round(b / 1024));
+  return t('clipboard.sizeKb', { size: kb });
+}
+
 function formatRelativeTime(epochMs) {
   const diffSec = Math.max(0, Math.floor((Date.now() - (Number(epochMs) || 0)) / 1000));
   if (diffSec < 60) return t('clipboard.justNow');
@@ -83,6 +98,7 @@ export function createClipboardTabView({
   onCopyDone,
   onSendToNote,
   onCountChange,
+  getAutoPaste,
 }) {
   let items = [];
   let paused = false;
@@ -90,6 +106,8 @@ export function createClipboardTabView({
   let filter = 'all'; // 'all' | 'pinned'
   let selectedIdx = 0;
   let statusTimer = null;
+  const thumbCache = new Map();
+  const thumbInFlight = new Set();
 
   const root = el('div', 'clip-root');
 
@@ -149,8 +167,14 @@ export function createClipboardTabView({
     const q = query.trim().toLowerCase();
     return items.filter((item) => {
       if (filter === 'pinned' && !item.pinned) return false;
-      if (q && !String(item.text || '').toLowerCase().includes(q)) return false;
-      return true;
+      if (!q) return true;
+      if (item.kind === 'image') {
+        const resA = `${item.width || 0}x${item.height || 0}`;
+        const resB = `${item.width || 0} × ${item.height || 0}`;
+        const haystack = `${t('clipboard.imageLabel')} ${t('clipboard.imageSearchAliases')} ${resA} ${resB}`.toLowerCase();
+        return haystack.includes(q);
+      }
+      return String(item.text || '').toLowerCase().includes(q);
     });
   };
 
@@ -184,14 +208,52 @@ export function createClipboardTabView({
     });
   };
 
-  const copyItem = async (item) => {
+  const copyItem = async (item, { forceCopyOnly = false } = {}) => {
     if (!item) return;
+    const autoPaste = !forceCopyOnly && Boolean(getAutoPaste?.());
     try {
-      await invoke('copy_clipboard_item', { id: item.id, hideMain: false });
+      await invoke('copy_clipboard_item', {
+        id: item.id,
+        hideMain: false,
+        autoPaste,
+      });
       setTempStatus(t('clipboard.copiedStatus'));
-      if (typeof onCopyDone === 'function') onCopyDone();
+      if (typeof onCopyDone === 'function') onCopyDone({ autoPasted: autoPaste });
     } catch (err) {
       setTempStatus(t('common.errorPrefix', { error: err }));
+    }
+  };
+
+  const loadThumb = async (imageId, imgWrap) => {
+    if (!imageId) return;
+    const cached = thumbCache.get(imageId);
+    if (cached) {
+      const img = el('img', 'clip-thumb');
+      img.alt = t('clipboard.imageLabel');
+      img.src = cached;
+      imgWrap.replaceChildren(img);
+      return;
+    }
+    if (thumbInFlight.has(imageId)) return;
+    thumbInFlight.add(imageId);
+    try {
+      const dataUrl = await invoke('get_clipboard_image_preview', {
+        imageId,
+        full: false,
+      });
+      if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+        thumbCache.set(imageId, dataUrl);
+        if (imgWrap.isConnected) {
+          const img = el('img', 'clip-thumb');
+          img.alt = t('clipboard.imageLabel');
+          img.src = dataUrl;
+          imgWrap.replaceChildren(img);
+        }
+      }
+    } catch {
+      // keep placeholder icon
+    } finally {
+      thumbInFlight.delete(imageId);
     }
   };
 
@@ -226,27 +288,47 @@ export function createClipboardTabView({
     }
 
     filtered.forEach((item, idx) => {
+      const isImage = item.kind === 'image';
       const card = el(
         'div',
-        `clip-card${item.pinned ? ' is-pinned' : ''}${idx === selectedIdx ? ' is-selected' : ''}`,
+        `clip-card${isImage ? ' is-image' : ''}${item.pinned ? ' is-pinned' : ''}${idx === selectedIdx ? ' is-selected' : ''}`,
       );
       card.setAttribute('role', 'option');
       card.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
-      card.title = item.text;
+      card.title = isImage
+        ? `${t('clipboard.imageLabel')} (${item.width || 0} × ${item.height || 0})`
+        : item.text;
+
+      if (isImage) {
+        const thumbWrap = el('div', 'clip-thumb-wrap');
+        thumbWrap.appendChild(makeImageSvg(16));
+        card.appendChild(thumbWrap);
+        loadThumb(item.imageId, thumbWrap);
+      }
 
       const bodyCol = el('div', 'clip-card-body');
-      const preview = el('div', 'clip-card-text', item.text);
+      const preview = el('div', 'clip-card-text', isImage ? t('clipboard.imageLabel') : item.text);
       const meta = el('div', 'clip-card-meta');
       if (item.pinned) {
         const pinTag = el('span', 'clip-pin-tag');
         pinTag.appendChild(makePinSvg(true, 11));
         meta.appendChild(pinTag);
       }
-      meta.append(
-        el('span', '', t('clipboard.charsCount', { count: item.charCount || item.text.length })),
-        el('span', '', '·'),
-        el('span', '', formatRelativeTime(item.createdAtMs)),
-      );
+      if (isImage) {
+        meta.append(
+          el('span', '', `${item.width || 0} × ${item.height || 0}`),
+          el('span', '', '·'),
+          el('span', '', formatByteSize(item.sizeBytes)),
+          el('span', '', '·'),
+          el('span', '', formatRelativeTime(item.createdAtMs)),
+        );
+      } else {
+        meta.append(
+          el('span', '', t('clipboard.charsCount', { count: item.charCount || item.text.length })),
+          el('span', '', '·'),
+          el('span', '', formatRelativeTime(item.createdAtMs)),
+        );
+      }
       bodyCol.append(preview, meta);
 
       const actions = el('div', 'clip-card-actions');
@@ -267,17 +349,6 @@ export function createClipboardTabView({
         }
       });
 
-      const toNoteBtn = el('button', 'clip-icon-btn is-note');
-      toNoteBtn.type = 'button';
-      const toNoteTitle = t('clipboard.sendToNoteTitle');
-      toNoteBtn.title = toNoteTitle;
-      toNoteBtn.setAttribute('aria-label', toNoteTitle);
-      toNoteBtn.appendChild(makeSendToNoteSvg(14));
-      toNoteBtn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        if (typeof onSendToNote === 'function') onSendToNote(item.text);
-      });
-
       const delBtn = el('button', 'clip-icon-btn is-danger');
       delBtn.type = 'button';
       const delTitle = t('clipboard.deleteTitle');
@@ -287,6 +358,7 @@ export function createClipboardTabView({
       delBtn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         try {
+          if (item.imageId) thumbCache.delete(item.imageId);
           const snap = await invoke('delete_clipboard_item', { id: item.id });
           applySnapshot(snap);
         } catch (err) {
@@ -294,14 +366,29 @@ export function createClipboardTabView({
         }
       });
 
-      actions.append(pinBtn, toNoteBtn, delBtn);
+      if (isImage) {
+        actions.append(pinBtn, delBtn);
+      } else {
+        const toNoteBtn = el('button', 'clip-icon-btn is-note');
+        toNoteBtn.type = 'button';
+        const toNoteTitle = t('clipboard.sendToNoteTitle');
+        toNoteBtn.title = toNoteTitle;
+        toNoteBtn.setAttribute('aria-label', toNoteTitle);
+        toNoteBtn.appendChild(makeSendToNoteSvg(14));
+        toNoteBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (typeof onSendToNote === 'function') onSendToNote(item.text);
+        });
+        actions.append(pinBtn, toNoteBtn, delBtn);
+      }
+
       card.append(bodyCol, actions);
       card.addEventListener('mouseenter', () => {
         if (selectedIdx === idx) return;
         selectedIdx = idx;
         syncSelectedCard();
       });
-      card.addEventListener('click', () => copyItem(item));
+      card.addEventListener('click', (ev) => copyItem(item, { forceCopyOnly: ev.shiftKey }));
       listEl.appendChild(card);
     });
   };
@@ -310,6 +397,10 @@ export function createClipboardTabView({
     if (!snap || typeof snap !== 'object') return;
     items = Array.isArray(snap.items) ? snap.items : [];
     paused = Boolean(snap.paused);
+    const liveImgIds = new Set(items.filter((i) => i.imageId).map((i) => i.imageId));
+    for (const cachedId of Array.from(thumbCache.keys())) {
+      if (!liveImgIds.has(cachedId)) thumbCache.delete(cachedId);
+    }
     renderList();
   };
 
@@ -343,7 +434,7 @@ export function createClipboardTabView({
     if (ev.key === 'Enter' && ev.target?.tagName !== 'BUTTON') {
       if (filtered[selectedIdx]) {
         ev.preventDefault();
-        copyItem(filtered[selectedIdx]);
+        copyItem(filtered[selectedIdx], { forceCopyOnly: ev.shiftKey });
         return true;
       }
     }

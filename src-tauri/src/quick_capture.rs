@@ -15,6 +15,7 @@ const CLIPBOARD_HEIGHT_LOGICAL: f64 = 476.0;
 
 static LAST_CAPTURE_SHOWN_MS: AtomicU64 = AtomicU64::new(0);
 static PREV_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(0);
+static LAST_TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,20 +55,30 @@ fn tab_size(tab: &str) -> (f64, f64) {
 }
 
 #[cfg(windows)]
-fn capture_prev_foreground_hwnd() {
-    use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+fn is_auxiliary_slate_window(app: &tauri::AppHandle, fg_raw: isize) -> bool {
+    const EXCLUDED_LABELS: &[&str] = &["quick_capture", "dynamic_island", "island", "startup_toast"];
+    for label in EXCLUDED_LABELS {
+        if let Some(w) = app.get_webview_window(label) {
+            if let Ok(hwnd) = w.hwnd() {
+                if hwnd.0 as isize == fg_raw {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn capture_prev_foreground_hwnd(app: &tauri::AppHandle) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow};
 
     unsafe {
         let fg = GetForegroundWindow();
-        if (fg.0 as isize) == 0 {
-            PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
-            return;
-        }
-        let mut fg_pid: u32 = 0;
-        let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-        if fg_pid != 0 && fg_pid != GetCurrentProcessId() {
-            PREV_FOREGROUND_HWND.store(fg.0 as isize, Ordering::SeqCst);
+        let raw = fg.0 as isize;
+        if raw != 0 && IsWindow(fg).as_bool() && !is_auxiliary_slate_window(app, raw) {
+            PREV_FOREGROUND_HWND.store(raw, Ordering::SeqCst);
+            LAST_TARGET_HWND.store(raw, Ordering::SeqCst);
         } else {
             PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
         }
@@ -75,7 +86,7 @@ fn capture_prev_foreground_hwnd() {
 }
 
 #[cfg(not(windows))]
-fn capture_prev_foreground_hwnd() {
+fn capture_prev_foreground_hwnd(_app: &tauri::AppHandle) {
     PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
 }
 
@@ -137,6 +148,84 @@ fn hide_internal(app: &tauri::AppHandle, restore_focus: bool) -> Result<(), Stri
     Ok(())
 }
 
+#[cfg(windows)]
+fn send_ctrl_v_to_previous(target_raw: isize) {
+    use std::time::Duration;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, IsWindow, SetForegroundWindow,
+    };
+
+    std::thread::sleep(Duration::from_millis(80));
+
+    if target_raw != 0 {
+        let target = HWND(target_raw as *mut std::ffi::c_void);
+        unsafe {
+            if IsWindow(target).as_bool() && GetForegroundWindow() != target {
+                let _ = SetForegroundWindow(target);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    // Wait briefly for Alt/Win/Shift modifiers to be released before sending Ctrl+V.
+    for _ in 0..10 {
+        let mod_held = unsafe {
+            let alt = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+            let lwin = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0;
+            let rwin = (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+            let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+            alt || lwin || rwin || shift
+        };
+        if !mod_held {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    let make_key = |vk: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+
+    let inputs = [
+        make_key(VK_CONTROL.0, false),
+        make_key(VK_V.0, false),
+        make_key(VK_V.0, true),
+        make_key(VK_CONTROL.0, true),
+    ];
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(not(windows))]
+fn send_ctrl_v_to_previous(_target_raw: isize) {}
+
+pub fn hide_and_paste_to_previous(app: &tauri::AppHandle) {
+    let target_raw = LAST_TARGET_HWND.load(Ordering::SeqCst);
+    PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
+        let _ = win.hide();
+    }
+    std::thread::Builder::new()
+        .name("slate-auto-paste".to_string())
+        .spawn(move || send_ctrl_v_to_previous(target_raw))
+        .ok();
+}
+
 pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> Result<(), String> {
     let resolved = normalize_tab(tab);
     let Some(win) = app.get_webview_window(CAPTURE_LABEL) else {
@@ -145,7 +234,7 @@ pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> R
 
     let already_visible = win.is_visible().unwrap_or(false);
     if !already_visible {
-        capture_prev_foreground_hwnd();
+        capture_prev_foreground_hwnd(app);
     }
 
     apply_panel_size(&win, resolved, !already_visible);

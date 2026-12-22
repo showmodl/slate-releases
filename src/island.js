@@ -426,6 +426,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'toast-urgency-critical',
         'island-toast-mic-muted',
         'island-toast-mic-unmuted',
+        'island-toast-ocr-ok',
+        'island-toast-ocr-empty',
       );
     }
   };
@@ -590,11 +592,14 @@ document.addEventListener('DOMContentLoaded', () => {
       'toast-urgency-critical',
       'island-toast-mic-muted',
       'island-toast-mic-unmuted',
+      'island-toast-ocr-ok',
+      'island-toast-ocr-empty',
     );
     capsule.classList.add(`toast-urgency-${urgency}`);
 
     const kind = item.kind || 'info';
     const isMicToast = kind === 'mic_muted' || kind === 'mic_unmuted';
+    const isOcrToast = kind === 'ocr_ok' || kind === 'ocr_empty';
     const isInteractive = Boolean(item.interactive || (Array.isArray(item.actions) && item.actions.length > 0));
 
     let badge = t('toast.infoBadge');
@@ -608,6 +613,11 @@ document.addEventListener('DOMContentLoaded', () => {
       badge = '';
       title = muted ? t('mic.mutedTitle') : t('mic.unmutedTitle');
       subtitle = subtitle ? localizeAudioDeviceName(subtitle) : '';
+    } else if (isOcrToast) {
+      const ok = kind === 'ocr_ok';
+      capsule.classList.add(ok ? 'island-toast-ocr-ok' : 'island-toast-ocr-empty');
+      badge = 'OCR';
+      title = ok ? t('ocr.toastCopied') : t('ocr.toastEmpty');
     } else if (kind === 'greeting') {
       badge = 'SLATE';
       icon = '✦';
@@ -662,6 +672,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (toastIconEl) {
       if (isMicToast) {
         toastIconEl.replaceChildren(makeMicToastSvg(kind === 'mic_muted'));
+      } else if (isOcrToast) {
+        toastIconEl.textContent = kind === 'ocr_ok' ? '✓' : '○';
       } else {
         toastIconEl.textContent = icon;
       }

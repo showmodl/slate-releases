@@ -289,11 +289,15 @@ pub async fn pick_space_wallpaper(
         _ => ("Choose workspace wallpaper", "Images"),
     };
 
+    let parent_win = app.get_webview_window("main");
     let picked = crate::run_on_sta_thread(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(filter_label, ALLOWED_EXTS)
-            .pick_file()
+        crate::dialog_with_main_parent(
+            rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter(filter_label, ALLOWED_EXTS),
+            parent_win.as_ref(),
+        )
+        .pick_file()
     })
     .await?;
 
@@ -627,28 +631,40 @@ mod win_shelf {
         }
     }
 
-    pub fn pick_files_no_dereference(lang: &str) -> Vec<String> {
+    pub fn pick_files_no_dereference(
+        lang: &str,
+        parent: Option<&tauri::WebviewWindow>,
+    ) -> Vec<String> {
         let _com = StaComGuard::init();
         let (all_label, prog_label) = file_filter_labels(lang);
+        let owner_hwnd = parent
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| HWND(h.0 as _))
+            .unwrap_or_default();
 
-        if let Some(paths) = try_native_open_dialog(all_label, prog_label) {
+        if let Some(paths) = try_native_open_dialog(all_label, prog_label, owner_hwnd) {
             return paths;
         }
 
-        rfd::FileDialog::new()
-            .add_filter(all_label, &["*"])
-            .add_filter(
+        crate::dialog_with_main_parent(
+            rfd::FileDialog::new().add_filter(all_label, &["*"]).add_filter(
                 prog_label,
                 &["exe", "lnk", "url", "bat", "cmd", "appref-ms"],
-            )
-            .pick_files()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect()
+            ),
+            parent,
+        )
+        .pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
     }
 
-    fn try_native_open_dialog(all_label: &str, prog_label: &str) -> Option<Vec<String>> {
+    fn try_native_open_dialog(
+        all_label: &str,
+        prog_label: &str,
+        owner_hwnd: HWND,
+    ) -> Option<Vec<String>> {
         unsafe {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -676,7 +692,7 @@ mod win_shelf {
             ];
             let _ = dialog.SetFileTypes(&specs);
 
-            match dialog.Show(HWND::default()) {
+            match dialog.Show(owner_hwnd) {
                 Ok(()) => {}
                 Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Some(Vec::new()),
                 Err(_) => return None,
@@ -881,19 +897,24 @@ mod win_shelf {
 
 #[cfg(not(windows))]
 mod win_shelf {
-    pub fn pick_files_no_dereference(lang: &str) -> Vec<String> {
+    pub fn pick_files_no_dereference(
+        lang: &str,
+        parent: Option<&tauri::WebviewWindow>,
+    ) -> Vec<String> {
         let all_label = match lang {
             "en" => "All files & shortcuts",
             "uk" => "Усі файли та ярлики",
             _ => "Все файлы и ярлыки",
         };
-        rfd::FileDialog::new()
-            .add_filter(all_label, &["*"])
-            .pick_files()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect()
+        crate::dialog_with_main_parent(
+            rfd::FileDialog::new().add_filter(all_label, &["*"]),
+            parent,
+        )
+        .pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
     }
 
     pub fn extract_icon_data_url(_path: &str) -> Option<String> {
@@ -905,8 +926,11 @@ mod win_shelf {
     }
 }
 
-pub fn pick_files_no_dereference(lang: &str) -> Vec<String> {
-    win_shelf::pick_files_no_dereference(lang)
+pub fn pick_files_no_dereference(
+    lang: &str,
+    parent: Option<&tauri::WebviewWindow>,
+) -> Vec<String> {
+    win_shelf::pick_files_no_dereference(lang, parent)
 }
 
 pub fn extract_path_icon_data_url(path: &str) -> Option<String> {

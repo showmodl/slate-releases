@@ -12,6 +12,7 @@ const DEFAULT_HOTKEYS = {
   toggleIsland: 'Alt + M',
   quickCapture: 'Alt + Space',
   toggleMicMute: 'Alt + G',
+  screenOcr: 'Alt + Shift + T',
 };
 
 function el(tag, className, text) {
@@ -132,6 +133,7 @@ function buildStepVisual(stepIdx, hotkeys) {
     list.append(
       el('span', 'tour-mini-chip', `${t('onboarding.s7ChipAi')} · Alt + A`),
       makeKbd(hotkeys.quickCapture),
+      makeKbd(hotkeys.screenOcr),
       el('span', 'tour-mini-chip', t('onboarding.s7ChipGuard')),
     );
     box.appendChild(list);
@@ -336,6 +338,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
           toggleIsland: formatHotkey(cfg.hotkeys.toggleIsland, DEFAULT_HOTKEYS.toggleIsland),
           quickCapture: formatHotkey(cfg.hotkeys.quickCapture, DEFAULT_HOTKEYS.quickCapture),
           toggleMicMute: formatHotkey(cfg.hotkeys.toggleMicMute, DEFAULT_HOTKEYS.toggleMicMute),
+          screenOcr: formatHotkey(cfg.hotkeys.screenOcr, DEFAULT_HOTKEYS.screenOcr),
         };
         renderSlide(false);
       })

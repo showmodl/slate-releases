@@ -8,6 +8,7 @@ mod media_audio;
 mod mic_mute;
 mod note_media;
 mod notify_sound;
+mod ocr;
 mod power_timer;
 mod quick_capture;
 mod routines;
@@ -111,10 +112,23 @@ where
     .map_err(|e| e.to_string())?
 }
 
+pub fn dialog_with_main_parent(
+    dialog: rfd::FileDialog,
+    parent: Option<&tauri::WebviewWindow>,
+) -> rfd::FileDialog {
+    if let Some(win) = parent {
+        dialog.set_parent(win)
+    } else {
+        dialog
+    }
+}
+
 #[tauri::command]
 async fn pick_local_files(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     let lang = crate::settings::app_effective_language(&app);
-    run_on_sta_thread(move || system_app::pick_files_no_dereference(&lang)).await
+    let parent_win = app.get_webview_window("main");
+    run_on_sta_thread(move || system_app::pick_files_no_dereference(&lang, parent_win.as_ref()))
+        .await
 }
 
 #[tauri::command]
@@ -125,9 +139,9 @@ async fn pick_local_folder(app: tauri::AppHandle) -> Result<Option<String>, Stri
         "uk" => "Вибрати папку",
         _ => "Выбрать папку",
     };
+    let parent_win = app.get_webview_window("main");
     run_on_sta_thread(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
+        dialog_with_main_parent(rfd::FileDialog::new().set_title(title), parent_win.as_ref())
             .pick_folder()
             .map(|p| p.to_string_lossy().into_owned())
     })
@@ -158,6 +172,7 @@ pub fn run() {
         .manage(power_timer::PowerTimerState::default())
         .manage(clipboard::ClipboardState::default())
         .manage(launcher::LauncherState::default())
+        .manage(ocr::OcrOverlayState::default())
         .setup(|app| {
             let initial_settings = settings::load_settings_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
@@ -375,6 +390,12 @@ pub fn run() {
             note_media::cleanup_orphaned_note_media,
             launcher::get_installed_apps,
             launcher::launch_installed_app,
+            ocr::start_screen_ocr,
+            ocr::cancel_screen_ocr,
+            ocr::get_ocr_languages,
+            ocr::complete_screen_ocr,
+            ocr::ocr_clipboard_image,
+            ocr::ocr_image_bytes,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

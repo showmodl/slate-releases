@@ -1,7 +1,16 @@
 import { t, onLanguageChange } from './i18n.js';
 
-// Ordered newest -> oldest. Add future releases (e.g. '1.9.0') at index 0.
+// Ordered newest -> oldest. Add future releases (e.g. '2.1.0') at index 0.
 export const RELEASE_HISTORY = [
+  {
+    version: '2.0.0',
+    slides: [
+      { id: 'v200-palette', keyPrefix: 'changelog.v200_s1' },
+      { id: 'v200-calc', keyPrefix: 'changelog.v200_s2' },
+      { id: 'v200-clipboard', keyPrefix: 'changelog.v200_s3' },
+      { id: 'v200-ocr', keyPrefix: 'changelog.v200_s4' },
+    ],
+  },
   {
     version: '1.9.0',
     slides: [
@@ -83,7 +92,38 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v190-notepad') {
+  if (cardId === 'v200-palette') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Alt + Space'),
+      el('span', 'tour-mini-chip', 'Ctrl + P'),
+      el('span', 'tour-mini-chip', t('changelog.v200_s1_tag')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v200-calc') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', '12 * 45'),
+      el('span', 'tour-mini-chip', '100 USD → UAH'),
+      el('span', 'tour-mini-chip', t('changelog.v200_s2_tag')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v200-clipboard') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Ctrl + V'),
+      el('span', 'tour-mini-chip', t('changelog.v200_s3_tag')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v200-ocr') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Alt + Shift + T'),
+      el('span', 'tour-mini-chip', 'Windows OCR'),
+      el('span', 'tour-mini-chip', 'Epic Games'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v190-notepad') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       el('span', 'tour-mini-chip', '# · - · >'),

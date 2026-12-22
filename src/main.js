@@ -2957,6 +2957,7 @@ document.addEventListener('DOMContentLoaded', () => {
           { field: 'toggleIsland', labelKey: 'settings.hotkeyToggleIsland' },
           { field: 'quickCapture', labelKey: 'settings.hotkeyQuickCapture' },
           { field: 'toggleMicMute', labelKey: 'settings.hotkeyMicMute' },
+          { field: 'screenOcr', labelKey: 'settings.hotkeyScreenOcr' },
         ];
         const hkRowRefs = {};
         hkActions.forEach(({ field, labelKey }) => {
@@ -3281,6 +3282,7 @@ document.addEventListener('DOMContentLoaded', () => {
             toggleIsland: loadedCfg?.hotkeys?.toggleIsland || 'Alt+M',
             quickCapture: loadedCfg?.hotkeys?.quickCapture || 'Alt+Space',
             toggleMicMute: loadedCfg?.hotkeys?.toggleMicMute || 'Alt+G',
+            screenOcr: loadedCfg?.hotkeys?.screenOcr || 'Alt+Shift+T',
           },
           disable_hotkeys_in_fullscreen_games:
             typeof loadedCfg?.disable_hotkeys_in_fullscreen_games === 'boolean'
@@ -3369,6 +3371,7 @@ document.addEventListener('DOMContentLoaded', () => {
             toggleIsland: 'Alt+M',
             quickCapture: 'Alt+Space',
             toggleMicMute: 'Alt+G',
+            screenOcr: 'Alt+Shift+T',
           };
           hkActions.forEach(({ field, labelKey }) => {
             const ref = hkRowRefs[field];
@@ -3472,6 +3475,7 @@ document.addEventListener('DOMContentLoaded', () => {
               toggleIsland: 'Alt+M',
               quickCapture: 'Alt+Space',
               toggleMicMute: 'Alt+G',
+              screenOcr: 'Alt+Shift+T',
             };
             if (res?.errorCode) {
               setHkStatus(mapHotkeyErrorKey(res.errorCode), true);

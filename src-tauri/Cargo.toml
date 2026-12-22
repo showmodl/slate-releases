@@ -1,6 +1,6 @@
 [package]
 name = "slate"
-version = "1.9.0"
+version = "2.0.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -33,7 +33,11 @@ tauri-plugin-single-instance = "2"
 windows = { version = "0.58", features = [
     "Foundation",
     "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
     "Media_Control",
+    "Media_Ocr",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",

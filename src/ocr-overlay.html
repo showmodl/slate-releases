@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate OCR</title>
+  <style>
+    :root {
+      --ocr-accent: #38bdf8;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: "Segoe UI", Inter, sans-serif;
+      cursor: crosshair;
+    }
+    .ocr-stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      cursor: crosshair;
+    }
+    .ocr-veil {
+      position: fixed;
+      inset: 0;
+      background: rgba(7, 10, 18, 0.34);
+      pointer-events: none;
+    }
+    .ocr-veil[hidden] {
+      display: none;
+    }
+    .ocr-selection {
+      position: fixed;
+      border: 2px solid var(--ocr-accent);
+      border-radius: 3px;
+      box-shadow: 0 0 0 9999px rgba(7, 10, 18, 0.42), 0 0 18px rgba(56, 189, 248, 0.25);
+      background: transparent;
+      pointer-events: none;
+    }
+    .ocr-selection[hidden] {
+      display: none;
+    }
+    .ocr-dims {
+      position: fixed;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(12, 16, 26, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #e0f2fe;
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .ocr-dims[hidden] {
+      display: none;
+    }
+    .ocr-hud {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 12px 7px 14px;
+      border-radius: 999px;
+      background: rgba(14, 18, 28, 0.88);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      color: #f1f5f9;
+      font-size: 12.5px;
+      cursor: default;
+      z-index: 10;
+    }
+    .ocr-hud-icon {
+      display: inline-flex;
+      color: var(--ocr-accent);
+      flex-shrink: 0;
+    }
+    .ocr-hud-hint {
+      white-space: nowrap;
+      color: rgba(241, 245, 249, 0.9);
+      font-weight: 500;
+    }
+    .ocr-lang-select {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: inherit;
+      outline: none;
+      cursor: pointer;
+    }
+    .ocr-lang-select option {
+      background: #111521;
+      color: #f8fafc;
+    }
+    .ocr-lang-select[hidden] {
+      display: none;
+    }
+  </style>
+  <script type="module" src="ocr-overlay.js" defer></script>
+</head>
+<body>
+  <div id="ocr-stage" class="ocr-stage">
+    <div id="ocr-veil" class="ocr-veil"></div>
+    <div id="ocr-selection" class="ocr-selection" hidden></div>
+    <div id="ocr-dims" class="ocr-dims" hidden></div>
+    <div id="ocr-hud" class="ocr-hud">
+      <span class="ocr-hud-icon" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+          <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+          <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+          <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+          <line x1="7" y1="12" x2="17" y2="12" />
+        </svg>
+      </span>
+      <span id="ocr-hint" class="ocr-hud-hint" data-i18n="ocr.overlayHint">Select a text area · Esc to cancel</span>
+      <select id="ocr-lang-select" class="ocr-lang-select" hidden></select>
+    </div>
+  </div>
+</body>
+</html>

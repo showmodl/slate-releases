@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for main, quick_capture, dynamic_island, and startup_toast windows",
-  "windows": ["main", "quick_capture", "dynamic_island", "startup_toast"],
+  "description": "Capability for main, quick_capture, dynamic_island, startup_toast, and ocr_overlay windows",
+  "windows": ["main", "quick_capture", "dynamic_island", "startup_toast", "ocr_overlay"],
   "permissions": [
     "core:default",
     "core:event:default",

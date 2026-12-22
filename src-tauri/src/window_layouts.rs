@@ -18,8 +18,8 @@ use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
-    MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, HDC, HMONITOR,
+    MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER,
@@ -31,13 +31,14 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{IShellWindows, IWebBrowserApp, ShellWindows};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumWindows, GetClassNameW, GetWindow, GetWindowLongPtrW,
-    GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SetForegroundWindow,
-    SetWindowPlacement, SetWindowPos, ShowWindow, ASFW_ANY, GWL_EXSTYLE, GW_OWNER, HWND_NOTOPMOST,
-    HWND_TOP, HWND_TOPMOST, MONITORINFOF_PRIMARY, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS,
-    WPF_RESTORETOMAXIMIZED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    AllowSetForegroundWindow, EnumChildWindows, EnumWindows, GetClassNameW, GetWindow,
+    GetWindowLongPtrW, GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+    SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, ASFW_ANY, GWL_EXSTYLE,
+    GW_OWNER, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MONITORINFOF_PRIMARY, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT,
+    WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 
 use crate::window_focus::{
@@ -458,6 +459,63 @@ fn is_ignored_window_class(class: &str) -> bool {
     )
 }
 
+fn should_skip_by_ex_style(ex_style: isize) -> bool {
+    (ex_style & WS_EX_TOOLWINDOW.0 as isize) != 0 && (ex_style & WS_EX_APPWINDOW.0 as isize) == 0
+}
+
+fn should_skip_by_owner(has_owner: bool, owner_visible: bool, is_app_window: bool) -> bool {
+    has_owner && owner_visible && !is_app_window
+}
+
+fn is_application_frame_host_exe(exe_path: &str) -> bool {
+    Path::new(exe_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.eq_ignore_ascii_case("applicationframehost.exe"))
+        .unwrap_or(false)
+}
+
+fn exe_file_stem_lower(path: &str) -> Option<String> {
+    let cleaned = path.trim().trim_matches('"').replace('/', "\\");
+    Path::new(&cleaned)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+struct ChildPidCtx {
+    host_pid: u32,
+    found_pid: Option<u32>,
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe extern "system" fn enum_uwp_child_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam.0 as *mut ChildPidCtx);
+    let mut child_pid = 0u32;
+    let _ = GetWindowThreadProcessId(hwnd, Some(&mut child_pid));
+    if child_pid != 0 && child_pid != ctx.host_pid {
+        ctx.found_pid = Some(child_pid);
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+fn resolve_uwp_child_pid(hwnd: HWND, host_pid: u32) -> Option<u32> {
+    let mut ctx = ChildPidCtx {
+        host_pid,
+        found_pid: None,
+    };
+    unsafe {
+        let _ = EnumChildWindows(
+            hwnd,
+            Some(enum_uwp_child_cb),
+            LPARAM(&mut ctx as *mut ChildPidCtx as isize),
+        );
+    }
+    ctx.found_pid
+}
+
 fn is_ignored_host_exe(exe_path: &str) -> bool {
     let base = Path::new(exe_path)
         .file_name()
@@ -520,15 +578,18 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if !ctx.include_minimized && iconic {
         return BOOL(1);
     }
-    if GetWindow(hwnd, GW_OWNER)
-        .map(|h| !h.0.is_null())
-        .unwrap_or(false)
-    {
+    let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    let is_app_window = (ex_style & WS_EX_APPWINDOW.0 as isize) != 0;
+    if should_skip_by_ex_style(ex_style) {
         return BOOL(1);
     }
-    let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    if (ex_style & WS_EX_TOOLWINDOW.0 as isize) != 0 {
-        return BOOL(1);
+    if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
+        if !owner.0.is_null() {
+            let owner_visible = IsWindowVisible(owner).as_bool();
+            if should_skip_by_owner(true, owner_visible, is_app_window) {
+                return BOOL(1);
+            }
+        }
     }
     // Windows 11 may DWM-cloak minimized shell/UWP windows; never drop iconic candidates during apply.
     if !iconic && is_window_cloaked(hwnd) {
@@ -547,10 +608,18 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if pid == 0 || pid == ctx.own_pid {
         return BOOL(1);
     }
-    let Some(exe_path) = get_process_exe_path(pid) else {
-        return BOOL(1);
-    };
-    if is_ignored_host_exe(&exe_path) {
+    let mut exe_path = get_process_exe_path(pid).unwrap_or_default();
+    if !exe_path.is_empty() && is_application_frame_host_exe(&exe_path) {
+        if let Some(child_pid) = resolve_uwp_child_pid(hwnd, pid) {
+            if child_pid == ctx.own_pid {
+                return BOOL(1);
+            }
+            if let Some(child_exe) = get_process_exe_path(child_pid) {
+                exe_path = child_exe;
+            }
+        }
+    }
+    if !exe_path.is_empty() && is_ignored_host_exe(&exe_path) {
         return BOOL(1);
     }
 
@@ -584,8 +653,11 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return BOOL(1);
     }
 
-    if is_explorer_exe_path(&exe_path) {
+    if !exe_path.is_empty() && is_explorer_exe_path(&exe_path) {
         return BOOL(1);
+    }
+    if exe_path.is_empty() {
+        exe_path = title.clone();
     }
 
     ctx.items.push(EnumeratedWindow {
@@ -671,21 +743,54 @@ fn find_matching_hwnd(
             .map(|w| w.hwnd);
     }
 
-    let want = norm(&resolve_exe_target_path(&slot.exe_path));
-    if want.is_empty() {
+    let want_resolved = norm(&resolve_exe_target_path(&slot.exe_path));
+    let want_raw = norm(&slot.exe_path);
+    if want_resolved.is_empty() && want_raw.is_empty() {
         return None;
     }
 
-    // Match exact non-Explorer app executable excluding windows already placed by earlier slots.
-    candidates
+    let unused_apps: Vec<&EnumeratedWindow> = candidates
         .iter()
-        .find(|w| {
-            !used.contains(&(w.hwnd.0 as isize))
-                && !w.is_folder
-                && !w.is_explorer_window
-                && norm(&w.exe_path) == want
-        })
-        .map(|w| w.hwnd)
+        .filter(|w| !used.contains(&(w.hwnd.0 as isize)) && !w.is_folder && !w.is_explorer_window)
+        .collect();
+
+    // Pass 1: exact case-insensitive executable path match.
+    if let Some(found) = unused_apps.iter().find(|w| {
+        let cand = norm(&w.exe_path);
+        (!want_resolved.is_empty() && cand == want_resolved)
+            || (!want_raw.is_empty() && cand == want_raw)
+    }) {
+        return Some(found.hwnd);
+    }
+
+    // Pass 2: case-insensitive file_stem fallback (survives Electron/Discord/VS Code version folders).
+    let want_stem = exe_file_stem_lower(&resolve_exe_target_path(&slot.exe_path))
+        .or_else(|| exe_file_stem_lower(&slot.exe_path));
+    if let Some(stem) = want_stem {
+        if stem != "applicationframehost" {
+            if let Some(found) = unused_apps.iter().find(|w| {
+                exe_file_stem_lower(&w.exe_path).as_deref() == Some(stem.as_str())
+                    && w.exe_path.contains('\\')
+            }) {
+                return Some(found.hwnd);
+            }
+        }
+    }
+
+    // Pass 3: title fallback when exe path could not be read or remained on ApplicationFrameHost.
+    let want_title = slot.title.trim().to_lowercase();
+    if !want_title.is_empty() {
+        if let Some(found) = unused_apps.iter().find(|w| {
+            let fallback_candidate = !w.exe_path.contains('\\')
+                || is_application_frame_host_exe(&w.exe_path)
+                || !slot.exe_path.contains('\\');
+            fallback_candidate && w.title.trim().to_lowercase() == want_title
+        }) {
+            return Some(found.hwnd);
+        }
+    }
+
+    None
 }
 
 fn launch_slot_target(slot: &WindowLayoutSlot) -> Result<(), String> {
@@ -755,6 +860,7 @@ unsafe fn restore_window_for_layout(hwnd: HWND, should_maximize: bool) {
             wp.showCmd = SW_SHOWNORMAL.0 as u32;
             let _ = SetWindowPlacement(hwnd, &wp);
         }
+        let _ = ShowWindow(hwnd, SW_RESTORE);
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         std::thread::sleep(Duration::from_millis(if was_iconic { 80 } else { 60 }));
 
@@ -901,22 +1007,71 @@ fn bring_layout_windows_to_front(placed_hwnds: &[HWND]) {
     }
 }
 
+fn is_valid_rect_coords(r: RectI32) -> bool {
+    r.left > -10_000
+        && r.top > -10_000
+        && (r.right - r.left) > 0
+        && (r.bottom - r.top) > 0
+}
+
+fn get_capture_rect_and_monitor(hwnd: HWND) -> Option<(RectI32, WorkMonitor, bool)> {
+    let iconic = unsafe { IsIconic(hwnd).as_bool() };
+    let zoomed = unsafe { IsZoomed(hwnd).as_bool() };
+
+    let mut wp = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    let has_wp = unsafe { GetWindowPlacement(hwnd, &mut wp).is_ok() };
+    let normal_rect = RectI32::from(wp.rcNormalPosition);
+
+    if iconic {
+        let hmon = unsafe {
+            if has_wp && is_valid_rect_coords(normal_rect) {
+                MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONEAREST)
+            } else {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            }
+        };
+        let mon = query_monitor_info(hmon)?;
+        let rect = if has_wp && is_valid_rect_coords(normal_rect) {
+            normal_rect
+        } else {
+            mon.rc_work
+        };
+        let maximized = has_wp && (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
+        return Some((rect, mon, maximized));
+    }
+
+    let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mon = query_monitor_info(hmon)?;
+    let ext_rect = get_window_rects(hwnd).map(|(_, ext)| ext);
+
+    if zoomed {
+        let rect = ext_rect
+            .filter(|r| is_valid_rect_coords(*r))
+            .or_else(|| (has_wp && is_valid_rect_coords(normal_rect)).then_some(normal_rect))
+            .unwrap_or(mon.rc_work);
+        return Some((rect, mon, true));
+    }
+
+    let rect = ext_rect
+        .filter(|r| is_valid_rect_coords(*r))
+        .or_else(|| (has_wp && is_valid_rect_coords(normal_rect)).then_some(normal_rect))?;
+    Some((rect, mon, false))
+}
+
 #[tauri::command]
 pub async fn capture_open_windows_layout() -> Result<Vec<WindowLayoutSlot>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let windows = enumerate_candidate_windows(false);
+        let windows = enumerate_candidate_windows(true);
         let mut slots = Vec::with_capacity(windows.len());
 
         for (idx, item) in windows.into_iter().enumerate() {
-            let Some((_win_rect, ext_rect)) = get_window_rects(item.hwnd) else {
+            let Some((rect, mon, maximized)) = get_capture_rect_and_monitor(item.hwnd) else {
                 continue;
             };
-            let hmon = unsafe { MonitorFromWindow(item.hwnd, MONITOR_DEFAULTTONEAREST) };
-            let Some(mon) = query_monitor_info(hmon) else {
-                continue;
-            };
-            let (x, y, w, h) = rel_rect_from_work_area(ext_rect, mon.rc_work);
-            let maximized = unsafe { IsZoomed(item.hwnd).as_bool() };
+            let (x, y, w, h) = rel_rect_from_work_area(rect, mon.rc_work);
 
             slots.push(WindowLayoutSlot {
                 id: format!("slot-{}-{}", idx + 1, (item.hwnd.0 as isize).unsigned_abs()),
@@ -1295,5 +1450,96 @@ mod tests {
             ..slot_tab.clone()
         };
         assert_eq!(super::find_matching_hwnd(&candidates, &used, &slot_virtual), Some(h_virtual));
+    }
+
+    #[test]
+    fn filters_toolwindow_and_owner_without_dropping_appwindow_or_hidden_owner() {
+        use windows::Win32::UI::WindowsAndMessaging::{WS_EX_APPWINDOW, WS_EX_TOOLWINDOW};
+
+        assert!(super::should_skip_by_ex_style(WS_EX_TOOLWINDOW.0 as isize));
+        assert!(!super::should_skip_by_ex_style(
+            (WS_EX_TOOLWINDOW.0 | WS_EX_APPWINDOW.0) as isize
+        ));
+        assert!(!super::should_skip_by_ex_style(0));
+
+        // Drop owned child popups only when owner is visible and child lacks WS_EX_APPWINDOW.
+        assert!(super::should_skip_by_owner(true, true, false));
+        assert!(!super::should_skip_by_owner(true, false, false));
+        assert!(!super::should_skip_by_owner(true, true, true));
+        assert!(!super::should_skip_by_owner(false, true, false));
+    }
+
+    #[test]
+    fn matches_exe_case_insensitively_and_falls_back_to_file_stem_on_version_change() {
+        use std::collections::HashSet;
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::HWND;
+
+        let h_discord_new = HWND(401 as *mut c_void);
+        let h_elevated = HWND(402 as *mut c_void);
+        let h_exact = HWND(403 as *mut c_void);
+        let candidates = vec![
+            super::EnumeratedWindow {
+                hwnd: h_discord_new,
+                title: "Discord".to_string(),
+                exe_path: r"C:\Users\Me\AppData\Local\Discord\app-1.0.9165\DISCORD.EXE".to_string(),
+                is_folder: false,
+                is_explorer_window: false,
+                folder_paths: Vec::new(),
+            },
+            super::EnumeratedWindow {
+                hwnd: h_elevated,
+                title: "Admin Tool".to_string(),
+                exe_path: "Admin Tool".to_string(),
+                is_folder: false,
+                is_explorer_window: false,
+                folder_paths: Vec::new(),
+            },
+            super::EnumeratedWindow {
+                hwnd: h_exact,
+                title: "Other Discord".to_string(),
+                exe_path: r"C:\Users\Me\AppData\Local\Discord\app-1.0.9100\Discord.exe".to_string(),
+                is_folder: false,
+                is_explorer_window: false,
+                folder_paths: Vec::new(),
+            },
+        ];
+
+        let used = HashSet::new();
+        let slot_exact = super::WindowLayoutSlot {
+            id: "d1".to_string(),
+            title: "Discord".to_string(),
+            exe_path: r"c:\users\me\appdata\local\discord\app-1.0.9100\discord.exe".to_string(),
+            is_folder: false,
+            monitor_id: None,
+            x: 0.0,
+            y: 0.0,
+            w: 0.5,
+            h: 1.0,
+            maximized: false,
+            launch_if_missing: true,
+        };
+        assert_eq!(super::find_matching_hwnd(&candidates, &used, &slot_exact), Some(h_exact));
+
+        // When exact path moved after auto-update, file_stem fallback finds the new version.
+        let slot_updated = super::WindowLayoutSlot {
+            exe_path: r"C:\Users\Me\AppData\Local\Discord\app-1.0.9000\Discord.exe".to_string(),
+            ..slot_exact.clone()
+        };
+        assert_eq!(
+            super::find_matching_hwnd(&candidates, &used, &slot_updated),
+            Some(h_discord_new)
+        );
+
+        // Unreadable exe path falls back by case-insensitive title.
+        let slot_elevated = super::WindowLayoutSlot {
+            title: "admin tool".to_string(),
+            exe_path: "Admin Tool".to_string(),
+            ..slot_exact
+        };
+        assert_eq!(
+            super::find_matching_hwnd(&candidates, &used, &slot_elevated),
+            Some(h_elevated)
+        );
     }
 }

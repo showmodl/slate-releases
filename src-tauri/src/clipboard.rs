@@ -1266,6 +1266,45 @@ pub fn stop_clipboard_listener() {
     win_listener::stop();
 }
 
+pub(crate) fn read_clipboard_image_bmp_bytes(
+    app: &tauri::AppHandle,
+    image_id: &str,
+) -> Result<Vec<u8>, String> {
+    let clean = image_id.trim();
+    if !is_valid_clip_image_id(clean) {
+        return Err("invalid_image_id".to_string());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dib = fs::read(dib_file_path(&dir, clean)).map_err(|_| "not_found".to_string())?;
+    wrap_dib_as_bmp(&dib)
+}
+
+pub(crate) fn store_and_write_text_to_clipboard(
+    app: &tauri::AppHandle,
+    state: &ClipboardState,
+    text: &str,
+) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    win_listener::write_clipboard_unicode_text(text)?;
+    let changed = if let Ok(mut store) = state.0.lock() {
+        store.next_seq = store.next_seq.wrapping_add(1);
+        let seq = store.next_seq;
+        let did_change = upsert_clipboard_item(&mut store.items, text, now_epoch_ms(), seq);
+        if did_change {
+            persist_store(&store);
+        }
+        did_change
+    } else {
+        false
+    };
+    if changed {
+        emit_clipboard_updated_if_visible(app);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_clipboard_history(state: tauri::State<'_, ClipboardState>) -> ClipboardSnapshot {
     state

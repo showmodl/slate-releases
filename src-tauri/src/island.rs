@@ -685,6 +685,37 @@ pub fn push_mic_status_toast(
     let _ = push_notification_internal(app, payload);
 }
 
+pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, preview: String) {
+    let compact = preview.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let subtitle = if compact.chars().count() > 65 {
+        let mut s: String = compact.chars().take(64).collect();
+        s.push('…');
+        s
+    } else {
+        compact
+    };
+    let payload = IslandNotificationPayload {
+        id: "ocr-result".to_string(),
+        kind: if found {
+            "ocr_ok".to_string()
+        } else {
+            "ocr_empty".to_string()
+        },
+        title: String::new(),
+        subtitle,
+        urgency: if found {
+            "calm".to_string()
+        } else {
+            "warn".to_string()
+        },
+        duration_ms: 2400,
+        sound: "normal".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
 #[tauri::command]
 pub fn show_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
     show_island_internal(&app)

@@ -407,6 +407,13 @@ const ICON_PATHS = {
     '<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   ],
   close: ['<path d="M18 6 6 18"/>', '<path d="m6 6 12 12"/>'],
+  ocr: [
+    '<path d="M3 7V5a2 2 0 0 1 2-2h2"/>',
+    '<path d="M17 3h2a2 2 0 0 1 2 2v2"/>',
+    '<path d="M21 17v2a2 2 0 0 1-2 2h-2"/>',
+    '<path d="M7 21H5a2 2 0 0 1-2-2v-2"/>',
+    '<line x1="7" y1="12" x2="17" y2="12"/>',
+  ],
 };
 
 function makeIcon(name, size = 15) {
@@ -800,6 +807,15 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
         actionType: 'open-settings',
       },
       {
+        id: 'slate:screen-ocr',
+        category: 'slate',
+        icon: 'ocr',
+        title: t('palette.actionScreenOcr'),
+        subtitle: '',
+        keywords: 'ocr extract scan text screen photo video \u0442\u0435\u043a\u0441\u0442 \u0441\u043a\u0440\u0438\u043d \u0444\u043e\u0442\u043e \u0432\u0438\u0434\u0435\u043e \u0440\u043e\u0437\u043f\u0456\u0437\u043d\u0430\u0442\u0438 \u0440\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0442\u044c',
+        kind: 'screen-ocr',
+      },
+      {
         id: 'slate:manage-snippets',
         category: 'slate',
         icon: 'snippet',
@@ -1159,6 +1175,14 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
         setStatus(t('palette.calc.copied'), 1200);
         await new Promise((r) => setTimeout(r, 140));
         await onClose(true);
+        return;
+      }
+
+      if (item.kind === 'screen-ocr') {
+        await onClose(false);
+        setTimeout(() => {
+          invoke('start_screen_ocr').catch(() => {});
+        }, 60);
         return;
       }
 

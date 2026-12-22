@@ -19,6 +19,7 @@ struct RegisteredHotkeys {
     toggle_island: Option<Shortcut>,
     quick_capture: Option<Shortcut>,
     toggle_mic_mute: Option<Shortcut>,
+    screen_ocr: Option<Shortcut>,
 }
 
 fn registered_slot() -> &'static Mutex<RegisteredHotkeys> {
@@ -146,6 +147,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
         ("toggleIsland", hotkeys.toggle_island.as_str()),
         ("quickCapture", hotkeys.quick_capture.as_str()),
         ("toggleMicMute", hotkeys.toggle_mic_mute.as_str()),
+        ("screenOcr", hotkeys.screen_ocr.as_str()),
     ] {
         match parse_shortcut(raw) {
             Ok(sc) => match gs.register(sc) {
@@ -154,6 +156,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
                     "toggleIsland" => next.toggle_island = Some(sc),
                     "quickCapture" => next.quick_capture = Some(sc),
                     "toggleMicMute" => next.toggle_mic_mute = Some(sc),
+                    "screenOcr" => next.screen_ocr = Some(sc),
                     _ => {}
                 },
                 Err(err) => {
@@ -179,6 +182,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let island_sc = parse_shortcut(&hotkeys.toggle_island)?;
     let capture_sc = parse_shortcut(&hotkeys.quick_capture)?;
     let mic_sc = parse_shortcut(&hotkeys.toggle_mic_mute)?;
+    let ocr_sc = parse_shortcut(&hotkeys.screen_ocr)?;
 
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -189,6 +193,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
         ("toggleIsland", island_sc),
         ("quickCapture", capture_sc),
         ("toggleMicMute", mic_sc),
+        ("screenOcr", ocr_sc),
     ] {
         if let Err(err) = gs.register(sc) {
             eprintln!("Slate hotkey conflict on '{action}': {err}");
@@ -199,6 +204,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
             "toggleIsland" => next.toggle_island = Some(sc),
             "quickCapture" => next.quick_capture = Some(sc),
             "toggleMicMute" => next.toggle_mic_mute = Some(sc),
+            "screenOcr" => next.screen_ocr = Some(sc),
             _ => {}
         }
     }
@@ -268,6 +274,11 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
             return;
         }
         crate::quick_capture::handle_global_shortcut(app, state);
+    } else if reg.screen_ocr.as_ref() == Some(shortcut) {
+        if guard_games && is_fullscreen_game_active() {
+            return;
+        }
+        let _ = crate::ocr::open_ocr_overlay(app);
     }
 }
 
@@ -282,6 +293,7 @@ pub fn update_hotkeys(
         toggle_island: normalize_shortcut_str(&hotkeys.toggle_island)?,
         quick_capture: normalize_shortcut_str(&hotkeys.quick_capture)?,
         toggle_mic_mute: normalize_shortcut_str(&hotkeys.toggle_mic_mute)?,
+        screen_ocr: normalize_shortcut_str(&hotkeys.screen_ocr)?,
     };
 
     let all = [
@@ -289,6 +301,7 @@ pub fn update_hotkeys(
         &normalized.toggle_island,
         &normalized.quick_capture,
         &normalized.toggle_mic_mute,
+        &normalized.screen_ocr,
     ];
     for i in 0..all.len() {
         for j in (i + 1)..all.len() {

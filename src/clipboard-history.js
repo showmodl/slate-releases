@@ -73,6 +73,14 @@ const makeImageSvg = (size = 16) => makeSvg(size, [
   ['path', { d: 'm21 15-5-5L5 21' }],
 ]);
 
+const makeScanTextSvg = (size = 13) => makeSvg(size, [
+  ['path', { d: 'M3 7V5a2 2 0 0 1 2-2h2' }],
+  ['path', { d: 'M17 3h2a2 2 0 0 1 2 2v2' }],
+  ['path', { d: 'M21 17v2a2 2 0 0 1-2 2h-2' }],
+  ['path', { d: 'M7 21H5a2 2 0 0 1-2-2v-2' }],
+  ['line', { x1: '7', y1: '12', x2: '17', y2: '12' }],
+]);
+
 function formatByteSize(bytes) {
   const b = Number(bytes) || 0;
   if (b >= 1024 * 1024) {
@@ -367,7 +375,47 @@ export function createClipboardTabView({
       });
 
       if (isImage) {
-        actions.append(pinBtn, delBtn);
+        const ocrBtn = el('button', 'clip-icon-btn is-ocr');
+        ocrBtn.type = 'button';
+        const ocrTitle = t('clipboard.ocrImageTooltip');
+        ocrBtn.title = ocrTitle;
+        ocrBtn.setAttribute('aria-label', ocrTitle);
+        ocrBtn.appendChild(makeScanTextSvg(13));
+        ocrBtn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          if (ocrBtn.disabled) return;
+          ocrBtn.disabled = true;
+          ocrBtn.classList.add('is-loading');
+          try {
+            let lang = 'auto';
+            try {
+              lang = localStorage.getItem('slate_ocr_lang') || 'auto';
+            } catch {
+              lang = 'auto';
+            }
+            const res = await invoke('ocr_clipboard_image', {
+              imageId: item.imageId,
+              lang,
+            });
+            if (res?.text) {
+              setTempStatus(t('ocr.toastCopied'));
+              if (typeof onCopyDone === 'function') onCopyDone({ autoPasted: false });
+            } else {
+              setTempStatus(t('ocr.toastEmpty'));
+            }
+          } catch (err) {
+            const msg = String(err || '');
+            setTempStatus(
+              msg.includes('no_ocr_language_installed')
+                ? t('ocr.toastNoLang')
+                : t('common.errorPrefix', { error: err }),
+            );
+          } finally {
+            ocrBtn.disabled = false;
+            ocrBtn.classList.remove('is-loading');
+          }
+        });
+        actions.append(ocrBtn, pinBtn, delBtn);
       } else {
         const toNoteBtn = el('button', 'clip-icon-btn is-note');
         toNoteBtn.type = 'button';

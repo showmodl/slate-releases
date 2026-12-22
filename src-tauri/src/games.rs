@@ -345,29 +345,131 @@ fn extract_acf_value(line: &str, key: &str) -> Option<String> {
     Some(after[..end].to_string())
 }
 
-fn query_reg_sz(key: &str, value_name: &str) -> Option<String> {
-    let mut cmd = Command::new("reg");
-    cmd.args(["query", key, "/v", value_name]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let output = cmd.output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    for line in text.lines() {
-        if let Some(pos) = line.find("REG_SZ") {
-            let raw = line[pos + "REG_SZ".len()..].trim().trim_matches('"');
-            if !raw.is_empty() {
-                return Some(raw.replace('/', "\\"));
+#[cfg(windows)]
+fn expand_common_env_vars(raw: &str) -> String {
+    let mut out = raw.to_string();
+    for var in [
+        "PROGRAMDATA",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "ALLUSERSPROFILE",
+        "USERPROFILE",
+    ] {
+        let needle = format!("%{var}%");
+        if out.to_ascii_uppercase().contains(&needle) {
+            if let Ok(val) = std::env::var(var) {
+                let mut rebuilt = String::with_capacity(out.len() + val.len());
+                let mut rest = out.as_str();
+                while let Some(pos) = rest.to_ascii_uppercase().find(&needle) {
+                    rebuilt.push_str(&rest[..pos]);
+                    rebuilt.push_str(&val);
+                    rest = &rest[pos + needle.len()..];
+                }
+                rebuilt.push_str(rest);
+                out = rebuilt;
             }
         }
     }
+    out
+}
+
+#[cfg(windows)]
+fn query_reg_sz(key: &str, value_name: &str) -> Option<String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+    };
+
+    struct RegKeyGuard(HKEY);
+    impl Drop for RegKeyGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = RegCloseKey(self.0);
+                }
+            }
+        }
+    }
+
+    let (root, subkey_str) = if let Some(rest) = key.strip_prefix("HKLM\\") {
+        (HKEY_LOCAL_MACHINE, rest)
+    } else if let Some(rest) = key.strip_prefix("HKCU\\") {
+        (HKEY_CURRENT_USER, rest)
+    } else {
+        return None;
+    };
+
+    let subkey: Vec<u16> = subkey_str.encode_utf16().chain(std::iter::once(0)).collect();
+    let val_w: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let mut hkey = HKEY::default();
+    let open_res = unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey) };
+    if open_res != ERROR_SUCCESS {
+        return None;
+    }
+    let _guard = RegKeyGuard(hkey);
+
+    let mut val_type = REG_VALUE_TYPE(0);
+    let mut byte_len: u32 = 0;
+    let size_res = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(val_w.as_ptr()),
+            None,
+            Some(&mut val_type),
+            None,
+            Some(&mut byte_len),
+        )
+    };
+    if size_res != ERROR_SUCCESS || byte_len == 0 {
+        return None;
+    }
+    if val_type != REG_SZ && val_type != REG_EXPAND_SZ {
+        return None;
+    }
+
+    let mut buf = vec![0u8; byte_len as usize];
+    let read_res = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(val_w.as_ptr()),
+            None,
+            Some(&mut val_type),
+            Some(buf.as_mut_ptr()),
+            Some(&mut byte_len),
+        )
+    };
+    if read_res != ERROR_SUCCESS {
+        return None;
+    }
+
+    let u16_len = (byte_len as usize) / 2;
+    let mut wide = Vec::with_capacity(u16_len);
+    for chunk in buf[..u16_len * 2].chunks_exact(2) {
+        wide.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+    }
+    while wide.last() == Some(&0) {
+        wide.pop();
+    }
+
+    let raw = String::from_utf16_lossy(&wide);
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = if val_type == REG_EXPAND_SZ || trimmed.contains('%') {
+        expand_common_env_vars(trimmed)
+    } else {
+        trimmed.to_string()
+    };
+    let clean = expanded.trim().trim_matches('"').replace('/', "\\");
+    (!clean.is_empty()).then_some(clean)
+}
+
+#[cfg(not(windows))]
+fn query_reg_sz(_key: &str, _value_name: &str) -> Option<String> {
     None
 }
 
@@ -568,26 +670,50 @@ fn load_epic_catalog_cache_from_data_dir(
     }
 }
 
-fn collect_epic_manifest_dirs() -> Vec<PathBuf> {
-    let mut raw_candidates: Vec<PathBuf> = Vec::new();
-
+fn collect_epic_registry_app_data_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
     for (key, val_name) in [
         (r"HKLM\SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", "AppDataPath"),
         (r"HKLM\SOFTWARE\Epic Games\EpicGamesLauncher", "AppDataPath"),
         (r"HKCU\Software\Epic Games\EpicGamesLauncher", "AppDataPath"),
+    ] {
+        if let Some(reg_val) = query_reg_sz(key, val_name) {
+            let norm = normalize_path_key(&reg_val);
+            if !norm.is_empty() && seen.insert(norm) {
+                out.push(PathBuf::from(reg_val));
+            }
+        }
+    }
+    out
+}
+
+fn collect_epic_manifest_dirs(app_data_paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut raw_candidates: Vec<PathBuf> = Vec::new();
+
+    for base in app_data_paths {
+        if base
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("Manifests"))
+        {
+            raw_candidates.push(base.clone());
+        } else {
+            raw_candidates.push(base.join("Manifests"));
+            raw_candidates.push(base.clone());
+        }
+    }
+
+    for (key, val_name) in [
+        (r"HKCU\SOFTWARE\Epic Games\EOS", "ModSdkMetadataDir"),
         (r"HKCU\Software\Epic Games\EpicGamesLauncher", "ModSdkMetadataDir"),
     ] {
         if let Some(reg_val) = query_reg_sz(key, val_name) {
             let base = PathBuf::from(&reg_val);
-            if base
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("Manifests"))
-            {
-                raw_candidates.push(base);
-            } else {
-                raw_candidates.push(base.join("Manifests"));
-                raw_candidates.push(base);
+            raw_candidates.push(base.clone());
+            raw_candidates.push(base.join("Manifests"));
+            if let Some(parent) = base.parent() {
+                raw_candidates.push(parent.join("Manifests"));
             }
         }
     }
@@ -603,6 +729,18 @@ fn collect_epic_manifest_dirs() -> Vec<PathBuf> {
                 .join("Data")
                 .join("Manifests"),
         );
+    }
+
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").filter(|s| !s.is_empty()) {
+        let local = PathBuf::from(local_app_data);
+        raw_candidates.push(
+            local
+                .join("Epic")
+                .join("EpicGamesLauncher")
+                .join("Data")
+                .join("Manifests"),
+        );
+        raw_candidates.push(local.join("EpicGamesLauncher").join("Saved").join("Config"));
     }
 
     let mut seen = HashSet::new();
@@ -634,6 +772,37 @@ fn normalize_path_key(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn normalize_install_location(raw: &str) -> String {
+    let replaced = raw.trim().trim_matches('"').trim().replace('/', "\\");
+    let stripped = replaced.trim_end_matches('\\');
+    if stripped.len() == 2 && stripped.as_bytes()[1] == b':' {
+        format!("{stripped}\\")
+    } else {
+        stripped.to_string()
+    }
+}
+
+fn is_service_epic_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    lower.starts_with("ue_")
+        || lower.starts_with("unreal engine")
+        || lower.starts_with("unrealengine")
+        || lower.starts_with("directx")
+        || lower.starts_with("quixel")
+        || lower == "fab"
+        || lower.starts_with("fab ")
+        || lower.starts_with("fab_")
+        || lower.starts_with("fab-")
+        || lower == "eos"
+        || lower.starts_with("eos ")
+        || lower.starts_with("eos_")
+        || lower.starts_with("eos-")
+        || lower.starts_with("eosboot")
+}
+
 fn build_epic_launch_uri(namespace: &str, item_id: &str, app_name: &str) -> String {
     if !namespace.is_empty() && !item_id.is_empty() {
         format!("com.epicgames.launcher://apps/{namespace}%3A{item_id}%3A{app_name}?action=launch&silent=true")
@@ -649,18 +818,18 @@ fn should_include_epic_manifest(value: &Value, check_disk: bool) -> bool {
         return false;
     }
 
-    let install_loc = json_str(value, "InstallLocation").trim_matches('"').trim();
-    if install_loc.is_empty() || (check_disk && !Path::new(install_loc).is_dir()) {
+    let install_loc = normalize_install_location(json_str(value, "InstallLocation"));
+    if install_loc.is_empty() || (check_disk && !Path::new(&install_loc).is_dir()) {
         return false;
     }
 
     let app_name = json_str(value, "AppName");
-    if app_name.is_empty() || app_name.to_ascii_uppercase().starts_with("UE_") {
+    if app_name.is_empty() || is_service_epic_name(app_name) {
         return false;
     }
 
     let display_name = json_str(value, "DisplayName");
-    if display_name.to_ascii_lowercase().starts_with("unreal engine") {
+    if is_service_epic_name(display_name) {
         return false;
     }
 
@@ -678,9 +847,12 @@ fn should_include_epic_manifest(value: &Value, check_disk: bool) -> bool {
             .collect();
         if !lower.is_empty() {
             let has_games = lower.iter().any(|c| c == "games");
-            let is_non_game = lower
-                .iter()
-                .any(|c| matches!(c.as_str(), "engines" | "plugins" | "mods" | "dlc"));
+            let is_non_game = lower.iter().any(|c| {
+                matches!(
+                    c.as_str(),
+                    "engines" | "plugins" | "samples" | "addons" | "mods" | "dlc"
+                )
+            });
             if is_non_game && !has_games {
                 return false;
             }
@@ -699,7 +871,7 @@ fn parse_epic_manifest_value(
         return None;
     }
 
-    let install_loc = json_str(value, "InstallLocation").trim_matches('"').trim();
+    let install_loc = normalize_install_location(json_str(value, "InstallLocation"));
     let app_name = json_str(value, "AppName");
     let namespace = json_str(value, "CatalogNamespace");
     let item_id = json_str(value, "CatalogItemId");
@@ -715,7 +887,7 @@ fn parse_epic_manifest_value(
         }
     }
     if title.is_empty() {
-        title = Path::new(install_loc)
+        title = Path::new(&install_loc)
             .file_name()
             .and_then(|n| n.to_str())
             .filter(|s| !s.is_empty())
@@ -725,7 +897,7 @@ fn parse_epic_manifest_value(
 
     let mut cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
     let exe_path = if !launch_exe.is_empty() {
-        let candidate = Path::new(install_loc).join(launch_exe);
+        let candidate = Path::new(&install_loc).join(launch_exe);
         if candidate.is_file() {
             candidate.to_string_lossy().into_owned()
         } else {
@@ -750,7 +922,134 @@ fn parse_epic_manifest_value(
         exe_path,
     };
 
-    Some((info, app_name.to_ascii_lowercase(), normalize_path_key(install_loc)))
+    Some((
+        info,
+        app_name.to_ascii_lowercase(),
+        normalize_path_key(&install_loc),
+    ))
+}
+
+fn read_egstore_mancpn_meta(install_loc: &Path) -> Option<(String, String)> {
+    let egstore = install_loc.join(".egstore");
+    let entries = fs::read_dir(egstore).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let is_mancpn = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mancpn"));
+        if !is_mancpn {
+            continue;
+        }
+        let Ok(raw_bytes) = fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&raw_bytes);
+        let clean = text.trim_start_matches('\u{feff}');
+        let Ok(val) = serde_json::from_str::<Value>(clean) else {
+            continue;
+        };
+        let display_name = json_str(&val, "DisplayName").to_string();
+        let catalog_item_id = json_str(&val, "CatalogItemId").to_string();
+        if !display_name.is_empty() || !catalog_item_id.is_empty() {
+            return Some((display_name, catalog_item_id));
+        }
+    }
+    None
+}
+
+fn parse_launcher_installed_value(
+    value: &Value,
+    catalog: &HashMap<String, (String, String)>,
+    seen_apps: &mut HashSet<String>,
+    seen_paths: &mut HashSet<String>,
+    check_disk: bool,
+) -> Vec<(GameInfo, String)> {
+    let Some(list) = value.get("InstallationList").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+
+    for item in list {
+        let app_name_raw = json_str(item, "AppName");
+        let app_name = if !app_name_raw.is_empty() {
+            app_name_raw
+        } else {
+            json_str(item, "ArtifactId")
+        };
+        if app_name.is_empty() || is_service_epic_name(app_name) {
+            continue;
+        }
+
+        let install_loc = normalize_install_location(json_str(item, "InstallLocation"));
+        if install_loc.is_empty() || (check_disk && !Path::new(&install_loc).is_dir()) {
+            continue;
+        }
+
+        let app_key = app_name.to_ascii_lowercase();
+        let path_key = normalize_path_key(&install_loc);
+        if seen_apps.contains(&app_key) || seen_paths.contains(&path_key) {
+            continue;
+        }
+
+        let namespace = json_str(item, "NamespaceId");
+        let item_id = json_str(item, "ItemId");
+        let mancpn = check_disk
+            .then(|| read_egstore_mancpn_meta(Path::new(&install_loc)))
+            .flatten();
+        let mancpn_title = mancpn
+            .as_ref()
+            .map(|(d, _)| d.as_str())
+            .filter(|s| !s.is_empty());
+        let mancpn_item_id = mancpn
+            .as_ref()
+            .map(|(_, id)| id.as_str())
+            .filter(|s| !s.is_empty());
+
+        let cat_entry = catalog
+            .get(item_id)
+            .or_else(|| mancpn_item_id.and_then(|id| catalog.get(id)));
+
+        let title = mancpn_title
+            .map(str::to_string)
+            .or_else(|| {
+                cat_entry
+                    .map(|(t, _)| t.as_str())
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| {
+                Path::new(&install_loc)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(app_name)
+                    .to_string()
+            });
+        if is_service_epic_name(&title) {
+            continue;
+        }
+        let cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
+
+        seen_apps.insert(app_key);
+        seen_paths.insert(path_key);
+        out.push((
+            GameInfo {
+                id: format!("epic_{app_name}"),
+                title,
+                platform: "Epic".to_string(),
+                launch_uri: build_epic_launch_uri(namespace, item_id, app_name),
+                cover_url,
+                exe_path: String::new(),
+            },
+            install_loc,
+        ));
+    }
+
+    out
 }
 
 fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
@@ -759,7 +1058,8 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
     let mut seen_apps = HashSet::new();
     let mut seen_paths = HashSet::new();
 
-    let manifest_dirs = collect_epic_manifest_dirs();
+    let app_data_paths = collect_epic_registry_app_data_paths();
+    let manifest_dirs = collect_epic_manifest_dirs(&app_data_paths);
     let mut catalog = HashMap::new();
     let program_data = program_data_dir();
     load_epic_catalog_cache_from_data_dir(
@@ -800,11 +1100,13 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
             if let Some((info, app_key, path_key)) =
                 parse_epic_manifest_value(&value, &catalog, true)
             {
-                if seen_apps.insert(app_key) {
+                if !seen_apps.contains(&app_key) && !seen_paths.contains(&path_key) {
+                    seen_apps.insert(app_key);
                     seen_paths.insert(path_key);
-                    let install_loc = json_str(&value, "InstallLocation");
-                    if !install_loc.trim().is_empty() {
-                        install_dirs.push(install_loc.to_string());
+                    let install_loc =
+                        normalize_install_location(json_str(&value, "InstallLocation"));
+                    if !install_loc.is_empty() {
+                        install_dirs.push(install_loc);
                     }
                     games.push(info);
                 }
@@ -812,10 +1114,13 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
         }
     }
 
-    let mut launcher_candidates = vec![program_data
-        .join("Epic")
-        .join("UnrealEngineLauncher")
-        .join("LauncherInstalled.dat")];
+    let mut launcher_candidates = vec![
+        program_data
+            .join("Epic")
+            .join("UnrealEngineLauncher")
+            .join("LauncherInstalled.dat"),
+        PathBuf::from(r"C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat"),
+    ];
     if let Some(all_users) = std::env::var_os("ALLUSERSPROFILE").filter(|s| !s.is_empty()) {
         launcher_candidates.push(
             PathBuf::from(all_users)
@@ -824,8 +1129,28 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
                 .join("LauncherInstalled.dat"),
         );
     }
+    for app_data in &app_data_paths {
+        launcher_candidates.push(
+            app_data
+                .join("..")
+                .join("..")
+                .join("UnrealEngineLauncher")
+                .join("LauncherInstalled.dat"),
+        );
+        launcher_candidates.push(
+            app_data
+                .join("..")
+                .join("UnrealEngineLauncher")
+                .join("LauncherInstalled.dat"),
+        );
+    }
 
+    let mut seen_dat_paths = HashSet::new();
     for launcher_installed in launcher_candidates {
+        let key = normalize_path_key(&launcher_installed.to_string_lossy());
+        if !seen_dat_paths.insert(key) {
+            continue;
+        }
         let Ok(raw_bytes) = fs::read(&launcher_installed) else {
             continue;
         };
@@ -834,57 +1159,15 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
         let Ok(value) = serde_json::from_str::<Value>(clean) else {
             continue;
         };
-        let Some(list) = value.get("InstallationList").and_then(|v| v.as_array()) else {
-            continue;
-        };
-        for item in list {
-            let app_name = json_str(item, "AppName");
-            if app_name.is_empty() || app_name.to_ascii_uppercase().starts_with("UE_") {
-                continue;
-            }
-            let install_loc = json_str(item, "InstallLocation").trim_matches('"').trim();
-            if install_loc.is_empty() || !Path::new(install_loc).is_dir() {
-                continue;
-            }
-
-            let app_key = app_name.to_ascii_lowercase();
-            let path_key = normalize_path_key(install_loc);
-            if seen_apps.contains(&app_key) || seen_paths.contains(&path_key) {
-                continue;
-            }
-
-            let namespace = json_str(item, "NamespaceId");
-            let item_id = json_str(item, "ItemId");
-            let cat_entry = catalog.get(item_id);
-
-            let title = cat_entry
-                .map(|(t, _)| t.as_str())
-                .filter(|t| !t.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    Path::new(install_loc)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(app_name)
-                        .to_string()
-                });
-            if title.to_ascii_lowercase().starts_with("unreal engine") {
-                continue;
-            }
-            let cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
-
-            seen_apps.insert(app_key);
-            seen_paths.insert(path_key);
-            install_dirs.push(install_loc.to_string());
-            games.push(GameInfo {
-                id: format!("epic_{app_name}"),
-                title,
-                platform: "Epic".to_string(),
-                launch_uri: build_epic_launch_uri(namespace, item_id, app_name),
-                cover_url,
-                exe_path: String::new(),
-            });
+        for (info, install_loc) in parse_launcher_installed_value(
+            &value,
+            &catalog,
+            &mut seen_apps,
+            &mut seen_paths,
+            true,
+        ) {
+            install_dirs.push(install_loc);
+            games.push(info);
         }
     }
 
@@ -1170,12 +1453,16 @@ pub async fn pick_custom_game_exe(app: tauri::AppHandle) -> Result<Option<Custom
         "uk" => ("Вибрати файл гри", "Ігри та ярлики", "Усі файли"),
         _ => ("Выбрать файл игры", "Игры и ярлыки", "Все файлы"),
     };
+    let parent_win = app.get_webview_window("main");
     let picked = crate::run_on_sta_thread(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(filter_games, &["exe", "lnk", "bat", "cmd"])
-            .add_filter(filter_all, &["*"])
-            .pick_file()
+        crate::dialog_with_main_parent(
+            rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter(filter_games, &["exe", "lnk", "bat", "cmd"])
+                .add_filter(filter_all, &["*"]),
+            parent_win.as_ref(),
+        )
+        .pick_file()
     })
     .await?;
 
@@ -1213,11 +1500,15 @@ pub async fn pick_game_cover(
         "uk" => ("Вибрати обкладинку гри", "Зображення"),
         _ => ("Выбрать обложку игры", "Изображения"),
     };
+    let parent_win = app.get_webview_window("main");
     let picked = crate::run_on_sta_thread(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(filter_images, ALLOWED_COVER_EXTS)
-            .pick_file()
+        crate::dialog_with_main_parent(
+            rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter(filter_images, ALLOWED_COVER_EXTS),
+            parent_win.as_ref(),
+        )
+        .pick_file()
     })
     .await?;
 
@@ -1299,18 +1590,20 @@ mod tests {
 
     #[test]
     fn filters_and_parses_bom_epic_manifest() {
-        let raw = "\u{feff}{\"DisplayName\":\"Alan Wake\",\"InstallLocation\":\"C:\\\\Games\\\\AW\",\"AppName\":\"aw1\",\"CatalogNamespace\":\"ns\",\"CatalogItemId\":\"it\"}";
+        let raw = "\u{feff}{\"DisplayName\":\"Alan Wake\",\"InstallLocation\":\"C:/Games/AW/\",\"AppName\":\"aw1\",\"CatalogNamespace\":\"ns\",\"CatalogItemId\":\"it\",\"AppCategories\":[]}";
         let val: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap();
         assert!(should_include_epic_manifest(&val, false));
 
         let catalog = HashMap::new();
-        let (info, _, _) = parse_epic_manifest_value(&val, &catalog, false).unwrap();
+        let (info, app_key, path_key) = parse_epic_manifest_value(&val, &catalog, false).unwrap();
         assert_eq!(info.title, "Alan Wake");
         assert_eq!(info.platform, "Epic");
         assert_eq!(
             info.launch_uri,
             "com.epicgames.launcher://apps/ns%3Ait%3Aaw1?action=launch&silent=true"
         );
+        assert_eq!(app_key, "aw1");
+        assert_eq!(path_key, r"c:\games\aw");
 
         let dlc: Value = serde_json::from_str(
             r#"{"InstallLocation":"C:\\Games\\AW","AppName":"dlc1","MainGameAppName":"aw1"}"#,
@@ -1318,11 +1611,29 @@ mod tests {
         .unwrap();
         assert!(!should_include_epic_manifest(&dlc, false));
 
-        let engine: Value = serde_json::from_str(
+        for non_game_json in [
             r#"{"InstallLocation":"C:\\UE","AppName":"UE_5.4","AppCategories":["engines"]}"#,
+            r#"{"InstallLocation":"C:\\S","AppName":"Sample1","AppCategories":["samples"]}"#,
+            r#"{"InstallLocation":"C:\\A","AppName":"Addon1","AppCategories":["addons"]}"#,
+            r#"{"DisplayName":"Unreal Engine 5.4","InstallLocation":"C:\\UE","AppName":"UnrealEngine5"}"#,
+            r#"{"DisplayName":"DirectX Runtime","InstallLocation":"C:\\DX","AppName":"dxrt"}"#,
+            r#"{"DisplayName":"Quixel Bridge","InstallLocation":"C:\\QB","AppName":"qb"}"#,
+            r#"{"DisplayName":"Fab UE Plugin","InstallLocation":"C:\\Fab","AppName":"fab_ue"}"#,
+            r#"{"DisplayName":"EOS Service","InstallLocation":"C:\\EOS","AppName":"eos_svc"}"#,
+        ] {
+            let v: Value = serde_json::from_str(non_game_json).unwrap();
+            assert!(
+                !should_include_epic_manifest(&v, false),
+                "expected filtered out: {non_game_json}"
+            );
+        }
+
+        // Game name starting with "Fab" letters must NOT be falsely filtered.
+        let fable: Value = serde_json::from_str(
+            r#"{"DisplayName":"Fable","InstallLocation":"C:\\Games\\Fable","AppName":"FableApp"}"#,
         )
         .unwrap();
-        assert!(!should_include_epic_manifest(&engine, false));
+        assert!(should_include_epic_manifest(&fable, false));
 
         let mod_game: Value = serde_json::from_str(
             r#"{"InstallLocation":"C:\\G","AppName":"Game1","AppCategories":["games","mods"]}"#,
@@ -1335,12 +1646,75 @@ mod tests {
         )
         .unwrap();
         assert!(should_include_epic_manifest(&no_cats, false));
+    }
 
-        let ue_name: Value = serde_json::from_str(
-            r#"{"DisplayName":"Unreal Engine 5.4","InstallLocation":"C:\\UE","AppName":"UnrealEngine5"}"#,
+    #[test]
+    fn parses_launcher_installed_dat_with_bom_mancpn_and_deduplication() {
+        use std::collections::HashSet;
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("slate_epic_test_{stamp}"));
+        let game_dir = temp_dir.join("HadesFolder");
+        let egstore_dir = game_dir.join(".egstore");
+        fs::create_dir_all(&egstore_dir).unwrap();
+        fs::write(
+            egstore_dir.join("abc123.mancpn"),
+            "\u{feff}{\"DisplayName\":\"Hades: Epic Edition\",\"CatalogItemId\":\"cat-hades\"}",
         )
         .unwrap();
-        assert!(!should_include_epic_manifest(&ue_name, false));
+
+        let dup_dir = temp_dir.join("DupGame");
+        fs::create_dir_all(&dup_dir).unwrap();
+
+        let app_only_dir = temp_dir.join("Rocket League");
+        fs::create_dir_all(&app_only_dir).unwrap();
+
+        let raw_dat = format!(
+            "\u{feff}{{\"InstallationList\":[\
+                {{\"InstallLocation\":\"{}\",\"NamespaceId\":\"ns1\",\"ItemId\":\"it1\",\"AppName\":\"HadesApp\"}},\
+                {{\"InstallLocation\":\"{}\",\"NamespaceId\":\"ns2\",\"ItemId\":\"it2\",\"AppName\":\"ExistingApp\"}},\
+                {{\"InstallLocation\":\"{}\",\"NamespaceId\":\"ns3\",\"ItemId\":\"it3\",\"AppName\":\"AnotherNameSamePath\"}},\
+                {{\"InstallLocation\":\"{}\",\"AppName\":\"Sugar\"}},\
+                {{\"InstallLocation\":\"{}\",\"AppName\":\"UE_5.4\"}}\
+            ]}}",
+            game_dir.to_string_lossy().replace('\\', "/"),
+            dup_dir.to_string_lossy().replace('\\', "\\\\"),
+            game_dir.to_string_lossy().replace('\\', "\\\\"),
+            app_only_dir.to_string_lossy().replace('\\', "\\\\"),
+            dup_dir.to_string_lossy().replace('\\', "\\\\"),
+        );
+
+        let val: Value = serde_json::from_str(raw_dat.trim_start_matches('\u{feff}')).unwrap();
+        let catalog = HashMap::new();
+        let mut seen_apps = HashSet::from(["existingapp".to_string()]);
+        let mut seen_paths = HashSet::new();
+
+        let parsed = super::parse_launcher_installed_value(
+            &val,
+            &catalog,
+            &mut seen_apps,
+            &mut seen_paths,
+            true,
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].0.title, "Hades: Epic Edition");
+        assert_eq!(
+            parsed[0].0.launch_uri,
+            "com.epicgames.launcher://apps/ns1%3Ait1%3AHadesApp?action=launch&silent=true"
+        );
+        assert_eq!(parsed[1].0.title, "Rocket League");
+        assert_eq!(
+            parsed[1].0.launch_uri,
+            "com.epicgames.launcher://apps/Sugar?action=launch&silent=true"
+        );
     }
 
     #[test]

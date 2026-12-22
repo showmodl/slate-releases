@@ -449,6 +449,28 @@ export function openImageLightbox(src, alt = '') {
   copyBtn.className = 're-mini-btn';
   copyBtn.textContent = t('editor.lightboxCopy');
 
+  const ocrBtn = document.createElement('button');
+  ocrBtn.type = 'button';
+  ocrBtn.className = 're-mini-btn re-lightbox-ocr-btn';
+  const ocrSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  ocrSvg.setAttribute('width', '13');
+  ocrSvg.setAttribute('height', '13');
+  ocrSvg.setAttribute('viewBox', '0 0 24 24');
+  ocrSvg.setAttribute('fill', 'none');
+  ocrSvg.setAttribute('stroke', 'currentColor');
+  ocrSvg.setAttribute('stroke-width', '1.85');
+  ocrSvg.setAttribute('stroke-linecap', 'round');
+  ocrSvg.setAttribute('stroke-linejoin', 'round');
+  ocrSvg.innerHTML =
+    '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/>';
+  const ocrLabel = document.createElement('span');
+  ocrLabel.textContent = t('editor.extractText');
+  ocrBtn.append(ocrSvg, ocrLabel);
+
+  const ocrStatus = document.createElement('span');
+  ocrStatus.className = 're-lightbox-status';
+  ocrStatus.hidden = true;
+
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 're-mini-btn';
@@ -492,6 +514,42 @@ export function openImageLightbox(src, alt = '') {
     }
   });
 
+  ocrBtn.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    if (ocrBtn.disabled) return;
+    ocrBtn.disabled = true;
+    ocrStatus.hidden = false;
+    ocrStatus.textContent = t('ocr.scanning');
+    try {
+      const res = await fetch(src);
+      const blob = await res.blob();
+      const dataBase64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('read_failed'));
+        reader.readAsDataURL(blob);
+      });
+      let lang = 'auto';
+      try {
+        lang = localStorage.getItem('slate_ocr_lang') || 'auto';
+      } catch {
+        lang = 'auto';
+      }
+      const out = await invokeTauri('ocr_image_bytes', { dataBase64, lang });
+      ocrStatus.textContent = out?.text ? t('ocr.toastCopied') : t('ocr.toastEmpty');
+    } catch (err) {
+      const msg = String(err || '');
+      ocrStatus.textContent = msg.includes('no_ocr_language_installed')
+        ? t('ocr.toastNoLang')
+        : t('common.error');
+    } finally {
+      ocrBtn.disabled = false;
+      setTimeout(() => {
+        if (ocrStatus.isConnected) ocrStatus.hidden = true;
+      }, 2400);
+    }
+  });
+
   closeBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
     close();
@@ -501,7 +559,7 @@ export function openImageLightbox(src, alt = '') {
   });
   window.addEventListener('keydown', onKeyDown, true);
 
-  actions.append(copyBtn, closeBtn);
+  actions.append(copyBtn, ocrBtn, ocrStatus, closeBtn);
   overlay.append(img, actions);
   document.body.appendChild(overlay);
   window.syncWebviewModalOverlay?.();

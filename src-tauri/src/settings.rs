@@ -16,6 +16,7 @@ pub const DEFAULT_HOTKEY_TOGGLE_MAIN: &str = "Control+Alt+S";
 pub const DEFAULT_HOTKEY_TOGGLE_ISLAND: &str = "Alt+M";
 pub const DEFAULT_HOTKEY_QUICK_CAPTURE: &str = "Alt+Space";
 pub const DEFAULT_HOTKEY_TOGGLE_MIC_MUTE: &str = "Alt+G";
+pub const DEFAULT_HOTKEY_SCREEN_OCR: &str = "Alt+Shift+T";
 const DISPLAY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 
 static DISPLAY_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -37,6 +38,10 @@ fn default_hotkey_quick_capture() -> String {
     DEFAULT_HOTKEY_QUICK_CAPTURE.to_string()
 }
 
+fn default_hotkey_screen_ocr() -> String {
+    DEFAULT_HOTKEY_SCREEN_OCR.to_string()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HotkeySettings {
@@ -48,6 +53,8 @@ pub struct HotkeySettings {
     pub quick_capture: String,
     #[serde(default = "default_hotkey_toggle_mic_mute", alias = "toggle_mic_mute")]
     pub toggle_mic_mute: String,
+    #[serde(default = "default_hotkey_screen_ocr", alias = "screen_ocr")]
+    pub screen_ocr: String,
 }
 
 impl Default for HotkeySettings {
@@ -57,6 +64,7 @@ impl Default for HotkeySettings {
             toggle_island: default_hotkey_toggle_island(),
             quick_capture: default_hotkey_quick_capture(),
             toggle_mic_mute: default_hotkey_toggle_mic_mute(),
+            screen_ocr: default_hotkey_screen_ocr(),
         }
     }
 }
@@ -489,6 +497,8 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
         .unwrap_or_else(|_| default_hotkey_quick_capture());
     settings.hotkeys.toggle_mic_mute = normalize_shortcut_str(&settings.hotkeys.toggle_mic_mute)
         .unwrap_or_else(|_| default_hotkey_toggle_mic_mute());
+    settings.hotkeys.screen_ocr = normalize_shortcut_str(&settings.hotkeys.screen_ocr)
+        .unwrap_or_else(|_| default_hotkey_screen_ocr());
 
     if settings.hotkeys.toggle_main == DEFAULT_HOTKEY_TOGGLE_MAIN {
         if let Ok(legacy) = normalize_shortcut_str(&settings.toggle_hotkey) {
@@ -1442,11 +1452,12 @@ mod tests {
         assert_eq!(legacy.hotkeys.toggle_island, "Alt+M");
         assert_eq!(legacy.hotkeys.quick_capture, "Alt+Space");
         assert_eq!(legacy.hotkeys.toggle_mic_mute, "Alt+G");
+        assert_eq!(legacy.hotkeys.screen_ocr, "Alt+Shift+T");
         assert!(legacy.disable_hotkeys_in_fullscreen_games);
 
         // Old settings.json containing removed clipboardHistory must deserialize cleanly.
         let mut with_legacy_clip: AppSettings = serde_json::from_str(
-            r#"{"hotkeys":{"toggleMain":"ctrl+shift+s","toggleIsland":"alt+i","quickCapture":"ctrl+space","toggle_mic_mute":"ctrl+shift+m","clipboardHistory":"Control+Alt+V"},"disableHotkeysInFullscreenGames":false}"#,
+            r#"{"hotkeys":{"toggleMain":"ctrl+shift+s","toggleIsland":"alt+i","quickCapture":"ctrl+space","toggle_mic_mute":"ctrl+shift+m","screen_ocr":"alt+shift+o","clipboardHistory":"Control+Alt+V"},"disableHotkeysInFullscreenGames":false}"#,
         )
         .unwrap();
         normalize_settings(&mut with_legacy_clip);
@@ -1454,6 +1465,7 @@ mod tests {
         assert_eq!(with_legacy_clip.hotkeys.toggle_island, "Alt+I");
         assert_eq!(with_legacy_clip.hotkeys.quick_capture, "Control+Space");
         assert_eq!(with_legacy_clip.hotkeys.toggle_mic_mute, "Control+Shift+M");
+        assert_eq!(with_legacy_clip.hotkeys.screen_ocr, "Alt+Shift+O");
         assert!(!with_legacy_clip.disable_hotkeys_in_fullscreen_games);
     }
 }

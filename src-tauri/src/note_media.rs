@@ -101,7 +101,7 @@ fn decode_b64_val(b: u8) -> Option<u8> {
     }
 }
 
-pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_base64_with_limit(input: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
     let trimmed = input.trim();
     let payload = if let Some(idx) = trimmed.find(";base64,") {
         &trimmed[idx + 8..]
@@ -109,13 +109,13 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         trimmed
     };
 
-    let mut clean: Vec<u8> = Vec::with_capacity(payload.len().min((MAX_NOTE_IMAGE_BYTES / 3 + 1) * 4));
+    let max_b64_len = (max_bytes / 3 + 1) * 4;
+    let mut clean: Vec<u8> = Vec::with_capacity(payload.len().min(max_b64_len));
     for b in payload.bytes() {
         if b.is_ascii_whitespace() {
             continue;
         }
         clean.push(b);
-        let max_b64_len = (MAX_NOTE_IMAGE_BYTES / 3 + 1) * 4;
         if clean.len() > max_b64_len {
             return Err("too_large".to_string());
         }
@@ -135,7 +135,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         .filter(|&&b| b == b'=')
         .count();
     let est_len = (clean.len() / 4) * 3 - padding;
-    if est_len > MAX_NOTE_IMAGE_BYTES {
+    if est_len > max_bytes {
         return Err("too_large".to_string());
     }
 
@@ -166,10 +166,14 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         }
     }
 
-    if out.len() > MAX_NOTE_IMAGE_BYTES {
+    if out.len() > max_bytes {
         return Err("too_large".to_string());
     }
     Ok(out)
+}
+
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    decode_base64_with_limit(input, MAX_NOTE_IMAGE_BYTES)
 }
 
 pub(crate) fn save_bytes_atomic(dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {

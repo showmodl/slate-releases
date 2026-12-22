@@ -1,11 +1,18 @@
 import { getLang, setLanguage, t, onLanguageChange } from './i18n.js';
 
-const TOTAL_STEPS = 5;
+const TOTAL_STEPS = 8;
 const LANG_OPTIONS = [
   { code: 'en', label: 'English' },
   { code: 'uk', label: 'Українська' },
   { code: 'ru', label: 'Русский' },
 ];
+
+const DEFAULT_HOTKEYS = {
+  toggleMain: 'Ctrl + Alt + S',
+  toggleIsland: 'Alt + M',
+  quickCapture: 'Alt + Space',
+  toggleMicMute: 'Alt + G',
+};
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -18,11 +25,42 @@ function makeKbd(label) {
   return el('kbd', 'slate-kbd', label);
 }
 
+function formatHotkey(raw, fallback) {
+  const clean = String(raw || '').trim();
+  if (!clean) return fallback;
+  return clean
+    .split('+')
+    .map((p) => {
+      const part = p.trim();
+      return part === 'Control' ? 'Ctrl' : part;
+    })
+    .filter(Boolean)
+    .join(' + ');
+}
+
+function appendFormattedTipText(container, text) {
+  const raw = String(text || '');
+  const re = /\[\[([^\]]+)\]\]/g;
+  let lastIdx = 0;
+  let match = re.exec(raw);
+  while (match) {
+    if (match.index > lastIdx) {
+      container.appendChild(document.createTextNode(raw.slice(lastIdx, match.index)));
+    }
+    container.appendChild(makeKbd(match[1]));
+    lastIdx = match.index + match[0].length;
+    match = re.exec(raw);
+  }
+  if (lastIdx < raw.length) {
+    container.appendChild(document.createTextNode(raw.slice(lastIdx)));
+  }
+}
+
 function makeSlateMark() {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('width', '40');
-  svg.setAttribute('height', '40');
+  svg.setAttribute('width', '34');
+  svg.setAttribute('height', '34');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('aria-hidden', 'true');
@@ -39,50 +77,72 @@ function makeSlateMark() {
   return svg;
 }
 
-function buildStepVisual(stepIdx) {
-  const box = el('div', 'slate-tour-visual');
+function buildStepVisual(stepIdx, hotkeys) {
+  const box = el('div', 'slate-tour-visual is-guide');
   if (stepIdx === 0) {
-    box.appendChild(makeSlateMark());
+    const row = el('div', 'tour-mini-chips');
+    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', '0% CPU'));
+    box.appendChild(row);
+  } else if (stepIdx === 1) {
     const dock = el('div', 'tour-mini-dock');
     dock.append(
       el('span', 'tour-mini-pill is-active', t('onboarding.s1PillGames')),
       el('span', 'tour-mini-pill', t('onboarding.s1PillStudy')),
       el('span', 'tour-mini-pill', t('onboarding.s1PillWork')),
+      el('span', 'tour-mini-pill', '+'),
     );
     box.appendChild(dock);
-  } else if (stepIdx === 1) {
-    const canvas = el('div', 'tour-mini-canvas');
-    const w1 = el('div', 'tour-mini-win is-accent');
-    w1.append(el('div', 'tour-mini-bar'), el('div', 'tour-mini-line'), el('div', 'tour-mini-line'));
-    const w2 = el('div', 'tour-mini-win');
-    w2.append(el('div', 'tour-mini-bar'), el('div', 'tour-mini-line'));
-    canvas.append(w1, w2);
+  } else if (stepIdx === 2) {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
-      el('span', 'tour-mini-chip', t('onboarding.s2ChipFocus')),
-      el('span', 'tour-mini-chip', t('onboarding.s2ChipThemes')),
+      el('span', 'tour-mini-chip', t('onboarding.s3ChipFocus')),
+      el('span', 'tour-mini-chip', t('onboarding.s3ChipPlus')),
     );
-    box.append(canvas, chips);
-  } else if (stepIdx === 2) {
+    box.appendChild(chips);
+  } else if (stepIdx === 3) {
+    const grid = el('div', 'tour-mini-grid');
+    grid.append(
+      el('span', 'tour-mini-grid-cell is-left'),
+      el('span', 'tour-mini-grid-cell is-rt'),
+      el('span', 'tour-mini-grid-cell is-rb'),
+    );
+    box.append(grid, el('span', 'tour-mini-chip', t('onboarding.s4ChipSnap')));
+  } else if (stepIdx === 4) {
+    const dock = el('div', 'tour-mini-dock');
+    dock.append(
+      el('span', 'tour-mini-pill is-active', t('topbar.routineRun')),
+      el('span', 'tour-mini-pill', t('onboarding.s5ChipAudio')),
+      el('span', 'tour-mini-pill', t('onboarding.s5ChipPomo')),
+    );
+    box.appendChild(dock);
+  } else if (stepIdx === 5) {
+    const row = el('div', 'tour-mini-chips');
     const capsule = el('div', 'tour-mini-island');
     const eq = el('div', 'tour-eq');
     eq.append(el('span'), el('span'), el('span'));
-    capsule.append(eq, el('span', '', t('onboarding.s3Hint')));
-    box.appendChild(capsule);
-  } else if (stepIdx === 3) {
-    const list = el('div', 'tour-shortcut-list');
-    [
-      [t('onboarding.s4AiLabel'), 'Alt + A'],
-      [t('onboarding.s4CaptureLabel'), 'Alt + Space'],
-      [t('onboarding.s4ToggleLabel'), 'Ctrl + Alt + S'],
-    ].forEach(([label, combo]) => {
-      const row = el('div', 'tour-shortcut-row');
-      row.append(el('span', '', label), makeKbd(combo));
-      list.appendChild(row);
-    });
+    capsule.append(eq, el('span', '', hotkeys.toggleIsland));
+    row.append(
+      capsule,
+      makeKbd(hotkeys.toggleMicMute),
+      el('span', 'tour-mini-chip', `⏻ ${t('onboarding.s6ChipPower')}`),
+    );
+    box.appendChild(row);
+  } else if (stepIdx === 6) {
+    const list = el('div', 'tour-mini-chips');
+    list.append(
+      el('span', 'tour-mini-chip', `${t('onboarding.s7ChipAi')} · Alt + A`),
+      makeKbd(hotkeys.quickCapture),
+      el('span', 'tour-mini-chip', t('onboarding.s7ChipGuard')),
+    );
     box.appendChild(list);
   } else {
-    box.append(makeSlateMark(), el('div', 'tour-tip-box', t('onboarding.s5Tip')));
+    const row = el('div', 'tour-mini-chips');
+    row.append(
+      makeSlateMark(),
+      el('span', 'tour-mini-chip', t('settings.title')),
+      el('span', 'tour-mini-chip', t('changelog.versionHistoryBtn')),
+    );
+    box.appendChild(row);
   }
   return box;
 }
@@ -98,6 +158,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
   let step = 0;
   let closed = false;
   let direction = 'next';
+  let hotkeys = { ...DEFAULT_HOTKEYS };
 
   const overlay = el('div', 'slate-tour-overlay');
   overlay.setAttribute('role', 'dialog');
@@ -158,10 +219,13 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     nextBtn.textContent = step === TOTAL_STEPS - 1 ? t('onboarding.startBtn') : t('onboarding.nextBtn');
     stepMeta.textContent = t('onboarding.stepCounter', { current: step + 1, total: TOTAL_STEPS });
 
-    const slide = el('div', `slate-tour-slide${animate ? (direction === 'prev' ? ' is-enter-prev' : ' is-enter-next') : ''}`);
     const sNum = step + 1;
+    const slide = el(
+      'div',
+      `slate-tour-slide${animate ? (direction === 'prev' ? ' is-enter-prev' : ' is-enter-next') : ''}`,
+    );
     slide.append(
-      buildStepVisual(step),
+      buildStepVisual(step, hotkeys),
       el('h2', 'slate-tour-title', t(`onboarding.s${sNum}Title`)),
       el('p', 'slate-tour-desc', t(`onboarding.s${sNum}Desc`)),
     );
@@ -182,6 +246,18 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
       langWrap.appendChild(bar);
       slide.appendChild(langWrap);
     }
+
+    const tipsList = el('ul', 'tour-tips-list');
+    for (let i = 1; i <= 3; i += 1) {
+      const li = el('li', 'tour-tip-item');
+      const dot = el('span', 'tour-tip-dot');
+      dot.setAttribute('aria-hidden', 'true');
+      const copy = el('span', 'tour-tip-copy');
+      appendFormattedTipText(copy, t(`onboarding.s${sNum}Tip${i}`, hotkeys));
+      li.append(dot, copy);
+      tipsList.appendChild(li);
+    }
+    slide.appendChild(tipsList);
 
     body.replaceChildren(slide);
     dotsWrap.replaceChildren();
@@ -249,4 +325,20 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
   renderSlide(false);
   document.body.appendChild(overlay);
   window.syncWebviewModalOverlay?.();
+
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function') {
+    invoke('get_app_settings')
+      .then((cfg) => {
+        if (closed || !overlay.isConnected || !cfg?.hotkeys) return;
+        hotkeys = {
+          toggleMain: formatHotkey(cfg.hotkeys.toggleMain, DEFAULT_HOTKEYS.toggleMain),
+          toggleIsland: formatHotkey(cfg.hotkeys.toggleIsland, DEFAULT_HOTKEYS.toggleIsland),
+          quickCapture: formatHotkey(cfg.hotkeys.quickCapture, DEFAULT_HOTKEYS.quickCapture),
+          toggleMicMute: formatHotkey(cfg.hotkeys.toggleMicMute, DEFAULT_HOTKEYS.toggleMicMute),
+        };
+        renderSlide(false);
+      })
+      .catch(() => {});
+  }
 }

@@ -557,6 +557,7 @@ pub fn push_notification_internal(
 
     if !ISLAND_JS_READY.load(Ordering::SeqCst) {
         if let Ok(mut q) = pending_queue().lock() {
+            q.retain(|existing| existing.id != payload.id);
             q.push(payload);
         }
         return Ok(());
@@ -612,6 +613,76 @@ pub fn push_startup_greeting(app: &tauri::AppHandle) -> Result<(), String> {
         ],
     };
     push_notification_internal(app, payload)
+}
+
+pub fn push_power_warning(
+    app: &tauri::AppHandle,
+    action: &str,
+    remaining_secs: u64,
+    target_epoch_ms: u64,
+    duration_ms: u64,
+) {
+    let payload = IslandNotificationPayload {
+        id: format!("power-warn-{target_epoch_ms}"),
+        kind: "power_warning".to_string(),
+        title: format!("power:{action}"),
+        subtitle: format!("{remaining_secs}:{target_epoch_ms}"),
+        urgency: "critical".to_string(),
+        duration_ms,
+        sound: "critical".to_string(),
+        interactive: true,
+        actions: vec![
+            IslandNotificationAction {
+                id: "power_snooze_15".to_string(),
+                label: "+15m".to_string(),
+                primary: false,
+            },
+            IslandNotificationAction {
+                id: "power_cancel".to_string(),
+                label: "Cancel".to_string(),
+                primary: true,
+            },
+        ],
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
+pub fn push_power_info(app: &tauri::AppHandle, info_code: &str) {
+    let payload = IslandNotificationPayload {
+        id: String::new(),
+        kind: "power_info".to_string(),
+        title: info_code.to_string(),
+        subtitle: String::new(),
+        urgency: "calm".to_string(),
+        duration_ms: 2400,
+        sound: "normal".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
+pub fn push_mic_status_toast(
+    app: &tauri::AppHandle,
+    muted: bool,
+    device_name: Option<String>,
+) {
+    let payload = IslandNotificationPayload {
+        id: "mic-status".to_string(),
+        kind: if muted {
+            "mic_muted".to_string()
+        } else {
+            "mic_unmuted".to_string()
+        },
+        title: String::new(),
+        subtitle: device_name.unwrap_or_default(),
+        urgency: "normal".to_string(),
+        duration_ms: 1800,
+        sound: "normal".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+    };
+    let _ = push_notification_internal(app, payload);
 }
 
 #[tauri::command]
@@ -683,6 +754,22 @@ pub fn island_notification_action(
         }
         "dismiss" => {
             let _ = hide_dynamic_island_after_toast_internal(&app, true);
+        }
+        "power_snooze_15" => {
+            let _ = crate::power_timer::snooze_from_island(&app, 15);
+            if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
+                apply_island_input_mode(&win, IslandInputMode::ClickThrough);
+            }
+            restore_prev_foreground_hwnd_if_needed(true);
+            push_power_info(&app, "snoozed:15");
+        }
+        "power_cancel" => {
+            let _ = crate::power_timer::cancel_from_island(&app);
+            if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
+                apply_island_input_mode(&win, IslandInputMode::ClickThrough);
+            }
+            restore_prev_foreground_hwnd_if_needed(true);
+            push_power_info(&app, "cancelled");
         }
         _ => {}
     }

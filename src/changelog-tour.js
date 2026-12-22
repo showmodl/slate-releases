@@ -1,17 +1,61 @@
 import { t, onLanguageChange } from './i18n.js';
 
-export const CHANGELOG_TOURS = {
-  '1.6.1': [
-    { id: 'island-notifs', keyPrefix: 'changelog.v161_s1' },
-    { id: 'native-sound', keyPrefix: 'changelog.v161_s2' },
-    { id: 'tours', keyPrefix: 'changelog.v161_s3' },
-  ],
-  '1.7.0': [
-    { id: 'window-layouts', keyPrefix: 'changelog.v170_s1' },
-    { id: 'routines-2', keyPrefix: 'changelog.v170_s2' },
-    { id: 'hotkeys-guard', keyPrefix: 'changelog.v170_s3' },
-  ],
-};
+// Ordered newest -> oldest. Add future releases (e.g. '1.8.0') at index 0.
+export const RELEASE_HISTORY = [
+  {
+    version: '1.8.0',
+    slides: [
+      { id: 'v180-power', keyPrefix: 'changelog.v180_s1' },
+      { id: 'v180-quickpanel', keyPrefix: 'changelog.v180_s2' },
+      { id: 'v180-mic', keyPrefix: 'changelog.v180_s3' },
+      { id: 'v180-backup', keyPrefix: 'changelog.v180_s4' },
+    ],
+  },
+  {
+    version: '1.7.0',
+    slides: [
+      { id: 'window-layouts', keyPrefix: 'changelog.v170_s1' },
+      { id: 'routines-2', keyPrefix: 'changelog.v170_s2' },
+      { id: 'hotkeys-guard', keyPrefix: 'changelog.v170_s3' },
+    ],
+  },
+  {
+    version: '1.6.1',
+    slides: [
+      { id: 'island-notifs', keyPrefix: 'changelog.v161_s1' },
+      { id: 'native-sound', keyPrefix: 'changelog.v161_s2' },
+      { id: 'tours', keyPrefix: 'changelog.v161_s3' },
+    ],
+  },
+  {
+    version: '1.6.0',
+    slides: [
+      { id: 'v160-i18n', keyPrefix: 'changelog.v160_s1' },
+      { id: 'v160-monitor', keyPrefix: 'changelog.v160_s2' },
+      { id: 'v160-shelf', keyPrefix: 'changelog.v160_s3' },
+    ],
+  },
+  {
+    version: '1.5.0',
+    slides: [
+      { id: 'v150-island', keyPrefix: 'changelog.v150_s1' },
+      { id: 'v150-audio', keyPrefix: 'changelog.v150_s2' },
+      { id: 'v150-sleep', keyPrefix: 'changelog.v150_s3' },
+    ],
+  },
+  {
+    version: '1.4.0',
+    slides: [
+      { id: 'v140-ai', keyPrefix: 'changelog.v140_s1' },
+      { id: 'v140-capture', keyPrefix: 'changelog.v140_s2' },
+      { id: 'v140-canvas', keyPrefix: 'changelog.v140_s3' },
+    ],
+  },
+];
+
+export const CHANGELOG_TOURS = Object.fromEntries(
+  RELEASE_HISTORY.map((entry) => [entry.version, entry.slides]),
+);
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -26,17 +70,45 @@ export function hasChangelogTour(version) {
 }
 
 export function getLatestChangelogVersion() {
-  const keys = Object.keys(CHANGELOG_TOURS);
-  return keys.length ? keys[keys.length - 1] : '';
+  return RELEASE_HISTORY.length ? RELEASE_HISTORY[0].version : '';
 }
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'island-notifs') {
+  if (cardId === 'v180-power') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', `⏻ ${t('changelog.v180_s1_tag')}`),
+      el('span', 'tour-mini-chip', '+15m'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v180-quickpanel') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Alt + Space'),
+      el('span', 'tour-mini-chip', t('changelog.v180_s2_tag')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v180-mic') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Alt + G'),
+      el('span', 'tour-mini-chip', t('changelog.v180_s3_tag')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v180-backup') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', '.slate-backup.json'),
+      el('span', 'tour-mini-chip', t('changelog.v180_s4_tag')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'island-notifs' || cardId === 'v150-island') {
     const cap = el('div', 'tour-mini-island');
     const eq = el('div', 'tour-eq');
     eq.append(el('span'), el('span'), el('span'));
-    cap.append(eq, el('span', '', t('changelog.v161_s1_tag')));
+    const label = cardId === 'v150-island' ? 'Alt + M' : t('changelog.v161_s1_tag');
+    cap.append(eq, el('span', '', label));
     box.appendChild(cap);
   } else if (cardId === 'native-sound') {
     const chips = el('div', 'tour-mini-chips');
@@ -68,26 +140,80 @@ function buildVisual(cardId) {
       el('span', 'tour-mini-chip', 'Alt + M'),
     );
     box.appendChild(chips);
+  } else if (cardId === 'v160-i18n') {
+    const dock = el('div', 'tour-mini-dock');
+    dock.append(
+      el('span', 'tour-mini-pill is-active', 'EN'),
+      el('span', 'tour-mini-pill', 'UK'),
+      el('span', 'tour-mini-pill', 'RU'),
+    );
+    box.appendChild(dock);
+  } else if (cardId === 'v160-monitor') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'CPU'),
+      el('span', 'tour-mini-chip', 'RAM'),
+      el('span', 'tour-mini-chip', 'GPU'),
+      el('span', 'tour-mini-chip', 'VRAM'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v160-shelf' || cardId === 'v140-canvas') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Focus-or-Launch'),
+      el('span', 'tour-mini-chip', '+ Window'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v150-audio') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', t('mixer.auto')),
+      el('span', 'tour-mini-chip', t('mixer.system')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v150-sleep') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', '0% CPU'),
+      el('span', 'tour-mini-chip', 'Condvar'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v140-ai') {
+    const dock = el('div', 'tour-mini-dock');
+    dock.append(
+      el('span', 'tour-mini-pill is-active', 'Gemini'),
+      el('span', 'tour-mini-pill', 'ChatGPT'),
+      el('span', 'tour-mini-pill', 'Claude'),
+    );
+    box.appendChild(dock);
+  } else if (cardId === 'v140-capture') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Alt + Space'),
+      el('span', 'tour-mini-chip', t('changelog.v140_s2_tag')),
+    );
+    box.appendChild(chips);
   } else {
     const dock = el('div', 'tour-mini-dock');
     dock.append(
       el('span', 'tour-mini-pill is-active', t('settings.replayOnboarding')),
-      el('span', 'tour-mini-pill', t('changelog.title')),
+      el('span', 'tour-mini-pill', t('changelog.versionHistoryBtn')),
     );
     box.appendChild(dock);
   }
   return box;
 }
 
-export function openChangelogTour({ version = '', isReplay = false } = {}) {
+export function openChangelogTour({ version = '', isReplay = false, showHistory } = {}) {
   const reqVer = String(version || '').trim();
-  const resolvedVer = hasChangelogTour(reqVer) ? reqVer : getLatestChangelogVersion();
-  const slides = CHANGELOG_TOURS[resolvedVer];
-  if (!slides || slides.length === 0) return;
+  const resolvedInitialVer = hasChangelogTour(reqVer) ? reqVer : getLatestChangelogVersion();
+  if (!resolvedInitialVer || !CHANGELOG_TOURS[resolvedInitialVer]?.length) return;
 
   const existing = document.querySelector('.slate-tour-overlay');
   if (existing) existing.remove();
 
+  let activeVer = resolvedInitialVer;
+  let historyVisible = typeof showHistory === 'boolean' ? showHistory : Boolean(isReplay);
   let step = 0;
   let closed = false;
   let direction = 'next';
@@ -98,10 +224,18 @@ export function openChangelogTour({ version = '', isReplay = false } = {}) {
 
   const card = el('div', 'slate-tour-card');
   const head = el('div', 'slate-tour-head');
+  const headLeft = el('div', 'slate-tour-head-left');
   const badge = el('span', 'slate-tour-badge');
+  const historyBtn = el('button', 'slate-tour-history-link');
+  historyBtn.type = 'button';
+  headLeft.append(badge, historyBtn);
+
   const closeBtn = el('button', 'slate-tour-close-x', '×');
   closeBtn.type = 'button';
-  head.append(badge, closeBtn);
+  head.append(headLeft, closeBtn);
+
+  const verStrip = el('div', 'slate-tour-ver-strip');
+  verStrip.setAttribute('role', 'tablist');
 
   const body = el('div', 'slate-tour-body');
   const foot = el('div', 'slate-tour-foot');
@@ -114,14 +248,14 @@ export function openChangelogTour({ version = '', isReplay = false } = {}) {
   nav.append(backBtn, nextBtn);
   foot.append(dotsWrap, nav);
 
-  card.append(head, body, foot);
+  card.append(head, verStrip, body, foot);
   overlay.appendChild(card);
 
   const persistSeen = () => {
     if (isReplay) return;
     const invoke = window.__TAURI__?.core?.invoke;
     if (typeof invoke === 'function') {
-      invoke('mark_changelog_seen', { version: resolvedVer }).catch(() => {});
+      invoke('mark_changelog_seen', { version: resolvedInitialVer }).catch(() => {});
     }
   };
 
@@ -140,15 +274,59 @@ export function openChangelogTour({ version = '', isReplay = false } = {}) {
     }, 160);
   };
 
+  const renderVersionStrip = () => {
+    verStrip.hidden = !historyVisible;
+    verStrip.setAttribute('aria-label', t('changelog.versionsAria'));
+    historyBtn.hidden = historyVisible;
+    historyBtn.textContent = t('changelog.versionHistoryBtn');
+
+    if (!historyVisible) {
+      verStrip.replaceChildren();
+      return;
+    }
+
+    verStrip.replaceChildren();
+    RELEASE_HISTORY.forEach((entry) => {
+      const pill = el(
+        'button',
+        `slate-tour-ver-pill${entry.version === activeVer ? ' is-active' : ''}`,
+        `v${entry.version}`,
+      );
+      pill.type = 'button';
+      pill.setAttribute('role', 'tab');
+      pill.setAttribute('aria-selected', entry.version === activeVer ? 'true' : 'false');
+      pill.addEventListener('click', () => {
+        if (entry.version === activeVer) return;
+        activeVer = entry.version;
+        step = 0;
+        direction = 'next';
+        renderSlide(true);
+      });
+      verStrip.appendChild(pill);
+    });
+  };
+
+  const getActiveSlides = () => CHANGELOG_TOURS[activeVer] || [];
+
   const renderSlide = (animate = true) => {
-    badge.textContent = t('changelog.badge', { version: resolvedVer });
+    const slides = getActiveSlides();
+    if (slides.length === 0) return;
+    if (step >= slides.length) step = 0;
+
+    renderVersionStrip();
+    badge.textContent = historyVisible
+      ? `${t('changelog.historyBadge')} · v${activeVer}`
+      : t('changelog.badge', { version: activeVer });
     closeBtn.title = t('changelog.closeTitle');
     backBtn.textContent = t('changelog.backBtn');
     backBtn.hidden = step === 0;
     nextBtn.textContent = step === slides.length - 1 ? t('changelog.gotItBtn') : t('changelog.nextBtn');
 
     const item = slides[step];
-    const slide = el('div', `slate-tour-slide${animate ? (direction === 'prev' ? ' is-enter-prev' : ' is-enter-next') : ''}`);
+    const slide = el(
+      'div',
+      `slate-tour-slide${animate ? (direction === 'prev' ? ' is-enter-prev' : ' is-enter-next') : ''}`,
+    );
     slide.append(
       buildVisual(item.id),
       el('span', 'slate-tour-tag', t(`${item.keyPrefix}_tag`)),
@@ -173,6 +351,7 @@ export function openChangelogTour({ version = '', isReplay = false } = {}) {
   };
 
   const goNext = () => {
+    const slides = getActiveSlides();
     if (step < slides.length - 1) {
       direction = 'next';
       step += 1;
@@ -205,6 +384,10 @@ export function openChangelogTour({ version = '', isReplay = false } = {}) {
     }
   };
 
+  historyBtn.addEventListener('click', () => {
+    historyVisible = true;
+    renderSlide(false);
+  });
   closeBtn.addEventListener('click', close);
   backBtn.addEventListener('click', goBack);
   nextBtn.addEventListener('click', goNext);
@@ -219,4 +402,12 @@ export function openChangelogTour({ version = '', isReplay = false } = {}) {
   renderSlide(false);
   document.body.appendChild(overlay);
   window.syncWebviewModalOverlay?.();
+}
+
+export function openReleaseHistory({ initialVersion = '' } = {}) {
+  openChangelogTour({
+    version: initialVersion || getLatestChangelogVersion(),
+    isReplay: true,
+    showHistory: true,
+  });
 }

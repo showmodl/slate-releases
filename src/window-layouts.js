@@ -130,6 +130,9 @@ function basenameFromPath(p, stripExt = false) {
 function cleanAppDisplayName(title, exePath, isFolder) {
   if (!exePath || !String(exePath).trim()) return '';
   if (isFolder) {
+    if (normPathKey(exePath) === 'explorer.exe') {
+      return String(title || '').trim() || 'Explorer';
+    }
     const folderName = basenameFromPath(exePath, false) || String(title || '').trim() || exePath;
     return t('layouts.folderPrefix', { name: folderName });
   }
@@ -414,7 +417,12 @@ function makeSlotFromRaw(raw) {
 }
 
 function getOpenOptionKey(item) {
-  return `${item.isFolder ? 'd' : 'f'}:${normPathKey(item.exePath)}`;
+  const pathKey = normPathKey(item.exePath);
+  if (pathKey === 'explorer.exe') {
+    const titleKey = String(item.title || '').trim().toLowerCase();
+    return `d:explorer.exe:${titleKey}`;
+  }
+  return `${item.isFolder ? 'd' : 'f'}:${pathKey}`;
 }
 
 export function openWindowLayoutsModal() {

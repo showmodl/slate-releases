@@ -5,6 +5,7 @@ import { formatDeadlineCountdown } from './widgets-extra.js';
 import { openOnboarding, isTourOverlayOpen } from './onboarding.js';
 import {
   openChangelogTour,
+  openReleaseHistory,
   hasChangelogTour,
   getLatestChangelogVersion,
 } from './changelog-tour.js';
@@ -14,6 +15,7 @@ import {
   WINDOW_LAYOUTS_KEY,
   HIDE_AFTER_LAYOUT_KEY,
 } from './window-layouts.js';
+import { initPowerTimerTopbar } from './power-timer.js';
 import {
   initI18n,
   getLang,
@@ -82,7 +84,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const mixerHiddenListEl = document.getElementById('mixer-hidden-list');
   const musicPlayerEl = document.getElementById('music-player');
   const audioDevBtn = document.getElementById('btn-audio-device');
-  const islandBtn = document.getElementById('btn-island');
+  const topbarMoreBtn = document.getElementById('topbar-more-btn');
+  const topbarMoreMenuEl = document.getElementById('topbar-more-menu');
   const themeBtn = document.getElementById('btn-space-theme');
   const sessionsBtn = document.getElementById('btn-sessions');
   const updateReadyBtn = document.getElementById('btn-update-ready');
@@ -1621,13 +1624,67 @@ document.addEventListener('DOMContentLoaded', () => {
     el.style.top = `${Math.round(Math.min(Math.max(pad, curTop), Math.max(pad, vh - h - pad)))}px`;
   };
 
-  // --- Выпадающий микшер громкости -----------------------------------------
+  // --- Выпадающий микшер громкости и меню утилит ⋯ -----------------------
+  let isMoreMenuOpen = false;
+
   const syncWebviewModalOverlay = () => {
     const hasShelfOverlay = Boolean(document.querySelector('.shelf-context-menu, .shelf-edit-popover'));
-    const blocked = Boolean(activeModalClose || isMixerOpen || hasShelfOverlay || isTourOverlayOpen());
+    const blocked = Boolean(
+      activeModalClose || isMixerOpen || isMoreMenuOpen || hasShelfOverlay || isTourOverlayOpen(),
+    );
     window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: blocked } }));
   };
   window.syncWebviewModalOverlay = syncWebviewModalOverlay;
+
+  const closeMoreMenu = (silent = false) => {
+    if (!isMoreMenuOpen) return;
+    isMoreMenuOpen = false;
+    if (topbarMoreMenuEl) topbarMoreMenuEl.hidden = true;
+    topbarMoreBtn?.classList.remove('is-open');
+    topbarMoreBtn?.setAttribute('aria-expanded', 'false');
+    if (!silent) syncWebviewModalOverlay();
+  };
+
+  const openMoreMenu = () => {
+    if (!topbarMoreBtn || !topbarMoreMenuEl) return;
+    if (typeof isMixerOpen !== 'undefined' && isMixerOpen) {
+      closeAudioMixer(true);
+    }
+    const rect = topbarMoreBtn.getBoundingClientRect();
+    topbarMoreMenuEl.hidden = false;
+    isMoreMenuOpen = true;
+    topbarMoreBtn.classList.add('is-open');
+    topbarMoreBtn.setAttribute('aria-expanded', 'true');
+    const menuW = topbarMoreMenuEl.offsetWidth || 212;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.right - menuW));
+    topbarMoreMenuEl.style.left = `${Math.round(left)}px`;
+    topbarMoreMenuEl.style.top = `${Math.round(rect.bottom + 8)}px`;
+    syncWebviewModalOverlay();
+  };
+
+  topbarMoreBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isMoreMenuOpen) closeMoreMenu();
+    else openMoreMenu();
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!isMoreMenuOpen) return;
+    if (topbarMoreMenuEl?.contains(e.target) || topbarMoreBtn?.contains(e.target)) return;
+    closeMoreMenu();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isMoreMenuOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMoreMenu();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (isMoreMenuOpen) closeMoreMenu();
+  });
 
   const syncMixerModeButtons = () => {
     mixerAutoBtn?.classList.toggle('is-active', topAudioMode === 'auto');
@@ -2217,10 +2274,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  islandBtn?.addEventListener('click', () => {
-    tauriInvoke('toggle_dynamic_island').catch(() => {});
-  });
-
   // --- Плавное раскрытие окна из автозапуска (без transform) ------------
   window.__TAURI__?.event?.listen?.('slate:fullscreen-reveal', () => {
     if (!appShell) return;
@@ -2289,6 +2342,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const openSlateModal = ({ title, maxWidth = '560px', render }) => {
     closeAudioMixer(true);
+    closeMoreMenu(true);
     if (activeModalClose) activeModalClose(true);
 
     const overlay = document.createElement('div');
@@ -2377,6 +2431,10 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   initWindowLayouts({ openSlateModal, invoke: tauriInvoke });
+  initPowerTimerTopbar({ openSlateModal, invoke: tauriInvoke });
+  document.getElementById('clipboard-history-btn')?.addEventListener('click', () => {
+    tauriInvoke('open_quick_capture', { tab: 'clipboard' }).catch(() => {});
+  });
 
   // --- OTA-обновления (GitHub Releases) и Настройки ------------------------
   const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
@@ -2833,7 +2891,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const whatsNewBtn = document.createElement('button');
         whatsNewBtn.type = 'button';
         whatsNewBtn.className = 'slate-btn';
-        whatsNewBtn.textContent = t('settings.whatsNew', { version: whatsNewVersion() });
+        whatsNewBtn.textContent = t('settings.releaseHistory', { version: whatsNewVersion() });
         guideRow.append(replayOnboardingBtn, whatsNewBtn);
         guideSec.append(guideTitle, guideRow);
 
@@ -2843,7 +2901,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         whatsNewBtn.addEventListener('click', () => {
           closeModal(true);
-          openChangelogTour({ version: whatsNewVersion(), isReplay: true });
+          openReleaseHistory({ initialVersion: whatsNewVersion() });
         });
 
         const hkSec = document.createElement('div');
@@ -2865,6 +2923,7 @@ document.addEventListener('DOMContentLoaded', () => {
           { field: 'toggleMain', labelKey: 'settings.hotkeyToggleMain' },
           { field: 'toggleIsland', labelKey: 'settings.hotkeyToggleIsland' },
           { field: 'quickCapture', labelKey: 'settings.hotkeyQuickCapture' },
+          { field: 'toggleMicMute', labelKey: 'settings.hotkeyMicMute' },
         ];
         const hkRowRefs = {};
         hkActions.forEach(({ field, labelKey }) => {
@@ -2889,7 +2948,217 @@ document.addEventListener('DOMContentLoaded', () => {
         );
         hkSec.append(hkHead, hkList, hkStatusEl, gameGuardToggle.item);
 
-        body.append(sec, statusEl, hkSec, updSec, guideSec);
+        const backupSec = document.createElement('div');
+        backupSec.className = 'slate-modal-section';
+        const backupTitle = document.createElement('div');
+        backupTitle.className = 'slate-section-label';
+        backupTitle.textContent = t('backup.sectionTitle');
+        const backupDesc = document.createElement('div');
+        backupDesc.className = 'slate-backup-desc';
+        backupDesc.textContent = t('backup.sectionDesc');
+
+        const backupClipLabel = document.createElement('label');
+        backupClipLabel.className = 'slate-backup-check';
+        const backupClipInput = document.createElement('input');
+        backupClipInput.type = 'checkbox';
+        backupClipInput.checked = false;
+        const backupClipSpan = document.createElement('span');
+        backupClipSpan.textContent = t('backup.includeClipboard');
+        backupClipLabel.append(backupClipInput, backupClipSpan);
+
+        const backupBtnRow = document.createElement('div');
+        backupBtnRow.className = 'slate-row';
+        const backupExportBtn = document.createElement('button');
+        backupExportBtn.type = 'button';
+        backupExportBtn.className = 'slate-btn';
+        backupExportBtn.textContent = t('backup.exportBtn');
+        const backupImportBtn = document.createElement('button');
+        backupImportBtn.type = 'button';
+        backupImportBtn.className = 'slate-btn';
+        backupImportBtn.textContent = t('backup.importBtn');
+        backupBtnRow.append(backupExportBtn, backupImportBtn);
+
+        const backupPreviewCard = document.createElement('div');
+        backupPreviewCard.className = 'slate-backup-preview';
+        backupPreviewCard.hidden = true;
+        const backupPreviewTitle = document.createElement('div');
+        backupPreviewTitle.className = 'slate-backup-preview-title';
+        const backupPreviewMeta = document.createElement('div');
+        backupPreviewMeta.className = 'slate-backup-preview-meta';
+        const backupPreviewActions = document.createElement('div');
+        backupPreviewActions.className = 'slate-backup-preview-actions';
+        const backupRestoreBtn = document.createElement('button');
+        backupRestoreBtn.type = 'button';
+        backupRestoreBtn.className = 'slate-btn slate-btn-primary';
+        const backupCancelBtn = document.createElement('button');
+        backupCancelBtn.type = 'button';
+        backupCancelBtn.className = 'slate-btn';
+        backupPreviewActions.append(backupRestoreBtn, backupCancelBtn);
+        backupPreviewCard.append(backupPreviewTitle, backupPreviewMeta, backupPreviewActions);
+
+        const backupStatusEl = document.createElement('div');
+        backupStatusEl.className = 'slate-modal-status slate-backup-status';
+
+        let pendingBackupPreview = null;
+        let backupStatusKey = null;
+        let backupStatusIsErr = false;
+
+        const setBackupStatus = (key, isErr = false, rawText = null) => {
+          backupStatusKey = key;
+          backupStatusIsErr = Boolean(isErr);
+          backupStatusEl.textContent = rawText !== null ? rawText : key ? t(key) : '';
+          backupStatusEl.classList.toggle('is-error', backupStatusIsErr);
+        };
+
+        const mapBackupErrKey = (err) => {
+          const msg = String(err || '');
+          if (msg.includes('too_large')) return 'backup.errTooLarge';
+          if (msg.includes('unsupported_version')) return 'backup.errUnsupportedVersion';
+          if (msg.includes('invalid_format')) return 'backup.errInvalidFormat';
+          return 'backup.errReadFailed';
+        };
+
+        const collectSlateStorage = () => {
+          const out = {};
+          try {
+            for (let i = 0; i < localStorage.length; i += 1) {
+              const key = localStorage.key(i);
+              if (!key || !key.startsWith('slate_')) continue;
+              const val = localStorage.getItem(key);
+              if (val !== null) out[key] = val;
+            }
+          } catch {
+            // ignore storage errors
+          }
+          return out;
+        };
+
+        const formatBackupDate = (ms) => {
+          const num = Number(ms);
+          if (!Number.isFinite(num) || num <= 0) return '—';
+          try {
+            return new Date(num).toLocaleString();
+          } catch {
+            return '—';
+          }
+        };
+
+        const renderBackupPreview = () => {
+          if (!pendingBackupPreview) {
+            backupPreviewCard.hidden = true;
+            return;
+          }
+          backupPreviewCard.hidden = false;
+          backupPreviewTitle.textContent = t('backup.previewTitle');
+          backupRestoreBtn.textContent = t('backup.restoreBtn');
+          backupCancelBtn.textContent = t('common.cancel');
+          const ver = pendingBackupPreview.appVersion || '—';
+          const clipText = pendingBackupPreview.hasClipboard
+            ? t('backup.previewClipboardYes', { count: pendingBackupPreview.clipboardCount || 0 })
+            : t('backup.previewClipboardNo');
+          backupPreviewMeta.replaceChildren(
+            ...([
+              t('backup.previewDate', { date: formatBackupDate(pendingBackupPreview.exportedAtMs) }),
+              t('backup.previewVersion', { version: ver }),
+              t('backup.previewKeys', { count: pendingBackupPreview.storageKeysCount || 0 }),
+              t('backup.previewLayouts', { count: pendingBackupPreview.layoutsCount || 0 }),
+              clipText,
+            ].map((text) => {
+              const span = document.createElement('span');
+              span.textContent = text;
+              return span;
+            })),
+          );
+        };
+
+        backupExportBtn.addEventListener('click', async () => {
+          backupExportBtn.disabled = true;
+          setBackupStatus(null, false);
+          try {
+            const res = await tauriInvoke('export_full_backup', {
+              localStorage: collectSlateStorage(),
+              includeClipboard: backupClipInput.checked,
+            });
+            if (res?.saved) {
+              setBackupStatus('backup.exportSuccess', false);
+            }
+          } catch (err) {
+            setBackupStatus(null, true, t('common.errorPrefix', { error: err }));
+          } finally {
+            backupExportBtn.disabled = false;
+          }
+        });
+
+        backupImportBtn.addEventListener('click', async () => {
+          backupImportBtn.disabled = true;
+          setBackupStatus(null, false);
+          try {
+            const preview = await tauriInvoke('pick_and_inspect_backup');
+            if (preview) {
+              pendingBackupPreview = preview;
+              renderBackupPreview();
+            }
+          } catch (err) {
+            pendingBackupPreview = null;
+            renderBackupPreview();
+            setBackupStatus(mapBackupErrKey(err), true);
+          } finally {
+            backupImportBtn.disabled = false;
+          }
+        });
+
+        backupCancelBtn.addEventListener('click', () => {
+          pendingBackupPreview = null;
+          renderBackupPreview();
+        });
+
+        backupRestoreBtn.addEventListener('click', async () => {
+          if (!pendingBackupPreview?.filePath) return;
+          backupRestoreBtn.disabled = true;
+          backupCancelBtn.disabled = true;
+          backupExportBtn.disabled = true;
+          backupImportBtn.disabled = true;
+          try {
+            const res = await tauriInvoke('apply_full_backup', {
+              filePath: pendingBackupPreview.filePath,
+              currentLocalStorage: collectSlateStorage(),
+            });
+            const keysToRemove = [];
+            for (let i = 0; i < localStorage.length; i += 1) {
+              const k = localStorage.key(i);
+              if (k && k.startsWith('slate_')) keysToRemove.push(k);
+            }
+            keysToRemove.forEach((k) => localStorage.removeItem(k));
+            if (res?.localStorage && typeof res.localStorage === 'object') {
+              Object.entries(res.localStorage).forEach(([k, v]) => {
+                if (k.startsWith('slate_') && typeof v === 'string') {
+                  localStorage.setItem(k, v);
+                }
+              });
+            }
+            if (res?.settings?.language) {
+              localStorage.setItem('slate_lang', res.settings.language);
+            }
+            pendingBackupPreview = null;
+            renderBackupPreview();
+            const hasWarn = Array.isArray(res?.hotkeyWarnings) && res.hotkeyWarnings.length > 0;
+            setBackupStatus(
+              hasWarn ? 'backup.restoreSuccessWithHotkeyWarn' : 'backup.restoreSuccessReloading',
+              false,
+            );
+            setTimeout(() => window.location.reload(), 500);
+          } catch (err) {
+            backupRestoreBtn.disabled = false;
+            backupCancelBtn.disabled = false;
+            backupExportBtn.disabled = false;
+            backupImportBtn.disabled = false;
+            setBackupStatus(mapBackupErrKey(err), true);
+          }
+        });
+
+        backupSec.append(backupTitle, backupDesc, backupClipLabel, backupBtnRow, backupPreviewCard, backupStatusEl);
+
+        body.append(sec, statusEl, hkSec, backupSec, updSec, guideSec);
 
         const renderUpdateSection = () => {
           if (!updSec.isConnected) return false;
@@ -2974,6 +3243,7 @@ document.addEventListener('DOMContentLoaded', () => {
             toggleMain: loadedCfg?.hotkeys?.toggleMain || 'Control+Alt+S',
             toggleIsland: loadedCfg?.hotkeys?.toggleIsland || 'Alt+M',
             quickCapture: loadedCfg?.hotkeys?.quickCapture || 'Alt+Space',
+            toggleMicMute: loadedCfg?.hotkeys?.toggleMicMute || 'Alt+G',
           },
           disable_hotkeys_in_fullscreen_games:
             typeof loadedCfg?.disable_hotkeys_in_fullscreen_games === 'boolean'
@@ -3057,6 +3327,7 @@ document.addEventListener('DOMContentLoaded', () => {
             toggleMain: 'Control+Alt+S',
             toggleIsland: 'Alt+M',
             quickCapture: 'Alt+Space',
+            toggleMicMute: 'Alt+G',
           };
           hkActions.forEach(({ field, labelKey }) => {
             const ref = hkRowRefs[field];
@@ -3159,6 +3430,7 @@ document.addEventListener('DOMContentLoaded', () => {
               toggleMain: 'Control+Alt+S',
               toggleIsland: 'Alt+M',
               quickCapture: 'Alt+Space',
+              toggleMicMute: 'Alt+G',
             };
             if (res?.errorCode) {
               setHkStatus(mapHotkeyErrorKey(res.errorCode), true);
@@ -3259,11 +3531,18 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           renderHotkeysUI();
           if (hkStatusKey) hkStatusEl.textContent = t(hkStatusKey);
+          backupTitle.textContent = t('backup.sectionTitle');
+          backupDesc.textContent = t('backup.sectionDesc');
+          backupClipSpan.textContent = t('backup.includeClipboard');
+          backupExportBtn.textContent = t('backup.exportBtn');
+          backupImportBtn.textContent = t('backup.importBtn');
+          renderBackupPreview();
+          if (backupStatusKey) backupStatusEl.textContent = t(backupStatusKey);
           updTitle.textContent = t('updates.sectionTitle');
           renderUpdateSection();
           guideTitle.textContent = t('settings.guideSection');
           replayOnboardingBtn.textContent = t('settings.replayOnboarding');
-          whatsNewBtn.textContent = t('settings.whatsNew', { version: whatsNewVersion() });
+          whatsNewBtn.textContent = t('settings.releaseHistory', { version: whatsNewVersion() });
           if (lastStatusKey) statusEl.textContent = t(lastStatusKey);
           return true;
         };
@@ -3473,6 +3752,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   sessionsBtn?.addEventListener('click', () => {
+    closeMoreMenu(true);
     openSlateModal({
       title: t('sessions.title'),
       maxWidth: '580px',
@@ -3700,6 +3980,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // --- Индивидуальные обои и акцентный цвет под каждую вкладку ---------
   themeBtn?.addEventListener('click', () => {
+    closeMoreMenu(true);
     const targetSpace = activeSpaceId || 'games';
     const dockBtn = dockNav.querySelector(`.dock-btn[data-target="${targetSpace}"]`);
     const spaceLabel =
@@ -4163,6 +4444,7 @@ document.addEventListener('DOMContentLoaded', () => {
       stopMainActiveTimers();
       clearStartupTourTimer();
       if (isMixerOpen) closeAudioMixer(true);
+      if (isMoreMenuOpen) closeMoreMenu(true);
       window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: true } }));
     } else {
       window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: false } }));

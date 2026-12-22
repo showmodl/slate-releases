@@ -84,6 +84,8 @@ const AUDIO_DEVICE_CANONICAL_KEYS = {
   headsetEarphone: 'headset',
   digitalAudio: 'digitalAudio',
   lineOut: 'lineOut',
+  microphone: 'microphone',
+  headsetMicrophone: 'headsetMicrophone',
 };
 
 const AUDIO_DEVICE_PREFIX_MAP = (() => {

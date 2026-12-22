@@ -1,13 +1,18 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, Size};
 use tauri_plugin_global_shortcut::ShortcutState;
 
 const CAPTURE_LABEL: &str = "quick_capture";
-const FOCUS_GRACE_MS: u64 = 180;
+const FOCUS_GRACE_MS: u64 = 220;
+const NOTE_WIDTH_LOGICAL: f64 = 540.0;
+const NOTE_HEIGHT_LOGICAL: f64 = 196.0;
+const CLIPBOARD_WIDTH_LOGICAL: f64 = 560.0;
+const CLIPBOARD_HEIGHT_LOGICAL: f64 = 476.0;
 
 static LAST_CAPTURE_SHOWN_MS: AtomicU64 = AtomicU64::new(0);
+static PREV_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,11 +22,141 @@ struct QuickCapturePayload {
     text: String,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureOpenPayload {
+    tab: String,
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn normalize_tab(raw: Option<&str>) -> &'static str {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("clipboard") => "clipboard",
+        _ => "note",
+    }
+}
+
+fn tab_size(tab: &str) -> (f64, f64) {
+    if tab == "clipboard" {
+        (CLIPBOARD_WIDTH_LOGICAL, CLIPBOARD_HEIGHT_LOGICAL)
+    } else {
+        (NOTE_WIDTH_LOGICAL, NOTE_HEIGHT_LOGICAL)
+    }
+}
+
+#[cfg(windows)]
+fn capture_prev_foreground_hwnd() {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if (fg.0 as isize) == 0 {
+            PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+            return;
+        }
+        let mut fg_pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        if fg_pid != 0 && fg_pid != GetCurrentProcessId() {
+            PREV_FOREGROUND_HWND.store(fg.0 as isize, Ordering::SeqCst);
+        } else {
+            PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn capture_prev_foreground_hwnd() {
+    PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+fn restore_prev_foreground_hwnd(restore: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+
+    let raw = PREV_FOREGROUND_HWND.swap(0, Ordering::SeqCst);
+    if !restore || raw == 0 {
+        return;
+    }
+    let hwnd = HWND(raw as *mut std::ffi::c_void);
+    unsafe {
+        if IsWindow(hwnd).as_bool() {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_prev_foreground_hwnd(_restore: bool) {
+    PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+}
+
+fn apply_panel_size(win: &tauri::WebviewWindow, tab: &str, recenter: bool) {
+    let (w, h) = tab_size(tab);
+    LAST_CAPTURE_SHOWN_MS.store(now_ms(), Ordering::Relaxed);
+    let _ = win.set_size(Size::Logical(LogicalSize::new(w, h)));
+    if recenter {
+        let _ = win.center();
+        return;
+    }
+    if let (Ok(pos), Ok(scale), Ok(Some(mon))) = (
+        win.outer_position(),
+        win.scale_factor(),
+        win.current_monitor(),
+    ) {
+        let phys_w = (w * scale).round() as i32;
+        let phys_h = (h * scale).round() as i32;
+        let mon_pos = mon.position();
+        let mon_size = mon.size();
+        let margin = (16.0 * scale).round() as i32;
+        let min_x = mon_pos.x + margin;
+        let max_x = mon_pos.x + mon_size.width as i32 - phys_w - margin;
+        let min_y = mon_pos.y + margin;
+        let max_y = mon_pos.y + mon_size.height as i32 - phys_h - margin;
+        let x = pos.x.clamp(min_x, max_x.max(min_x));
+        let y = pos.y.clamp(min_y, max_y.max(min_y));
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+fn hide_internal(app: &tauri::AppHandle, restore_focus: bool) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    restore_prev_foreground_hwnd(restore_focus);
+    Ok(())
+}
+
+pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> Result<(), String> {
+    let resolved = normalize_tab(tab);
+    let Some(win) = app.get_webview_window(CAPTURE_LABEL) else {
+        return Ok(());
+    };
+
+    let already_visible = win.is_visible().unwrap_or(false);
+    if !already_visible {
+        capture_prev_foreground_hwnd();
+    }
+
+    apply_panel_size(&win, resolved, !already_visible);
+    LAST_CAPTURE_SHOWN_MS.store(now_ms(), Ordering::Relaxed);
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = app.emit_to(
+        CAPTURE_LABEL,
+        "slate:capture-open",
+        CaptureOpenPayload {
+            tab: resolved.to_string(),
+        },
+    );
+    Ok(())
 }
 
 pub fn handle_global_shortcut(app: &tauri::AppHandle, state: ShortcutState) {
@@ -34,15 +169,11 @@ pub fn handle_global_shortcut(app: &tauri::AppHandle, state: ShortcutState) {
     };
 
     if win.is_visible().unwrap_or(false) {
-        let _ = win.hide();
+        let _ = hide_internal(app, true);
         return;
     }
 
-    LAST_CAPTURE_SHOWN_MS.store(now_ms(), Ordering::Relaxed);
-    let _ = win.center();
-    let _ = win.show();
-    let _ = win.set_focus();
-    let _ = app.emit_to(CAPTURE_LABEL, "slate:capture-open", ());
+    let _ = open_quick_panel_internal(app, Some("note"));
 }
 
 pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -51,15 +182,17 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
         CAPTURE_LABEL,
         tauri::WebviewUrl::App("capture.html".into()),
     )
-    .title("Slate — Быстрый ввод")
-    .inner_size(540.0, 156.0)
+    .title("Slate — Quick Panel")
+    .inner_size(NOTE_WIDTH_LOGICAL, NOTE_HEIGHT_LOGICAL)
     .decorations(false)
+    .transparent(true)
     .resizable(false)
     .maximizable(false)
     .minimizable(false)
     .always_on_top(true)
     .skip_taskbar(true)
     .visible(false)
+    .shadow(false)
     .center()
     .build()?;
 
@@ -69,6 +202,7 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
             let elapsed = now_ms().saturating_sub(LAST_CAPTURE_SHOWN_MS.load(Ordering::Relaxed));
             if elapsed >= FOCUS_GRACE_MS {
                 let _ = win_for_events.hide();
+                PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
             }
         }
     });
@@ -77,11 +211,25 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
 }
 
 #[tauri::command]
-pub fn hide_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
+pub fn open_quick_capture(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
+    open_quick_panel_internal(&app, tab.as_deref())
+}
+
+#[tauri::command]
+pub fn set_quick_capture_mode(app: tauri::AppHandle, tab: String) -> Result<(), String> {
+    let resolved = normalize_tab(Some(&tab));
     if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
-        win.hide().map_err(|e| e.to_string())?;
+        apply_panel_size(&win, resolved, false);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn hide_quick_capture(
+    app: tauri::AppHandle,
+    restore_focus: Option<bool>,
+) -> Result<(), String> {
+    hide_internal(&app, restore_focus.unwrap_or(true))
 }
 
 #[tauri::command]
@@ -105,8 +253,5 @@ pub fn submit_quick_capture(
         .map_err(|e| e.to_string())?;
     }
 
-    if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
-        let _ = win.hide();
-    }
-    Ok(())
+    hide_internal(&app, true)
 }

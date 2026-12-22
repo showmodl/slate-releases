@@ -91,23 +91,50 @@
             </svg>
           </button>
         </div>
-        <button type="button" id="btn-window-layouts" title="Window layouts" data-i18n-title="topbar.windowLayoutsTitle" aria-label="Window layouts" data-i18n-aria="topbar.windowLayoutsTitle" hidden>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="9" height="16" rx="2" />
-            <rect x="14.5" y="4" width="6.5" height="7" rx="1.5" />
-            <rect x="14.5" y="13" width="6.5" height="7" rx="1.5" />
-          </svg>
-        </button>
-        <button id="btn-island" title="Dynamic Island (Alt+M)" data-i18n-title="topbar.islandTitle">🏝</button>
-        <button id="btn-space-theme" title="Wallpaper and accent color for this workspace" data-i18n-title="topbar.themeTitle">🎨</button>
-        <button id="btn-sessions" title="Saves and sessions" data-i18n-title="topbar.sessionsTitle">💾</button>
+        <div class="topbar-tools-pill" role="group" aria-label="Workspace tools">
+          <button type="button" id="btn-window-layouts" class="topbar-pill-btn" title="Window layouts" data-i18n-title="topbar.windowLayoutsTitle" aria-label="Window layouts" data-i18n-aria="topbar.windowLayoutsTitle" hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="9" height="16" rx="2" />
+              <rect x="14.5" y="4" width="6.5" height="7" rx="1.5" />
+              <rect x="14.5" y="13" width="6.5" height="7" rx="1.5" />
+            </svg>
+          </button>
+          <button type="button" id="clipboard-history-btn" class="topbar-pill-btn" title="Clipboard history" data-i18n-title="clipboard.btnTitle" aria-label="Clipboard history" data-i18n-aria="clipboard.btnTitle">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="8" y="2" width="8" height="4" rx="1" />
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+              <path d="M9 12h6" />
+              <path d="M9 16h4" />
+            </svg>
+          </button>
+          <button type="button" id="power-timer-btn" class="topbar-pill-btn top-power-btn" title="PC power timer" data-i18n-title="power.btnTitle" aria-label="PC power timer" data-i18n-aria="power.btnTitle">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2v10" />
+              <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+            </svg>
+            <span id="power-timer-badge" class="top-power-badge" hidden></span>
+          </button>
+          <button type="button" id="topbar-more-btn" class="topbar-pill-btn" title="More tools" data-i18n-title="topbar.moreToolsTitle" aria-label="More tools" data-i18n-aria="topbar.moreToolsTitle" aria-haspopup="menu" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5.5" cy="12" r="1.7" />
+              <circle cx="12" cy="12" r="1.7" />
+              <circle cx="18.5" cy="12" r="1.7" />
+            </svg>
+          </button>
+        </div>
         <button id="btn-ai-drawer" class="top-ai-btn" title="AI Panel (Alt+A)" data-i18n-title="topbar.aiTitle">
           <span class="top-ai-spark">✦</span>
           <span data-i18n="topbar.aiLabel">AI</span>
         </button>
         <button id="btn-update-ready" class="top-update-btn" title="Slate update available" data-i18n="topbar.updateReady" data-i18n-title="topbar.updateReadyTitle" hidden>↑ Update</button>
-        <button id="btn-settings" title="Settings" data-i18n-title="topbar.settingsTitle">⚙</button>
+        <span class="topbar-sep" aria-hidden="true"></span>
         <span id="system-clock">12:00</span>
+        <button type="button" id="btn-settings" class="topbar-sys-btn" title="Settings" data-i18n-title="topbar.settingsTitle" aria-label="Settings" data-i18n-aria="topbar.settingsTitle">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+          </svg>
+        </button>
         <button id="btn-plugins" title="Plugins" data-i18n-title="topbar.pluginsTitle" hidden>🧩</button>
         <button type="button" id="btn-window-close" class="top-close-btn" title="Minimize to tray" data-i18n-title="topbar.minimizeToTray" aria-label="Close Slate" data-i18n-aria="topbar.closeSlate">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -116,6 +143,25 @@
         </button>
       </div>
     </header>
+
+    <div id="topbar-more-menu" class="topbar-more-menu" role="menu" hidden>
+      <button type="button" id="btn-space-theme" class="topbar-more-item" role="menuitem">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+          <path d="M21 15l-5-5L5 21" />
+        </svg>
+        <span data-i18n="topbar.moreTheme">Appearance &amp; wallpaper</span>
+      </button>
+      <button type="button" id="btn-sessions" class="topbar-more-item" role="menuitem">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2L2 7l10 5 10-5-10-5z" />
+          <path d="M2 17l10 5 10-5" />
+          <path d="M2 12l10 5 10-5" />
+        </svg>
+        <span data-i18n="topbar.moreSessions">Saved sessions</span>
+      </button>
+    </div>
 
     <div id="topbar-audio-mixer" class="topbar-audio-mixer" role="dialog" aria-label="Volume mixer" data-i18n-aria="mixer.title" hidden>
       <div class="audio-mixer-head">

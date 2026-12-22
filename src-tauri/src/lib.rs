@@ -1,8 +1,12 @@
+mod backup;
+mod clipboard;
 mod games;
 mod hotkeys;
 mod island;
 mod media_audio;
+mod mic_mute;
 mod notify_sound;
+mod power_timer;
 mod quick_capture;
 mod routines;
 mod sessions;
@@ -149,6 +153,8 @@ pub fn run() {
         .manage(web_panels::WebPanelState::default())
         .manage(sys_monitor::MonitorState::default())
         .manage(system_app::AppTrayState::default())
+        .manage(power_timer::PowerTimerState::default())
+        .manage(clipboard::ClipboardState::default())
         .setup(|app| {
             let initial_settings = settings::load_settings_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
@@ -161,6 +167,7 @@ pub fn run() {
             quick_capture::setup_quick_capture(app)?;
             island::setup_dynamic_island(app)?;
             system_app::setup_tray(app.handle())?;
+            clipboard::init_clipboard_manager(app.handle());
             let _ = hotkeys::init_hotkeys(app.handle(), &initial_settings);
 
             // Load persisted custom games filter immediately, then warm Steam & Epic scan in background.
@@ -285,6 +292,8 @@ pub fn run() {
             pick_local_folder,
             sys_monitor::get_system_stats,
             routines::run_workspace_routine,
+            quick_capture::open_quick_capture,
+            quick_capture::set_quick_capture_mode,
             quick_capture::hide_quick_capture,
             quick_capture::submit_quick_capture,
             media_audio::get_media_state,
@@ -339,6 +348,22 @@ pub fn run() {
             window_focus::focus_or_launch_shelf_item,
             window_layouts::capture_open_windows_layout,
             window_layouts::apply_window_layout,
+            power_timer::get_power_timer_status,
+            power_timer::start_power_timer,
+            power_timer::snooze_power_timer,
+            power_timer::cancel_power_timer,
+            clipboard::get_clipboard_history,
+            clipboard::copy_clipboard_item,
+            clipboard::toggle_pin_clipboard_item,
+            clipboard::delete_clipboard_item,
+            clipboard::clear_clipboard_history,
+            clipboard::set_clipboard_paused,
+            mic_mute::get_mic_mute_status,
+            mic_mute::toggle_mic_mute,
+            mic_mute::set_mic_mute,
+            backup::export_full_backup,
+            backup::pick_and_inspect_backup,
+            backup::apply_full_backup,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update
@@ -356,6 +381,7 @@ pub fn run() {
                     }
                 }
                 tauri::RunEvent::Exit => {
+                    clipboard::stop_clipboard_listener();
                     system_app::cleanup_tray(app_handle);
                 }
                 _ => {}

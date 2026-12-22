@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use windows::core::{Interface, VARIANT};
 use windows::Win32::Foundation::{
-    CloseHandle, BOOL, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, RECT,
+    CloseHandle, BOOL, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, RECT, RPC_E_CHANGED_MODE,
+    S_FALSE, S_OK,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -20,7 +21,10 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
     MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -38,7 +42,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::window_focus::{
     file_url_to_path, launch_new_instance, norm, resolve_exe_target_path, wide_buf_to_string,
-    StaComGuard,
 };
 
 fn default_true() -> bool {
@@ -245,9 +248,18 @@ fn collect_work_monitors() -> Vec<WorkMonitor> {
     out
 }
 
-fn collect_explorer_folders() -> HashMap<isize, String> {
-    let mut map = HashMap::new();
-    let _com = StaComGuard::new();
+struct LocalStaGuard(bool);
+
+impl Drop for LocalStaGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+fn collect_explorer_folders_on_sta() -> HashMap<isize, Vec<String>> {
+    let mut map: HashMap<isize, Vec<String>> = HashMap::new();
     unsafe {
         let Ok(shell): Result<IShellWindows, _> =
             CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)
@@ -275,11 +287,69 @@ fn collect_explorer_folders() -> HashMap<isize, String> {
                 continue;
             }
             if let Ok(h) = app.HWND() {
-                map.insert(h.0 as isize, trimmed.to_string());
+                let entry = map.entry(h.0 as isize).or_default();
+                let key = norm(trimmed);
+                if !entry.iter().any(|existing| norm(existing) == key) {
+                    entry.push(trimmed.to_string());
+                }
             }
         }
     }
     map
+}
+
+fn collect_explorer_folders() -> HashMap<isize, Vec<String>> {
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    if hr == S_OK || hr == S_FALSE {
+        let _guard = LocalStaGuard(true);
+        return collect_explorer_folders_on_sta();
+    }
+    if hr == RPC_E_CHANGED_MODE {
+        // Current thread is already MTA; query IShellWindows on a clean STA thread.
+        return std::thread::spawn(|| {
+            let inner_hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            if inner_hr == S_OK || inner_hr == S_FALSE {
+                let _guard = LocalStaGuard(true);
+                collect_explorer_folders_on_sta()
+            } else {
+                HashMap::new()
+            }
+        })
+        .join()
+        .unwrap_or_default();
+    }
+    HashMap::new()
+}
+
+fn pick_best_explorer_folder(paths: &[String], window_title: &str) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    if paths.len() == 1 {
+        return Some(paths[0].clone());
+    }
+    let clean_title = window_title.trim().to_lowercase();
+    if !clean_title.is_empty() {
+        let title_prefix = [" — ", " – ", " - "]
+            .iter()
+            .filter_map(|sep| clean_title.split_once(sep).map(|(head, _)| head.trim()))
+            .min_by_key(|s| s.len())
+            .unwrap_or(&clean_title);
+        for p in paths {
+            let folder_name = Path::new(p)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(p)
+                .trim()
+                .to_lowercase();
+            if !folder_name.is_empty()
+                && (folder_name == clean_title || folder_name == title_prefix)
+            {
+                return Some(p.clone());
+            }
+        }
+    }
+    Some(paths[0].clone())
 }
 
 fn get_window_class(hwnd: HWND) -> String {
@@ -362,6 +432,19 @@ fn get_process_exe_path(pid: u32) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
+fn is_explorer_file_window_class(class: &str) -> bool {
+    matches!(class, "CabinetWClass" | "ExploreWClass")
+}
+
+fn is_explorer_file_window(hwnd: HWND) -> bool {
+    is_explorer_file_window_class(&get_window_class(hwnd))
+}
+
+fn is_explorer_exe_path(path: &str) -> bool {
+    let n = norm(path);
+    n == "explorer.exe" || n.ends_with("\\explorer.exe")
+}
+
 fn is_ignored_window_class(class: &str) -> bool {
     matches!(
         class,
@@ -369,6 +452,8 @@ fn is_ignored_window_class(class: &str) -> bool {
             | "WorkerW"
             | "Shell_TrayWnd"
             | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "TaskListThumbnailWnd"
             | "Windows.UI.Core.CoreWindow"
     )
 }
@@ -414,12 +499,14 @@ struct EnumeratedWindow {
     title: String,
     exe_path: String,
     is_folder: bool,
+    is_explorer_window: bool,
+    folder_paths: Vec<String>,
 }
 
 struct EnumWinCtx {
     own_pid: u32,
     include_minimized: bool,
-    explorer_folders: HashMap<isize, String>,
+    explorer_folders: HashMap<isize, Vec<String>>,
     items: Vec<EnumeratedWindow>,
 }
 
@@ -467,20 +554,37 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return BOOL(1);
     }
 
-    let is_explorer = Path::new(&exe_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"));
-
-    if is_explorer {
-        if let Some(folder_path) = ctx.explorer_folders.get(&(hwnd.0 as isize)) {
+    let is_explorer_win = is_explorer_file_window_class(&class);
+    if is_explorer_win {
+        let tabs = ctx
+            .explorer_folders
+            .get(&(hwnd.0 as isize))
+            .cloned()
+            .unwrap_or_default();
+        if let Some(folder_path) = pick_best_explorer_folder(&tabs, &title) {
             ctx.items.push(EnumeratedWindow {
                 hwnd,
-                title: readable_app_name(folder_path, &title, true),
-                exe_path: folder_path.clone(),
+                title: readable_app_name(&folder_path, &title, true),
+                exe_path: folder_path,
                 is_folder: true,
+                is_explorer_window: true,
+                folder_paths: tabs,
+            });
+        } else {
+            // Virtual Explorer folders ("This PC", "Home", "Network", "Recycle Bin") have no file:// URL.
+            ctx.items.push(EnumeratedWindow {
+                hwnd,
+                title,
+                exe_path: "explorer.exe".to_string(),
+                is_folder: true,
+                is_explorer_window: true,
+                folder_paths: Vec::new(),
             });
         }
+        return BOOL(1);
+    }
+
+    if is_explorer_exe_path(&exe_path) {
         return BOOL(1);
     }
 
@@ -489,6 +593,8 @@ unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         title: readable_app_name(&exe_path, &title, false),
         exe_path,
         is_folder: false,
+        is_explorer_window: false,
+        folder_paths: Vec::new(),
     });
     BOOL(1)
 }
@@ -508,19 +614,23 @@ fn enumerate_candidate_windows(include_minimized: bool) -> Vec<EnumeratedWindow>
     }
     if include_minimized {
         let seen: HashSet<isize> = ctx.items.iter().map(|w| w.hwnd.0 as isize).collect();
-        for (hwnd_raw, folder_path) in &ctx.explorer_folders {
+        for (hwnd_raw, tabs) in &ctx.explorer_folders {
             if seen.contains(hwnd_raw) {
                 continue;
             }
             let hwnd = HWND(*hwnd_raw as *mut c_void);
-            if unsafe { IsWindow(hwnd).as_bool() } {
+            if unsafe { IsWindow(hwnd).as_bool() } && is_explorer_file_window(hwnd) {
                 let title = get_window_title(hwnd);
-                ctx.items.push(EnumeratedWindow {
-                    hwnd,
-                    title: readable_app_name(folder_path, &title, true),
-                    exe_path: folder_path.clone(),
-                    is_folder: true,
-                });
+                if let Some(folder_path) = pick_best_explorer_folder(tabs, &title) {
+                    ctx.items.push(EnumeratedWindow {
+                        hwnd,
+                        title: readable_app_name(&folder_path, &title, true),
+                        exe_path: folder_path,
+                        is_folder: true,
+                        is_explorer_window: true,
+                        folder_paths: tabs.clone(),
+                    });
+                }
             }
         }
     }
@@ -532,22 +642,47 @@ fn find_matching_hwnd(
     used: &HashSet<isize>,
     slot: &WindowLayoutSlot,
 ) -> Option<HWND> {
-    let want_raw = if slot.is_folder {
-        slot.exe_path.clone()
-    } else {
-        resolve_exe_target_path(&slot.exe_path)
-    };
-    let want = norm(&want_raw);
+    let is_explorer_slot = slot.is_folder || is_explorer_exe_path(&slot.exe_path);
+    if is_explorer_slot {
+        let unused_explorers: Vec<&EnumeratedWindow> = candidates
+            .iter()
+            .filter(|w| !used.contains(&(w.hwnd.0 as isize)) && w.is_explorer_window)
+            .collect();
+
+        if is_explorer_exe_path(&slot.exe_path) {
+            let want_title = slot.title.trim().to_lowercase();
+            return unused_explorers
+                .iter()
+                .find(|w| !want_title.is_empty() && w.title.trim().to_lowercase() == want_title)
+                .or_else(|| unused_explorers.iter().find(|w| w.folder_paths.is_empty()))
+                .or_else(|| unused_explorers.first())
+                .map(|w| w.hwnd);
+        }
+
+        let want = norm(&slot.exe_path);
+        if want.is_empty() {
+            return None;
+        }
+        return unused_explorers
+            .iter()
+            .find(|w| {
+                norm(&w.exe_path) == want || w.folder_paths.iter().any(|p| norm(p) == want)
+            })
+            .map(|w| w.hwnd);
+    }
+
+    let want = norm(&resolve_exe_target_path(&slot.exe_path));
     if want.is_empty() {
         return None;
     }
 
-    // Prefer exact path match (folder or exe) excluding windows already placed by earlier slots.
+    // Match exact non-Explorer app executable excluding windows already placed by earlier slots.
     candidates
         .iter()
         .find(|w| {
             !used.contains(&(w.hwnd.0 as isize))
-                && w.is_folder == slot.is_folder
+                && !w.is_folder
+                && !w.is_explorer_window
                 && norm(&w.exe_path) == want
         })
         .map(|w| w.hwnd)
@@ -557,6 +692,12 @@ fn launch_slot_target(slot: &WindowLayoutSlot) -> Result<(), String> {
     let trimmed = slot.exe_path.trim();
     if trimmed.is_empty() {
         return Err("Empty path".to_string());
+    }
+    if is_explorer_exe_path(trimmed) {
+        return std::process::Command::new("explorer.exe")
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string());
     }
     launch_new_instance(trimmed).or_else(|_| crate::system_app::launch_with_shell_execute(trimmed))
 }
@@ -1065,5 +1206,94 @@ mod tests {
             super::clear_restore_to_maximized_flag(WPF_RESTORETOMAXIMIZED.0),
             0
         );
+    }
+
+    #[test]
+    fn distinguishes_explorer_file_windows_from_shell_chrome() {
+        assert!(super::is_explorer_file_window_class("CabinetWClass"));
+        assert!(super::is_explorer_file_window_class("ExploreWClass"));
+        assert!(!super::is_explorer_file_window_class("Progman"));
+        assert!(!super::is_explorer_file_window_class("Shell_TrayWnd"));
+
+        assert!(super::is_ignored_window_class("Progman"));
+        assert!(super::is_ignored_window_class("WorkerW"));
+        assert!(super::is_ignored_window_class("Shell_TrayWnd"));
+        assert!(super::is_ignored_window_class("Shell_SecondaryTrayWnd"));
+        assert!(super::is_ignored_window_class("NotifyIconOverflowWindow"));
+        assert!(super::is_ignored_window_class("TaskListThumbnailWnd"));
+        assert!(!super::is_ignored_window_class("CabinetWClass"));
+    }
+
+    #[test]
+    fn picks_matching_explorer_tab_and_matches_virtual_and_multitab_slots() {
+        use std::collections::HashSet;
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::HWND;
+
+        let tabs = vec![r"C:\Projects\alpha".to_string(), r"C:\slate\slate".to_string()];
+        assert_eq!(
+            super::pick_best_explorer_folder(&tabs, "slate — File Explorer").as_deref(),
+            Some(r"C:\slate\slate")
+        );
+        assert_eq!(
+            super::pick_best_explorer_folder(&tabs, "Other Title").as_deref(),
+            Some(r"C:\Projects\alpha")
+        );
+        assert_eq!(super::pick_best_explorer_folder(&[], "This PC"), None);
+
+        let h_multitab = HWND(101 as *mut c_void);
+        let h_virtual = HWND(202 as *mut c_void);
+        let h_app = HWND(303 as *mut c_void);
+        let candidates = vec![
+            super::EnumeratedWindow {
+                hwnd: h_app,
+                title: "VS Code".to_string(),
+                exe_path: r"C:\Apps\Code.exe".to_string(),
+                is_folder: false,
+                is_explorer_window: false,
+                folder_paths: Vec::new(),
+            },
+            super::EnumeratedWindow {
+                hwnd: h_multitab,
+                title: "alpha".to_string(),
+                exe_path: r"C:\Projects\alpha".to_string(),
+                is_folder: true,
+                is_explorer_window: true,
+                folder_paths: tabs,
+            },
+            super::EnumeratedWindow {
+                hwnd: h_virtual,
+                title: "This PC".to_string(),
+                exe_path: "explorer.exe".to_string(),
+                is_folder: true,
+                is_explorer_window: true,
+                folder_paths: Vec::new(),
+            },
+        ];
+
+        let used = HashSet::new();
+        let slot_tab = super::WindowLayoutSlot {
+            id: "1".to_string(),
+            title: "slate".to_string(),
+            exe_path: r"C:\slate\slate".to_string(),
+            is_folder: true,
+            monitor_id: None,
+            x: 0.0,
+            y: 0.0,
+            w: 0.5,
+            h: 1.0,
+            maximized: false,
+            launch_if_missing: true,
+        };
+        assert_eq!(super::find_matching_hwnd(&candidates, &used, &slot_tab), Some(h_multitab));
+
+        let slot_virtual = super::WindowLayoutSlot {
+            id: "2".to_string(),
+            title: "This PC".to_string(),
+            exe_path: "explorer.exe".to_string(),
+            is_folder: true,
+            ..slot_tab.clone()
+        };
+        assert_eq!(super::find_matching_hwnd(&candidates, &used, &slot_virtual), Some(h_virtual));
     }
 }

@@ -173,10 +173,40 @@
       color: #fb7185;
       background: rgba(251, 113, 133, 0.16);
     }
+    .island-mic-btn {
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .island-mic-btn:hover:not(:disabled):not(.is-muted) {
+      background: rgba(34, 197, 94, 0.22);
+      border-color: rgba(74, 222, 128, 0.48);
+      color: #86efac;
+    }
+    .island-mic-btn .icon-mic-muted,
+    .island-mic-btn.is-muted .icon-mic-on {
+      display: none;
+    }
+    .island-mic-btn.is-muted .icon-mic-muted {
+      display: block;
+    }
+    .island-mic-btn.is-muted {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(248, 113, 113, 0.5);
+      color: #f87171;
+    }
+    .island-mic-btn.is-muted:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.34);
+      border-color: rgba(248, 113, 113, 0.72);
+      color: #fecaca;
+    }
+    .island-mic-btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+      transform: none;
+    }
     .island-bottom {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       padding-top: 8px;
       border-top: 1px solid rgba(255, 255, 255, 0.08);
       min-width: 0;
@@ -193,7 +223,7 @@
       transition: background-color 180ms ease;
     }
     .island-vol-slider {
-      width: 82px;
+      width: 74px;
       flex-shrink: 0;
     }
     .island-vol-slider::-webkit-slider-thumb,
@@ -234,7 +264,7 @@
         box-shadow 220ms ease;
     }
     .island-vol-target {
-      max-width: 132px;
+      max-width: 126px;
       flex-shrink: 0;
       border: 1px solid rgba(99, 102, 241, 0.35);
       background: rgba(99, 102, 241, 0.14);
@@ -670,6 +700,57 @@
     .island-capsule.toast-urgency-critical {
       border-color: rgba(239, 68, 68, 0.54);
     }
+    .island-capsule.island-toast-mic-muted {
+      background: linear-gradient(135deg, rgba(127, 29, 29, 0.94), rgba(69, 10, 10, 0.96));
+      border-color: rgba(248, 113, 113, 0.58);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    .island-capsule.island-toast-mic-unmuted {
+      background: linear-gradient(135deg, rgba(20, 83, 45, 0.94), rgba(5, 46, 22, 0.96));
+      border-color: rgba(74, 222, 128, 0.58);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    .island-capsule.island-toast-mic-muted .island-toast,
+    .island-capsule.island-toast-mic-unmuted .island-toast {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr);
+      align-items: center;
+      column-gap: 11px;
+      row-gap: 8px;
+    }
+    .island-capsule.island-toast-mic-muted .island-toast-head,
+    .island-capsule.island-toast-mic-unmuted .island-toast-head {
+      display: contents;
+    }
+    .island-capsule.island-toast-mic-muted .island-toast-badge,
+    .island-capsule.island-toast-mic-unmuted .island-toast-badge {
+      display: none;
+    }
+    .island-capsule.island-toast-mic-muted .island-toast-icon,
+    .island-capsule.island-toast-mic-unmuted .island-toast-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+    }
+    .island-capsule.island-toast-mic-muted .island-toast-subtitle,
+    .island-capsule.island-toast-mic-unmuted .island-toast-subtitle {
+      color: rgba(255, 255, 255, 0.74);
+      -webkit-line-clamp: 1;
+    }
+    .island-capsule.island-toast-mic-muted .island-toast-progress-track,
+    .island-capsule.island-toast-mic-unmuted .island-toast-progress-track {
+      grid-column: 1 / -1;
+      margin-top: 0;
+      background: rgba(255, 255, 255, 0.16);
+    }
+    .island-capsule.island-toast-mic-muted .island-toast-progress-bar {
+      background: linear-gradient(90deg, #fecaca, #f87171);
+    }
+    .island-capsule.island-toast-mic-unmuted .island-toast-progress-bar {
+      background: linear-gradient(90deg, #bbf7d0, #4ade80);
+    }
     .island-toast {
       display: flex;
       flex-direction: column;
@@ -905,6 +986,29 @@
             </svg>
             <span class="island-pill-text" id="island-device-label" data-i18n="audio.speakers">Speakers</span>
             <span class="island-chevron" aria-hidden="true">▾</span>
+          </button>
+          <button
+            type="button"
+            class="island-btn island-mic-btn"
+            id="island-mic-btn"
+            title="Mute microphone"
+            data-i18n-title="mic.muteTooltip"
+            aria-label="Mute microphone"
+            data-i18n-aria="mic.muteTooltip"
+          >
+            <svg class="icon-mic-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
+            <svg class="icon-mic-muted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="2" x2="22" y1="2" y2="22" />
+              <path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" />
+              <path d="M5 10v2a7 7 0 0 0 12 5" />
+              <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" />
+              <path d="M9 9v3a3 3 0 0 0 5.12 2.12" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
           </button>
         </div>
       </div>

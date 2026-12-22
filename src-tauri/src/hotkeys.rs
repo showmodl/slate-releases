@@ -18,6 +18,7 @@ struct RegisteredHotkeys {
     toggle_main: Option<Shortcut>,
     toggle_island: Option<Shortcut>,
     quick_capture: Option<Shortcut>,
+    toggle_mic_mute: Option<Shortcut>,
 }
 
 fn registered_slot() -> &'static Mutex<RegisteredHotkeys> {
@@ -144,6 +145,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
         ("toggleMain", hotkeys.toggle_main.as_str()),
         ("toggleIsland", hotkeys.toggle_island.as_str()),
         ("quickCapture", hotkeys.quick_capture.as_str()),
+        ("toggleMicMute", hotkeys.toggle_mic_mute.as_str()),
     ] {
         match parse_shortcut(raw) {
             Ok(sc) => match gs.register(sc) {
@@ -151,6 +153,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
                     "toggleMain" => next.toggle_main = Some(sc),
                     "toggleIsland" => next.toggle_island = Some(sc),
                     "quickCapture" => next.quick_capture = Some(sc),
+                    "toggleMicMute" => next.toggle_mic_mute = Some(sc),
                     _ => {}
                 },
                 Err(err) => {
@@ -175,6 +178,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let main_sc = parse_shortcut(&hotkeys.toggle_main)?;
     let island_sc = parse_shortcut(&hotkeys.toggle_island)?;
     let capture_sc = parse_shortcut(&hotkeys.quick_capture)?;
+    let mic_sc = parse_shortcut(&hotkeys.toggle_mic_mute)?;
 
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -184,6 +188,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
         ("toggleMain", main_sc),
         ("toggleIsland", island_sc),
         ("quickCapture", capture_sc),
+        ("toggleMicMute", mic_sc),
     ] {
         if let Err(err) = gs.register(sc) {
             eprintln!("Slate hotkey conflict on '{action}': {err}");
@@ -193,6 +198,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
             "toggleMain" => next.toggle_main = Some(sc),
             "toggleIsland" => next.toggle_island = Some(sc),
             "quickCapture" => next.quick_capture = Some(sc),
+            "toggleMicMute" => next.toggle_mic_mute = Some(sc),
             _ => {}
         }
     }
@@ -201,6 +207,11 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
         *guard = next;
     }
     Ok(())
+}
+
+pub fn apply_hotkeys_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<String> {
+    HOTKEYS_SUSPENDED.store(false, Ordering::SeqCst);
+    register_lenient(app, hotkeys)
 }
 
 pub fn init_hotkeys(app: &tauri::AppHandle, settings: &AppSettings) -> HotkeyApplyResult {
@@ -233,6 +244,15 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
         return;
     }
 
+    if reg.toggle_mic_mute.as_ref() == Some(shortcut) {
+        // Microphone mute always stays available over fullscreen games.
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = crate::mic_mute::apply_mic_mute_action(&app_handle, None, true);
+        });
+        return;
+    }
+
     let guard_games = app
         .try_state::<SettingsState>()
         .map(|s| s.disable_hotkeys_in_fullscreen_games())
@@ -261,13 +281,21 @@ pub fn update_hotkeys(
         toggle_main: normalize_shortcut_str(&hotkeys.toggle_main)?,
         toggle_island: normalize_shortcut_str(&hotkeys.toggle_island)?,
         quick_capture: normalize_shortcut_str(&hotkeys.quick_capture)?,
+        toggle_mic_mute: normalize_shortcut_str(&hotkeys.toggle_mic_mute)?,
     };
 
-    if normalized.toggle_main == normalized.toggle_island
-        || normalized.toggle_main == normalized.quick_capture
-        || normalized.toggle_island == normalized.quick_capture
-    {
-        return Err("duplicate".to_string());
+    let all = [
+        &normalized.toggle_main,
+        &normalized.toggle_island,
+        &normalized.quick_capture,
+        &normalized.toggle_mic_mute,
+    ];
+    for i in 0..all.len() {
+        for j in (i + 1)..all.len() {
+            if all[i] == all[j] {
+                return Err("duplicate".to_string());
+            }
+        }
     }
 
     let prev_settings = state

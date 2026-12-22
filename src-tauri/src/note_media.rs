@@ -2,20 +2,22 @@
 //! Images are stored as binary files on disk and referenced in HTML only via `data-slate-img="<id>"`.
 
 use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 pub const MAX_NOTE_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const ALLOWED_PICK_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 const NOTE_MEDIA_DIR_NAME: &str = "note-media";
+const ORPHAN_MIN_AGE_SECS: u64 = 60;
 
 static MEDIA_SEQ: AtomicU64 = AtomicU64::new(1);
 
-use crate::system_app::encode_base64;
+pub(crate) use crate::system_app::encode_base64;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +34,7 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn media_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn note_media_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -170,7 +172,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn save_bytes_atomic(dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn save_bytes_atomic(dir: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
     if !is_valid_media_id(id) {
         return Err("invalid_media_id".to_string());
     }
@@ -205,6 +207,105 @@ fn delete_file_if_exists(dir: &Path, id: &str) -> Result<(), String> {
     }
 }
 
+pub fn extract_referenced_media_ids_from_storage(
+    storage: &BTreeMap<String, String>,
+) -> HashSet<String> {
+    const NEEDLE: &[u8] = b"data-slate-img";
+    let mut ids = HashSet::new();
+
+    for value in storage.values() {
+        let bytes = value.as_bytes();
+        if bytes.len() < NEEDLE.len() {
+            continue;
+        }
+        let mut i = 0usize;
+        while i + NEEDLE.len() <= bytes.len() {
+            if bytes[i..i + NEEDLE.len()].eq_ignore_ascii_case(NEEDLE) {
+                let mut j = i + NEEDLE.len();
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'=' {
+                    j += 1;
+                    while j < bytes.len()
+                        && (bytes[j].is_ascii_whitespace()
+                            || bytes[j] == b'\\'
+                            || bytes[j] == b'"'
+                            || bytes[j] == b'\'')
+                    {
+                        j += 1;
+                    }
+                    let start = j;
+                    while j < bytes.len()
+                        && (bytes[j].is_ascii_alphanumeric()
+                            || bytes[j] == b'_'
+                            || bytes[j] == b'-'
+                            || bytes[j] == b'.')
+                    {
+                        j += 1;
+                    }
+                    if j > start {
+                        let candidate = &value[start..j];
+                        if candidate.starts_with("img_") && is_valid_media_id(candidate) {
+                            ids.insert(candidate.to_string());
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    ids
+}
+
+pub(crate) fn cleanup_orphaned_media_in_dir(
+    dir: &Path,
+    referenced_ids: &HashSet<String>,
+    min_age: Duration,
+) -> Result<usize, String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(err) => return Err(format!("Failed to read media dir: {err}")),
+    };
+
+    let now = SystemTime::now();
+    let mut deleted = 0usize;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".tmp") || !is_valid_media_id(name) || referenced_ids.contains(name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let Ok(age) = now.duration_since(modified) else {
+            continue;
+        };
+        if age < min_age {
+            continue;
+        }
+        if fs::remove_file(&path).is_ok() {
+            deleted += 1;
+        }
+    }
+
+    Ok(deleted)
+}
+
 #[tauri::command]
 pub async fn save_note_image(
     app: tauri::AppHandle,
@@ -212,7 +313,7 @@ pub async fn save_note_image(
     ext: String,
 ) -> Result<String, String> {
     let canon_ext = normalize_save_ext(&ext)?;
-    let dir = media_dir(&app)?;
+    let dir = note_media_dir(&app)?;
     let seq = MEDIA_SEQ.fetch_add(1, Ordering::Relaxed);
     let id = format!("img_{}_{}.{}", now_epoch_ms(), seq, canon_ext);
 
@@ -236,7 +337,7 @@ pub async fn load_note_image(
     if !is_valid_media_id(&clean_id) {
         return Err("invalid_media_id".to_string());
     }
-    let dir = media_dir(&app)?;
+    let dir = note_media_dir(&app)?;
 
     tauri::async_runtime::spawn_blocking(move || {
         let path = dir.join(&clean_id);
@@ -265,11 +366,30 @@ pub async fn delete_note_image(app: tauri::AppHandle, id: String) -> Result<(), 
     if !is_valid_media_id(&clean_id) {
         return Err("invalid_media_id".to_string());
     }
-    let dir = media_dir(&app)?;
+    let dir = note_media_dir(&app)?;
 
     tauri::async_runtime::spawn_blocking(move || delete_file_if_exists(&dir, &clean_id))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn cleanup_orphaned_note_media(
+    app: tauri::AppHandle,
+    referenced_ids: Vec<String>,
+) -> Result<usize, String> {
+    let dir = note_media_dir(&app)?;
+    let referenced: HashSet<String> = referenced_ids
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| is_valid_media_id(s))
+        .collect();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        cleanup_orphaned_media_in_dir(&dir, &referenced, Duration::from_secs(ORPHAN_MIN_AGE_SECS))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -328,10 +448,12 @@ pub async fn pick_note_image_file(app: tauri::AppHandle) -> Result<Option<NoteIm
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_base64, delete_file_if_exists, encode_base64, is_valid_media_id, save_bytes_atomic,
+        cleanup_orphaned_media_in_dir, decode_base64, delete_file_if_exists, encode_base64,
+        extract_referenced_media_ids_from_storage, is_valid_media_id, save_bytes_atomic,
     };
+    use std::collections::{BTreeMap, HashSet};
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     #[test]
     fn base64_roundtrip_handles_binary_and_data_uri() {
@@ -399,6 +521,79 @@ mod tests {
         // Deleting an already-absent file succeeds cleanly.
         delete_file_if_exists(&dir, id).expect("idempotent delete");
         assert!(delete_file_if_exists(&dir, "../evil.png").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extracts_referenced_media_ids_from_raw_and_escaped_json_storage() {
+        let mut storage = BTreeMap::new();
+        storage.insert(
+            "slate_raw".to_string(),
+            r#"<img data-slate-img="img_170000_1.webp"> <img data-slate-img='img_170000_2.png'>"#.to_string(),
+        );
+        storage.insert(
+            "slate_json".to_string(),
+            r#"{"html":"<img data-slate-img=\"img_170000_3.jpg\">"}"#.to_string(),
+        );
+        storage.insert(
+            "slate_double_json".to_string(),
+            r#"{\"html\":\"<img data-slate-img=\\\"img_170000_4.JPEG\\\">\"}"#.to_string(),
+        );
+        storage.insert(
+            "slate_bad".to_string(),
+            r#"<img data-slate-img="../evil.png"><img data-slate-img="img_5.svg"><img data-slate-img="not_img_6.png">"#.to_string(),
+        );
+
+        let ids = extract_referenced_media_ids_from_storage(&storage);
+        assert_eq!(ids.len(), 4);
+        assert!(ids.contains("img_170000_1.webp"));
+        assert!(ids.contains("img_170000_2.png"));
+        assert!(ids.contains("img_170000_3.jpg"));
+        assert!(ids.contains("img_170000_4.JPEG"));
+    }
+
+    #[test]
+    fn cleanup_orphaned_media_respects_references_tmp_and_age() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("slate_note_media_cleanup_{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let keep_id = "img_170000_keep.webp";
+        let orphan_id = "img_170000_orphan.png";
+        let tmp_name = "img_170000_temp.png.tmp";
+        fs::write(dir.join(keep_id), b"keep").unwrap();
+        fs::write(dir.join(orphan_id), b"orphan").unwrap();
+        fs::write(dir.join(tmp_name), b"tmp").unwrap();
+
+        let mut referenced = HashSet::new();
+        referenced.insert(keep_id.to_string());
+
+        // Freshly created orphan must be spared when min_age is 60s.
+        assert_eq!(
+            cleanup_orphaned_media_in_dir(&dir, &referenced, Duration::from_secs(60)).unwrap(),
+            0
+        );
+        assert!(dir.join(orphan_id).exists());
+
+        // Missing directory returns Ok(0).
+        let missing = dir.join("does-not-exist");
+        assert_eq!(
+            cleanup_orphaned_media_in_dir(&missing, &referenced, Duration::ZERO).unwrap(),
+            0
+        );
+
+        // With zero min_age, only the unreferenced valid media file is removed.
+        assert_eq!(
+            cleanup_orphaned_media_in_dir(&dir, &referenced, Duration::ZERO).unwrap(),
+            1
+        );
+        assert!(dir.join(keep_id).exists());
+        assert!(!dir.join(orphan_id).exists());
+        assert!(dir.join(tmp_name).exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

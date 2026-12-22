@@ -369,6 +369,7 @@ pub fn run() {
             note_media::load_note_image,
             note_media::delete_note_image,
             note_media::pick_note_image_file,
+            note_media::cleanup_orphaned_note_media,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

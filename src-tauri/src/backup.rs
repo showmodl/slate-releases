@@ -2,6 +2,7 @@
 //! Uses already-bundled `rfd`, `serde`, `serde_json`, and `std::fs` with zero background threads.
 
 use crate::clipboard::{ClipboardItem, ClipboardState};
+use crate::note_media;
 use crate::settings::{self, AppSettings, SettingsState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -13,8 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
 pub const BACKUP_FORMAT: &str = "slate-backup";
-pub const BACKUP_SCHEMA_VERSION: u32 = 1;
-pub const MAX_BACKUP_BYTES: usize = 20 * 1024 * 1024;
+pub const BACKUP_SCHEMA_VERSION: u32 = 2;
+pub const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 const SAFETY_BACKUP_KEEP: usize = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,9 +33,11 @@ pub struct SlateBackupFile {
     pub local_storage: BTreeMap<String, String>,
     #[serde(default)]
     pub clipboard: Option<Vec<ClipboardItem>>,
+    #[serde(default)]
+    pub note_media: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupPreview {
     pub file_path: String,
@@ -44,6 +47,8 @@ pub struct BackupPreview {
     pub layouts_count: usize,
     pub has_clipboard: bool,
     pub clipboard_count: usize,
+    #[serde(default)]
+    pub media_count: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -107,6 +112,9 @@ pub fn validate_and_parse_backup(raw: &str) -> Result<SlateBackupFile, String> {
     }
     settings::normalize_settings(&mut parsed.settings);
     parsed.local_storage = filter_slate_storage(std::mem::take(&mut parsed.local_storage));
+    parsed
+        .note_media
+        .retain(|id, _| note_media::is_valid_media_id(id));
     Ok(parsed)
 }
 
@@ -128,6 +136,48 @@ pub fn build_backup_preview(file_path: String, backup: &SlateBackupFile) -> Back
         layouts_count,
         has_clipboard,
         clipboard_count,
+        media_count: backup.note_media.len(),
+    }
+}
+
+fn collect_note_media_for_storage(
+    media_dir: &Path,
+    storage: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let referenced = note_media::extract_referenced_media_ids_from_storage(storage);
+    let mut media = BTreeMap::new();
+    for id in referenced {
+        if !note_media::is_valid_media_id(&id) {
+            continue;
+        }
+        let path = media_dir.join(&id);
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || meta.len() > note_media::MAX_NOTE_IMAGE_BYTES as u64 {
+            continue;
+        }
+        if let Ok(bytes) = fs::read(&path) {
+            if !bytes.is_empty() && bytes.len() <= note_media::MAX_NOTE_IMAGE_BYTES {
+                media.insert(id, note_media::encode_base64(&bytes));
+            }
+        }
+    }
+    media
+}
+
+fn restore_note_media_to_dir(media_dir: &Path, note_media: &BTreeMap<String, String>) {
+    for (id, b64) in note_media {
+        if !note_media::is_valid_media_id(id) {
+            continue;
+        }
+        let Ok(bytes) = note_media::decode_base64(b64) else {
+            continue;
+        };
+        if bytes.is_empty() || bytes.len() > note_media::MAX_NOTE_IMAGE_BYTES {
+            continue;
+        }
+        let _ = note_media::save_bytes_atomic(media_dir, id, &bytes);
     }
 }
 
@@ -247,20 +297,30 @@ pub async fn export_full_backup(
         None
     };
 
-    let backup = SlateBackupFile {
-        format: BACKUP_FORMAT.to_string(),
-        schema_version: BACKUP_SCHEMA_VERSION,
-        app_version: app.package_info().version.to_string(),
-        exported_at_ms: now_ms,
-        settings: current_settings,
-        local_storage: filter_slate_storage(local_storage),
-        clipboard,
-    };
+    let filtered_storage = filter_slate_storage(local_storage);
+    let media_dir_opt = note_media::note_media_dir(&app).ok();
+    let app_version = app.package_info().version.to_string();
 
     let target = path.clone();
-    tauri::async_runtime::spawn_blocking(move || write_json_atomic(&target, &backup))
-        .await
-        .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        let collected_media = media_dir_opt
+            .as_deref()
+            .map(|dir| collect_note_media_for_storage(dir, &filtered_storage))
+            .unwrap_or_default();
+        let backup = SlateBackupFile {
+            format: BACKUP_FORMAT.to_string(),
+            schema_version: BACKUP_SCHEMA_VERSION,
+            app_version,
+            exported_at_ms: now_ms,
+            settings: current_settings,
+            local_storage: filtered_storage,
+            clipboard,
+            note_media: collected_media,
+        };
+        write_json_atomic(&target, &backup)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     Ok(BackupExportResult {
         saved: true,
@@ -323,19 +383,25 @@ pub async fn apply_full_backup(
     let safety_backup_path = match app.path().app_data_dir() {
         Ok(data_dir) => {
             let backups_dir = data_dir.join("backups");
+            let media_dir = data_dir.join("note-media");
             let now_ms = now_epoch_ms();
             let safety_path = backups_dir.join(format!("pre-import-{now_ms}.slate-backup.json"));
-            let safety_payload = SlateBackupFile {
-                format: BACKUP_FORMAT.to_string(),
-                schema_version: BACKUP_SCHEMA_VERSION,
-                app_version: app_version.clone(),
-                exported_at_ms: now_ms,
-                settings: prev_settings.clone(),
-                local_storage: filter_slate_storage(current_local_storage),
-                clipboard: Some(prev_clipboard),
-            };
+            let filtered_current = filter_slate_storage(current_local_storage);
+            let safety_app_version = app_version.clone();
+            let safety_settings = prev_settings.clone();
             let safety_path_clone = safety_path.clone();
             let wrote = tauri::async_runtime::spawn_blocking(move || {
+                let current_media = collect_note_media_for_storage(&media_dir, &filtered_current);
+                let safety_payload = SlateBackupFile {
+                    format: BACKUP_FORMAT.to_string(),
+                    schema_version: BACKUP_SCHEMA_VERSION,
+                    app_version: safety_app_version,
+                    exported_at_ms: now_ms,
+                    settings: safety_settings,
+                    local_storage: filtered_current,
+                    clipboard: Some(prev_clipboard),
+                    note_media: current_media,
+                };
                 let res = write_json_atomic(&safety_path_clone, &safety_payload);
                 if res.is_ok() {
                     prune_old_safety_backups(&backups_dir, SAFETY_BACKUP_KEEP);
@@ -405,6 +471,16 @@ pub async fn apply_full_backup(
         clipboard_state.replace_items(&app, items);
     }
 
+    if !backup.note_media.is_empty() {
+        if let Ok(media_dir) = note_media::note_media_dir(&app) {
+            let media_to_restore = backup.note_media;
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                restore_note_media_to_dir(&media_dir, &media_to_restore);
+            })
+            .await;
+        }
+    }
+
     Ok(BackupImportResult {
         local_storage: backup.local_storage,
         settings: new_settings,
@@ -416,9 +492,11 @@ pub async fn apply_full_backup(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_backup_preview, format_utc_date_from_epoch_secs, prune_old_safety_backups,
-        validate_and_parse_backup, BACKUP_FORMAT, BACKUP_SCHEMA_VERSION, MAX_BACKUP_BYTES,
+        build_backup_preview, collect_note_media_for_storage, format_utc_date_from_epoch_secs,
+        prune_old_safety_backups, restore_note_media_to_dir, validate_and_parse_backup,
+        BACKUP_FORMAT, BACKUP_SCHEMA_VERSION, MAX_BACKUP_BYTES,
     };
+    use std::collections::BTreeMap;
     use std::fs;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -448,7 +526,13 @@ mod tests {
 
         let parsed = validate_and_parse_backup(raw).expect("valid backup");
         assert_eq!(parsed.format, BACKUP_FORMAT);
-        assert_eq!(parsed.schema_version, BACKUP_SCHEMA_VERSION);
+        assert_eq!(parsed.schema_version, 1);
+        assert_eq!(BACKUP_SCHEMA_VERSION, 2);
+        assert!(parsed.note_media.is_empty());
+        assert_eq!(
+            build_backup_preview("v1.json".to_string(), &parsed).media_count,
+            0
+        );
         assert_eq!(parsed.settings.hotkeys.toggle_main, "Control+Alt+S");
         assert_eq!(parsed.settings.hotkeys.toggle_mic_mute, "Alt+G");
         assert_eq!(parsed.local_storage.len(), 2);
@@ -547,5 +631,64 @@ mod tests {
         assert!(!dir.join("pre-import-0002.slate-backup.json").exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_v2_backup_with_note_media_and_strips_invalid_ids() {
+        let raw = r#"{
+            "format": "slate-backup",
+            "schemaVersion": 2,
+            "appVersion": "1.9.0",
+            "exportedAtMs": 1700000000000,
+            "localStorage": {
+                "slate_workspace_work": "[{\"html\":\"<img data-slate-img=\\\"img_1_1.webp\\\">\"}]"
+            },
+            "noteMedia": {
+                "img_1_1.webp": "U2xhdGU=",
+                "../evil.png": "U2xhdGU=",
+                "bad/path.png": "U2xhdGU="
+            }
+        }"#;
+        let parsed = validate_and_parse_backup(raw).expect("valid v2 backup");
+        assert_eq!(parsed.schema_version, 2);
+        assert_eq!(parsed.note_media.len(), 1);
+        assert!(parsed.note_media.contains_key("img_1_1.webp"));
+        let preview = build_backup_preview("v2.json".to_string(), &parsed);
+        assert_eq!(preview.media_count, 1);
+    }
+
+    #[test]
+    fn collect_and_restore_note_media_roundtrip() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let src_dir = std::env::temp_dir().join(format!("slate_backup_media_src_{unique}"));
+        let dst_dir = std::env::temp_dir().join(format!("slate_backup_media_dst_{unique}"));
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let used_id = "img_170000_used.webp";
+        let unused_id = "img_170000_unused.png";
+        let payload = b"RIFFtestWEBPpayload";
+        fs::write(src_dir.join(used_id), payload).unwrap();
+        fs::write(src_dir.join(unused_id), b"unused").unwrap();
+
+        let mut storage = BTreeMap::new();
+        storage.insert(
+            "slate_workspace_study".to_string(),
+            r#"[{"html":"<img data-slate-img=\"img_170000_used.webp\">"}]"#.to_string(),
+        );
+
+        let collected = collect_note_media_for_storage(&src_dir, &storage);
+        assert_eq!(collected.len(), 1);
+        assert!(collected.contains_key(used_id));
+        assert!(!collected.contains_key(unused_id));
+
+        restore_note_media_to_dir(&dst_dir, &collected);
+        assert_eq!(fs::read(dst_dir.join(used_id)).unwrap(), payload);
+        assert!(!dst_dir.join(unused_id).exists());
+
+        let _ = fs::remove_dir_all(&src_dir);
+        let _ = fs::remove_dir_all(&dst_dir);
     }
 }

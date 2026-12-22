@@ -3082,18 +3082,22 @@ document.addEventListener('DOMContentLoaded', () => {
           const clipText = pendingBackupPreview.hasClipboard
             ? t('backup.previewClipboardYes', { count: pendingBackupPreview.clipboardCount || 0 })
             : t('backup.previewClipboardNo');
+          const previewLines = [
+            t('backup.previewDate', { date: formatBackupDate(pendingBackupPreview.exportedAtMs) }),
+            t('backup.previewVersion', { version: ver }),
+            t('backup.previewKeys', { count: pendingBackupPreview.storageKeysCount || 0 }),
+            t('backup.previewLayouts', { count: pendingBackupPreview.layoutsCount || 0 }),
+          ];
+          if ((pendingBackupPreview.mediaCount || 0) > 0) {
+            previewLines.push(t('backup.previewMedia', { count: pendingBackupPreview.mediaCount }));
+          }
+          previewLines.push(clipText);
           backupPreviewMeta.replaceChildren(
-            ...([
-              t('backup.previewDate', { date: formatBackupDate(pendingBackupPreview.exportedAtMs) }),
-              t('backup.previewVersion', { version: ver }),
-              t('backup.previewKeys', { count: pendingBackupPreview.storageKeysCount || 0 }),
-              t('backup.previewLayouts', { count: pendingBackupPreview.layoutsCount || 0 }),
-              clipText,
-            ].map((text) => {
+            ...previewLines.map((text) => {
               const span = document.createElement('span');
               span.textContent = text;
               return span;
-            })),
+            }),
           );
         };
 
@@ -4333,6 +4337,29 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(() => {
     if (!isMainSleeping) runUpdateCheck({ silent: true });
   }, UPDATE_CHECK_INTERVAL_MS);
+  // One-shot deferred cleanup of orphaned note images (zero idle timers/CPU).
+  setTimeout(() => {
+    if (isMainSleeping || document.visibilityState !== 'visible' || localStorage.length === 0) return;
+    const referenced = new Set();
+    const imgRefRe = /data-slate-img\s*=\s*(?:\\*["'])?(img_[A-Za-z0-9_-]+\.(?:webp|png|jpe?g))/gi;
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        const val = localStorage.getItem(key);
+        if (!val || !val.includes('data-slate-img')) continue;
+        imgRefRe.lastIndex = 0;
+        let match = imgRefRe.exec(val);
+        while (match) {
+          if (match[1]) referenced.add(match[1]);
+          match = imgRefRe.exec(val);
+        }
+      }
+      tauriInvoke('cleanup_orphaned_note_media', { referencedIds: Array.from(referenced) }).catch(() => {});
+    } catch {
+      // ignore storage scan errors
+    }
+  }, 6000);
 
   const syncCustomGamesFilterOnInit = () => {
     try {

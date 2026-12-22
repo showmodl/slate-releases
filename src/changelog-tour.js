@@ -1,7 +1,15 @@
 import { t, onLanguageChange } from './i18n.js';
 
-// Ordered newest -> oldest. Add future releases (e.g. '1.8.0') at index 0.
+// Ordered newest -> oldest. Add future releases (e.g. '1.9.0') at index 0.
 export const RELEASE_HISTORY = [
+  {
+    version: '1.9.0',
+    slides: [
+      { id: 'v190-notepad', keyPrefix: 'changelog.v190_s1' },
+      { id: 'v190-media', keyPrefix: 'changelog.v190_s2' },
+      { id: 'v190-checklist', keyPrefix: 'changelog.v190_s3' },
+    ],
+  },
   {
     version: '1.8.0',
     slides: [
@@ -75,7 +83,29 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v180-power') {
+  if (cardId === 'v190-notepad') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', '# · - · >'),
+      el('span', 'tour-mini-chip', 'WYSIWYG'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v190-media') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Win + Shift + S'),
+      el('span', 'tour-mini-chip', 'Ctrl + V'),
+      el('span', 'tour-mini-chip', 'WebP'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v190-checklist') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Checklist 2.0'),
+      el('span', 'tour-mini-chip', '.slate-backup.json'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v180-power') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       el('span', 'tour-mini-chip', `⏻ ${t('changelog.v180_s1_tag')}`),

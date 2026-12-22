@@ -85,6 +85,10 @@ pub struct AppSettings {
     pub notification_sound_mode: String,
     #[serde(default = "default_true", alias = "startupGreetingEnabled")]
     pub startup_greeting_enabled: bool,
+    #[serde(default, alias = "onboardingCompleted")]
+    pub onboarding_completed: bool,
+    #[serde(default, alias = "lastSeenVersion")]
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -100,6 +104,8 @@ impl Default for AppSettings {
             language: None,
             notification_sound_mode: default_notification_sound_mode(),
             startup_greeting_enabled: true,
+            onboarding_completed: false,
+            last_seen_version: None,
         }
     }
 }
@@ -127,6 +133,10 @@ pub struct UpdateAppSettingsInput {
     pub notification_sound_mode: Option<String>,
     #[serde(default, alias = "startupGreetingEnabled")]
     pub startup_greeting_enabled: Option<bool>,
+    #[serde(default, alias = "onboardingCompleted")]
+    pub onboarding_completed: Option<bool>,
+    #[serde(default, alias = "lastSeenVersion")]
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -142,6 +152,8 @@ impl Default for UpdateAppSettingsInput {
             language: None,
             notification_sound_mode: None,
             startup_greeting_enabled: None,
+            onboarding_completed: None,
+            last_seen_version: None,
         }
     }
 }
@@ -263,6 +275,11 @@ fn normalize_settings(settings: &mut AppSettings) {
     settings.language = normalize_language(settings.language.as_deref());
     settings.notification_sound_mode =
         normalize_notification_sound_mode(&settings.notification_sound_mode);
+    settings.last_seen_version = settings
+        .last_seen_version
+        .take()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 }
 
 #[derive(Deserialize)]
@@ -723,6 +740,57 @@ pub fn get_app_settings(state: tauri::State<'_, SettingsState>) -> AppSettings {
 }
 
 #[tauri::command]
+pub fn mark_onboarding_completed(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SettingsState>,
+    version: Option<String>,
+) -> Result<AppSettings, String> {
+    let mut updated = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?
+        .clone();
+    updated.onboarding_completed = true;
+    if let Some(v) = version.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        updated.last_seen_version = Some(v);
+    }
+    normalize_settings(&mut updated);
+    save_settings_atomic(&app, &updated)?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?;
+    *guard = updated.clone();
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn mark_changelog_seen(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, SettingsState>,
+    version: String,
+) -> Result<AppSettings, String> {
+    let clean = version.trim();
+    if clean.is_empty() {
+        return Err("Empty version".to_string());
+    }
+    let mut updated = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?
+        .clone();
+    updated.last_seen_version = Some(clean.to_string());
+    normalize_settings(&mut updated);
+    save_settings_atomic(&app, &updated)?;
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?;
+    *guard = updated.clone();
+    Ok(updated)
+}
+
+#[tauri::command]
 pub fn get_app_language(state: tauri::State<'_, SettingsState>) -> String {
     state.effective_language()
 }
@@ -761,7 +829,16 @@ pub fn update_app_settings(
     tray_state: tauri::State<'_, crate::system_app::AppTrayState>,
     settings: UpdateAppSettingsInput,
 ) -> Result<AppSettings, String> {
-    let (prev_hidden, prev_hotkey, prev_monitor, prev_lang, prev_sound_mode, prev_greeting) = {
+    let (
+        prev_hidden,
+        prev_hotkey,
+        prev_monitor,
+        prev_lang,
+        prev_sound_mode,
+        prev_greeting,
+        prev_onboarding,
+        prev_last_seen,
+    ) = {
         let guard = state
             .0
             .lock()
@@ -773,6 +850,8 @@ pub fn update_app_settings(
             guard.language.clone(),
             guard.notification_sound_mode.clone(),
             guard.startup_greeting_enabled,
+            guard.onboarding_completed,
+            guard.last_seen_version.clone(),
         )
     };
     let prev_effective_lang = normalize_language(prev_lang.as_deref())
@@ -792,6 +871,8 @@ pub fn update_app_settings(
         },
         notification_sound_mode: settings.notification_sound_mode.unwrap_or(prev_sound_mode),
         startup_greeting_enabled: settings.startup_greeting_enabled.unwrap_or(prev_greeting),
+        onboarding_completed: settings.onboarding_completed.unwrap_or(prev_onboarding),
+        last_seen_version: settings.last_seen_version.or(prev_last_seen),
     };
     normalize_settings(&mut full);
     save_settings_atomic(&app, &full)?;
@@ -979,6 +1060,8 @@ mod tests {
         assert!(def.hidden_audio_apps.is_empty());
         assert_eq!(def.notification_sound_mode, "critical");
         assert!(def.startup_greeting_enabled);
+        assert!(!def.onboarding_completed);
+        assert!(def.last_seen_version.is_none());
 
         let partial: AppSettings = serde_json::from_str(r#"{"launch_at_startup":true}"#).unwrap();
         assert!(partial.launch_at_startup);
@@ -988,6 +1071,30 @@ mod tests {
         assert!(partial.hidden_audio_apps.is_empty());
         assert_eq!(partial.notification_sound_mode, "critical");
         assert!(partial.startup_greeting_enabled);
+        assert!(!partial.onboarding_completed);
+        assert!(partial.last_seen_version.is_none());
+    }
+
+    #[test]
+    fn deserializes_onboarding_and_last_seen_version_safely() {
+        let old: AppSettings = serde_json::from_str(r#"{"close_to_tray":false}"#).unwrap();
+        assert!(!old.onboarding_completed);
+        assert_eq!(old.last_seen_version, None);
+
+        let snake: AppSettings = serde_json::from_str(
+            r#"{"onboarding_completed":true,"last_seen_version":"1.6.1"}"#,
+        )
+        .unwrap();
+        assert!(snake.onboarding_completed);
+        assert_eq!(snake.last_seen_version.as_deref(), Some("1.6.1"));
+
+        let mut camel: AppSettings = serde_json::from_str(
+            r#"{"onboardingCompleted":true,"lastSeenVersion":"   "}"#,
+        )
+        .unwrap();
+        normalize_settings(&mut camel);
+        assert!(camel.onboarding_completed);
+        assert_eq!(camel.last_seen_version, None);
     }
 
     #[test]

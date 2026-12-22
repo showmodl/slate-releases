@@ -264,6 +264,8 @@ pub fn run() {
             games::set_registered_games_filter,
             settings::get_app_settings,
             settings::update_app_settings,
+            settings::mark_onboarding_completed,
+            settings::mark_changelog_seen,
             settings::get_app_language,
             settings::set_app_language,
             settings::get_hidden_audio_apps,

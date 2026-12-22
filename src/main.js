@@ -2,6 +2,12 @@ import { ensureGamesInitialized } from './games.js';
 import { initAiDrawer } from './ai-drawer.js';
 import { initWidgetsDrawer } from './widgets-drawer.js';
 import { formatDeadlineCountdown } from './widgets-extra.js';
+import { openOnboarding, isTourOverlayOpen } from './onboarding.js';
+import {
+  openChangelogTour,
+  hasChangelogTour,
+  getLatestChangelogVersion,
+} from './changelog-tour.js';
 import {
   initI18n,
   getLang,
@@ -24,6 +30,26 @@ const SETTINGS_KEY = 'slate_settings';
 const SPACE_THEMES_KEY = 'slate_space_themes';
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Capture before initAllWorkspaces() writes default slate_workspace_* keys on a fresh install.
+  const hasExistingUserProfileAtBoot = (() => {
+    try {
+      const staticKeys = [
+        LAST_WORKSPACE_KEY,
+        CUSTOM_SPACES_KEY,
+        SPACE_THEMES_KEY,
+        'slate_custom_games',
+      ];
+      if (staticKeys.some((k) => localStorage.getItem(k) !== null)) return true;
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('slate_workspace_')) return true;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return false;
+  })();
+
   applyTranslations(document);
   initI18n();
   const clockEl = document.getElementById('system-clock');
@@ -1571,7 +1597,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // --- Выпадающий микшер громкости -----------------------------------------
   const syncWebviewModalOverlay = () => {
     const hasShelfOverlay = Boolean(document.querySelector('.shelf-context-menu, .shelf-edit-popover'));
-    const blocked = Boolean(activeModalClose || isMixerOpen || hasShelfOverlay);
+    const blocked = Boolean(activeModalClose || isMixerOpen || hasShelfOverlay || isTourOverlayOpen());
     window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: blocked } }));
   };
   window.syncWebviewModalOverlay = syncWebviewModalOverlay;
@@ -2540,7 +2566,7 @@ document.addEventListener('DOMContentLoaded', () => {
     openSlateModal({
       title: t('settings.title'),
       maxWidth: '490px',
-      render: async (body, _closeModal, modalRefs = {}) => {
+      render: async (body, closeModal, modalRefs = {}) => {
         const sec = document.createElement('div');
         sec.className = 'slate-modal-section';
 
@@ -2739,7 +2765,36 @@ document.addEventListener('DOMContentLoaded', () => {
         updCard.append(updCardHead, updNotes, updProgWrap, installUpdBtn);
         updSec.append(updTitle, updTopRow, updStatusEl, updCard);
 
-        body.append(sec, statusEl, updSec);
+        const guideSec = document.createElement('div');
+        guideSec.className = 'slate-modal-section';
+        const guideTitle = document.createElement('div');
+        guideTitle.className = 'slate-section-label';
+        guideTitle.textContent = t('settings.guideSection');
+        const guideRow = document.createElement('div');
+        guideRow.className = 'slate-row';
+        const replayOnboardingBtn = document.createElement('button');
+        replayOnboardingBtn.type = 'button';
+        replayOnboardingBtn.className = 'slate-btn';
+        replayOnboardingBtn.textContent = t('settings.replayOnboarding');
+        const whatsNewVersion = () =>
+          hasChangelogTour(currentAppVersion) ? currentAppVersion : getLatestChangelogVersion();
+        const whatsNewBtn = document.createElement('button');
+        whatsNewBtn.type = 'button';
+        whatsNewBtn.className = 'slate-btn';
+        whatsNewBtn.textContent = t('settings.whatsNew', { version: whatsNewVersion() });
+        guideRow.append(replayOnboardingBtn, whatsNewBtn);
+        guideSec.append(guideTitle, guideRow);
+
+        replayOnboardingBtn.addEventListener('click', () => {
+          closeModal(true);
+          openOnboarding({ isReplay: true, currentVersion: currentAppVersion });
+        });
+        whatsNewBtn.addEventListener('click', () => {
+          closeModal(true);
+          openChangelogTour({ version: whatsNewVersion(), isReplay: true });
+        });
+
+        body.append(sec, statusEl, updSec, guideSec);
 
         const renderUpdateSection = () => {
           if (!updSec.isConnected) return false;
@@ -2894,6 +2949,9 @@ document.addEventListener('DOMContentLoaded', () => {
           soundTestBtn.textContent = t('settings.soundTestBtn');
           updTitle.textContent = t('updates.sectionTitle');
           renderUpdateSection();
+          guideTitle.textContent = t('settings.guideSection');
+          replayOnboardingBtn.textContent = t('settings.replayOnboarding');
+          whatsNewBtn.textContent = t('settings.whatsNew', { version: whatsNewVersion() });
           if (lastStatusKey) statusEl.textContent = t(lastStatusKey);
           return true;
         };
@@ -3697,11 +3755,83 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  let startupTourEvaluated = false;
+  let startupTourTimer = null;
+
+  const clearStartupTourTimer = () => {
+    if (startupTourTimer !== null) {
+      clearTimeout(startupTourTimer);
+      startupTourTimer = null;
+    }
+  };
+
+  const maybeRunStartupTour = async () => {
+    if (
+      startupTourEvaluated ||
+      isMainSleeping ||
+      document.visibilityState !== 'visible' ||
+      activeModalClose ||
+      isTourOverlayOpen()
+    ) {
+      return;
+    }
+    startupTourEvaluated = true;
+
+    const appCfg = await tauriInvoke('get_app_settings').catch(() => null);
+    if (!appCfg || typeof appCfg !== 'object') return;
+    let ver = currentAppVersion;
+    if (!ver) {
+      const fetched = await tauriInvoke('get_app_version').catch(() => '');
+      ver = String(fetched || '').trim();
+      if (ver) currentAppVersion = ver;
+    }
+
+    const lastSeen = typeof appCfg.last_seen_version === 'string' ? appCfg.last_seen_version.trim() : '';
+
+    if (!appCfg.onboarding_completed) {
+      if (hasExistingUserProfileAtBoot) {
+        tauriInvoke('mark_onboarding_completed', { version: null }).catch(() => {});
+        if (ver && lastSeen !== ver) {
+          if (hasChangelogTour(ver)) {
+            openChangelogTour({ version: ver, isReplay: false });
+          } else {
+            tauriInvoke('mark_changelog_seen', { version: ver }).catch(() => {});
+          }
+        }
+      } else {
+        openOnboarding({ isReplay: false, currentVersion: ver });
+      }
+      return;
+    }
+
+    if (ver && lastSeen !== ver) {
+      if (hasChangelogTour(ver)) {
+        openChangelogTour({ version: ver, isReplay: false });
+      } else {
+        tauriInvoke('mark_changelog_seen', { version: ver }).catch(() => {});
+      }
+    }
+  };
+
+  const scheduleStartupTour = () => {
+    if (startupTourEvaluated || isMainSleeping || document.visibilityState !== 'visible') return;
+    clearStartupTourTimer();
+    startupTourTimer = setTimeout(() => {
+      startupTourTimer = null;
+      maybeRunStartupTour();
+    }, 450);
+  };
+
   const setMainSleeping = (sleeping) => {
     const next = Boolean(sleeping);
     if (next === isMainSleeping) {
-      if (next) stopMainActiveTimers();
-      else if (document.visibilityState === 'visible') startMainActiveTimers();
+      if (next) {
+        stopMainActiveTimers();
+        clearStartupTourTimer();
+      } else if (document.visibilityState === 'visible') {
+        startMainActiveTimers();
+        scheduleStartupTour();
+      }
       return;
     }
     isMainSleeping = next;
@@ -3709,6 +3839,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (isMainSleeping) {
       stopMainActiveTimers();
+      clearStartupTourTimer();
       if (isMixerOpen) closeAudioMixer(true);
       window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: true } }));
     } else {
@@ -3720,6 +3851,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (document.visibilityState === 'visible') {
         startMainActiveTimers();
+        scheduleStartupTour();
       }
       refreshTopMedia();
       pollTopAudioSessions();
@@ -3760,6 +3892,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       stopMainActiveTimers();
+      clearStartupTourTimer();
     } else {
       // Окно показано: состояние сна мог выставить ранний get_main_sleep_state до setup() в Rust.
       if (isMainSleeping) setMainSleeping(false);
@@ -3767,6 +3900,7 @@ document.addEventListener('DOMContentLoaded', () => {
       startMainActiveTimers();
       refreshTopMedia();
       pollTopAudioSessions();
+      scheduleStartupTour();
     }
   });
 
@@ -3782,10 +3916,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isMainSleeping) setMainSleeping(false);
         refreshTopMedia();
         pollTopAudioSessions();
+        scheduleStartupTour();
       }
     })
     .catch(() => {
       refreshTopMedia();
       pollTopAudioSessions();
+      scheduleStartupTour();
     });
 });

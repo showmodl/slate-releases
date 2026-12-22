@@ -2005,7 +2005,7 @@ body.slate-resizing * {
   right: 0;
   bottom: 24px;
   width: 8px;
-  z-index: 240;
+  z-index: 255;
   display: flex;
   align-items: center;
   justify-content: flex-end;

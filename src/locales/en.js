@@ -462,6 +462,18 @@ export default {
     mdListTitle: 'List (- )',
   },
   checklist: {
+    drawer: {
+      saved: 'Saved',
+      saving: 'Saving…',
+      hint: 'Paste a screenshot with Ctrl+V or add a link',
+      placeholder: 'Add a note, link, or paste a screenshot…',
+      titlePlaceholder: 'Task title',
+      doneAria: 'Mark task as done',
+      openHint: 'Open details',
+      indNote: 'Has a note',
+      indImages: 'Screenshots: {count}',
+      indLinks: 'Links: {count}',
+    },
     newTaskPlaceholder: 'New task...',
     deleteTaskAria: 'Delete task',
   },

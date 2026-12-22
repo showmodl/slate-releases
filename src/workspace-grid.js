@@ -7,6 +7,12 @@ import {
   extractMediaIdsFromHtml
 } from './rich-editor.js';
 import {
+  openChecklistItemDrawer,
+  closeChecklistItemDrawer,
+  isChecklistDrawerOpenFor,
+  isChecklistDrawerOpenForWidget
+} from './checklist-drawer.js';
+import {
   normalizeExtraWidgetData,
   renderShelfBody,
   renderPomodoroBody,
@@ -566,7 +572,9 @@ function normalizeWidgetData(type, rawData) {
       ? rawData.items.map((item) => ({
           id: typeof item?.id === 'string' && item.id ? item.id : generateId(),
           text: String(item?.text ?? ''),
-          done: Boolean(item?.done)
+          done: Boolean(item?.done),
+          noteHtml: typeof item?.noteHtml === 'string' ? item.noteHtml : '',
+          updatedAt: Number.isFinite(Number(item?.updatedAt)) ? Number(item.updatedAt) : 0
         }))
       : [];
     return { items };
@@ -940,6 +948,12 @@ function deleteOrphanedNoteMedia(candidateIds, excludeWidgetId = null, excludeTa
   const stillUsed = new Set();
   for (const spState of spaces.values()) {
     for (const w of spState.widgets || []) {
+      if (w.type === 'checklist' && Array.isArray(w.data?.items)) {
+        for (const it of w.data.items) {
+          for (const id of extractMediaIdsFromHtml(it.noteHtml)) stillUsed.add(id);
+        }
+        continue;
+      }
       if (w.type !== 'note' || !Array.isArray(w.data?.tabs)) continue;
       for (const tab of w.data.tabs) {
         if (w.id === excludeWidgetId && tab.id === excludeTabId) continue;
@@ -1320,6 +1334,38 @@ function renderNoteBody(bodyEl, widget, state) {
   renderTabs();
 }
 
+function svgIcon(paths, size = 12) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of paths) {
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', d);
+    svg.appendChild(p);
+  }
+  return svg;
+}
+
+function getChecklistNoteMeta(html) {
+  const raw = String(html || '');
+  if (!raw) return { hasText: false, images: 0, links: 0 };
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  doc.querySelectorAll('img').forEach((n) => n.remove());
+  return {
+    hasText: Boolean((doc.body.textContent || '').replace(/\u200b/g, '').trim()),
+    images: extractMediaIdsFromHtml(raw).length,
+    links: doc.querySelectorAll('a[href]').length
+  };
+}
+
 function renderChecklistBody(bodyEl, widget, state) {
   const form = document.createElement('form');
   form.className = 'todo-add-row';
@@ -1339,14 +1385,41 @@ function renderChecklistBody(bodyEl, widget, state) {
   const list = document.createElement('ul');
   list.className = 'todo-list';
 
+  const refreshBadges = (li, item) => {
+    const badges = li.querySelector('.todo-badges');
+    if (!badges) return;
+    badges.replaceChildren();
+    const meta = getChecklistNoteMeta(item.noteHtml);
+    const addBadge = (paths, title, count) => {
+      const b = document.createElement('span');
+      b.className = 'todo-badge';
+      b.title = title;
+      b.appendChild(svgIcon(paths));
+      if (count > 1) b.appendChild(document.createTextNode(String(count)));
+      badges.appendChild(b);
+    };
+    if (meta.hasText) {
+      addBadge(['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v5h5', 'M9 13h6', 'M9 17h4'], t('checklist.drawer.indNote'), 0);
+    }
+    if (meta.images > 0) {
+      addBadge(['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'm21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21', 'M9 8.5h.01'], t('checklist.drawer.indImages', { count: meta.images }), meta.images);
+    }
+    if (meta.links > 0) {
+      addBadge(['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'], t('checklist.drawer.indLinks', { count: meta.links }), meta.links);
+    }
+  };
+
   const appendItemRow = (item) => {
+    if (typeof item.noteHtml !== 'string') item.noteHtml = '';
     const li = document.createElement('li');
-    li.className = 'todo-item';
+    li.className = 'todo-item is-clickable';
+    li.dataset.itemId = item.id;
     li.classList.toggle('done', item.done);
 
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = item.done;
+    checkbox.addEventListener('click', (e) => e.stopPropagation());
     checkbox.addEventListener('change', () => {
       item.done = checkbox.checked;
       li.classList.toggle('done', item.done);
@@ -1357,18 +1430,59 @@ function renderChecklistBody(bodyEl, widget, state) {
     textSpan.className = 'todo-text';
     textSpan.textContent = item.text;
 
+    const badges = document.createElement('span');
+    badges.className = 'todo-badges';
+
+    const chev = document.createElement('span');
+    chev.className = 'todo-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.textContent = '›';
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'todo-del-btn';
     delBtn.setAttribute('aria-label', t('checklist.deleteTaskAria'));
     delBtn.textContent = '×';
-    delBtn.addEventListener('click', () => {
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isChecklistDrawerOpenFor(widget.id, item.id)) closeChecklistItemDrawer({ immediate: true });
+      const mediaIds = extractMediaIdsFromHtml(item.noteHtml);
       widget.data.items = widget.data.items.filter((x) => x !== item);
       li.remove();
       saveWidgets(state.spaceId, state.widgets);
+      if (mediaIds.length > 0) deleteOrphanedNoteMedia(mediaIds);
     });
 
-    li.append(checkbox, textSpan, delBtn);
+    li.append(checkbox, textSpan, badges, chev, delBtn);
+    refreshBadges(li, item);
+
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('input[type="checkbox"], .todo-del-btn')) return;
+      openChecklistItemDrawer({
+        widgetId: widget.id,
+        itemId: item.id,
+        item,
+        setActive: (on) => li.classList.toggle('is-active', on),
+        onDone: (done) => {
+          item.done = done;
+          checkbox.checked = done;
+          li.classList.toggle('done', done);
+        },
+        onTitle: (text) => {
+          item.text = text;
+          textSpan.textContent = text;
+        },
+        onNoteChange: (html) => {
+          if (html === item.noteHtml) return;
+          item.noteHtml = html;
+          item.updatedAt = Date.now();
+          refreshBadges(li, item);
+        },
+        persist: () => saveWidgets(state.spaceId, state.widgets),
+        onRequestDeleteMedia: (id) => deleteOrphanedNoteMedia([id])
+      });
+    });
+
     list.appendChild(li);
   };
 
@@ -1379,7 +1493,7 @@ function renderChecklistBody(bodyEl, widget, state) {
     e.preventDefault();
     const text = input.value.trim();
     if (!text) return;
-    const item = { id: generateId(), text, done: false };
+    const item = { id: generateId(), text, done: false, noteHtml: '', updatedAt: 0 };
     widget.data.items.push(item);
     appendItemRow(item);
     input.value = '';
@@ -1390,6 +1504,10 @@ function renderChecklistBody(bodyEl, widget, state) {
     input.placeholder = t('checklist.newTaskPlaceholder');
     list.querySelectorAll('.todo-del-btn').forEach((btn) => {
       btn.setAttribute('aria-label', t('checklist.deleteTaskAria'));
+    });
+    list.querySelectorAll('.todo-item').forEach((li) => {
+      const it = widget.data.items.find((x) => x.id === li.dataset.itemId);
+      if (it) refreshBadges(li, it);
     });
   });
   bodyEl.append(form, list);
@@ -2487,6 +2605,12 @@ export function closeSpaceWindow(spaceId, widgetId) {
     removedWidget?.type === 'note' && Array.isArray(removedWidget.data?.tabs)
       ? removedWidget.data.tabs.flatMap((tab) => extractMediaIdsFromHtml(tab.content))
       : [];
+  if (removedWidget?.type === 'checklist') {
+    if (isChecklistDrawerOpenForWidget(widgetId)) closeChecklistItemDrawer({ immediate: true });
+    if (Array.isArray(removedWidget.data?.items)) {
+      removedMediaIds.push(...removedWidget.data.items.flatMap((it) => extractMediaIdsFromHtml(it.noteHtml)));
+    }
+  }
   state.noteCleanupMap?.get(widgetId)?.();
   state.widgets = state.widgets.filter((w) => w.id !== widgetId);
   if (removedMediaIds.length > 0) deleteOrphanedNoteMedia(removedMediaIds);

@@ -507,11 +507,19 @@ export function openImageLightbox(src, alt = '') {
   window.syncWebviewModalOverlay?.();
 }
 
+function detectPastedUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s || /\s/.test(s)) return '';
+  if (STANDALONE_URL_RE.test(s) || /^mailto:\S+$/i.test(s)) return s;
+  if (/^(www\.|[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/)/i.test(s)) return normalizeUserUrl(s);
+  return '';
+}
+
 function normalizeUserUrl(raw) {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
   if (SAFE_HREF_RE.test(trimmed)) return trimmed;
-  if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/.*)?$/.test(trimmed)) {
+  if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}([/?#].*)?$/.test(trimmed)) {
     return `https://${trimmed}`;
   }
   return '';
@@ -1160,9 +1168,10 @@ export function createRichEditor(container, options = {}) {
     }
 
     const plain = dt.getData('text/plain') || '';
-    if (STANDALONE_URL_RE.test(plain.trim())) {
+    const pastedUrl = detectPastedUrl(plain);
+    if (pastedUrl) {
       ev.preventDefault();
-      const url = plain.trim();
+      const url = pastedUrl;
       const selText = window.getSelection()?.toString() || '';
       saveSelection();
       editingAnchor = null;

@@ -462,6 +462,18 @@ export default {
     mdListTitle: 'Список (- )',
   },
   checklist: {
+    drawer: {
+      saved: 'Збережено',
+      saving: 'Зберігаємо…',
+      hint: 'Вставте скриншот через Ctrl+V або додайте посилання',
+      placeholder: 'Додайте нотатку, посилання або вставте скриншот…',
+      titlePlaceholder: 'Назва завдання',
+      doneAria: 'Позначити завдання виконаним',
+      openHint: 'Відкрити деталі',
+      indNote: 'Є нотатка',
+      indImages: 'Скриншотів: {count}',
+      indLinks: 'Посилань: {count}',
+    },
     newTaskPlaceholder: 'Нове завдання...',
     deleteTaskAria: 'Видалити завдання',
   },

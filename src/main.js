@@ -1638,6 +1638,30 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   window.syncWebviewModalOverlay = syncWebviewModalOverlay;
 
+  const syncTopbarHeightVar = () => {
+    const h = Math.round(document.querySelector('.top-bar')?.getBoundingClientRect().height || 58);
+    document.documentElement.style.setProperty('--topbar-height', `${h}px`);
+  };
+  const syncAiInsetVar = (detail) => {
+    const raw =
+      detail !== undefined
+        ? detail.open
+          ? Math.max(0, Number(detail.width) || 0)
+          : 0
+        : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ai-drawer-offset')) || 0;
+    document.documentElement.style.setProperty('--slate-ai-inset', `${raw}px`);
+  };
+  syncTopbarHeightVar();
+  syncAiInsetVar();
+  window.addEventListener('resize', syncTopbarHeightVar);
+  window.addEventListener('slate:ai-drawer-changed', (e) => syncAiInsetVar(e.detail));
+  window.addEventListener('slate:layout-drag', (e) => {
+    document.body.classList.toggle(
+      'ai-resizing',
+      Boolean(e.detail?.dragging && document.body.classList.contains('ai-drawer-resizing')),
+    );
+  });
+
   const closeMoreMenu = (silent = false) => {
     if (!isMoreMenuOpen) return;
     isMoreMenuOpen = false;

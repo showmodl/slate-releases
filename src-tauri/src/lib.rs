@@ -5,6 +5,7 @@ mod hotkeys;
 mod island;
 mod media_audio;
 mod mic_mute;
+mod note_media;
 mod notify_sound;
 mod power_timer;
 mod quick_capture;
@@ -66,7 +67,7 @@ fn build_path_meta(raw: &str) -> Result<serde_json::Value, String> {
 fn open_local_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let trimmed = clean_input_path(&path)?;
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") {
         app.opener()
             .open_url(trimmed, None::<&str>)
             .map_err(|e| e.to_string())
@@ -364,6 +365,10 @@ pub fn run() {
             backup::export_full_backup,
             backup::pick_and_inspect_backup,
             backup::apply_full_backup,
+            note_media::save_note_image,
+            note_media::load_note_image,
+            note_media::delete_note_image,
+            note_media::pick_note_image_file,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

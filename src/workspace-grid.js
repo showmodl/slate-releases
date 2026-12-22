@@ -1,6 +1,12 @@
 import { t, onLanguageChange, getAllTranslations, localizeAudioDeviceName } from './i18n.js';
 import { loadWindowLayouts, applyWindowLayoutById } from './window-layouts.js';
 import {
+  createRichEditor,
+  legacyMarkdownToRichHtml,
+  appendPlainTextToRichHtml,
+  extractMediaIdsFromHtml
+} from './rich-editor.js';
+import {
   normalizeExtraWidgetData,
   renderShelfBody,
   renderPomodoroBody,
@@ -518,6 +524,7 @@ function computeCascadeOrigin(state, winWidth, winHeight) {
 
 function normalizeWidgetData(type, rawData) {
   if (type === 'note') {
+    const toolbarHidden = Boolean(rawData?.toolbarHidden);
     if (Array.isArray(rawData?.tabs) && rawData.tabs.length > 0) {
       const seen = new Set();
       const tabs = rawData.tabs
@@ -526,16 +533,17 @@ function normalizeWidgetData(type, rawData) {
           let tid = typeof t.id === 'string' && t.id.trim() ? t.id.trim() : `tab-${idx + 1}`;
           while (seen.has(tid)) tid = generateId(seen);
           seen.add(tid);
+          const content = typeof t.content === 'string' ? t.content : String(t.text ?? '');
           return {
             id: tid,
             title: String(t.title ?? '').trim() || t('note.defaultTabTitle', { index: idx + 1 }),
-            content: typeof t.content === 'string' ? t.content : String(t.text ?? '')
+            content,
+            rich: Boolean(t.rich) || !content
           };
         });
       if (tabs.length > 0) {
         const activeTabId = tabs.some((t) => t.id === rawData.activeTabId) ? rawData.activeTabId : tabs[0].id;
-        const mode = rawData.mode === 'preview' ? 'preview' : 'edit';
-        return { tabs, activeTabId, mode };
+        return { tabs, activeTabId, toolbarHidden };
       }
     }
 
@@ -548,9 +556,9 @@ function normalizeWidgetData(type, rawData) {
             ? rawData.content
             : '';
     return {
-      tabs: [{ id: 'tab-1', title: t('note.defaultTabTitle', { index: 1 }), content: legacyText }],
+      tabs: [{ id: 'tab-1', title: t('note.defaultTabTitle', { index: 1 }), content: legacyText, rich: !legacyText }],
       activeTabId: 'tab-1',
-      mode: 'edit'
+      toolbarHidden
     };
   }
   if (type === 'checklist') {
@@ -916,241 +924,68 @@ function syncEmptyHint(state) {
   }
 }
 
-function appendMarkdownInline(parent, text) {
-  const tokenRe = /(`[^`\n]+?`|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*[^*\n]+?\*|https?:\/\/[^\s<>"')]+)/g;
-  let lastIdx = 0;
-  let match;
-  while ((match = tokenRe.exec(text)) !== null) {
-    if (match.index > lastIdx) {
-      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
-    }
-    const token = match[0];
-    if (token.startsWith('`') && token.endsWith('`')) {
-      const code = document.createElement('code');
-      code.className = 'note-md-inline-code';
-      code.textContent = token.slice(1, -1);
-      parent.appendChild(code);
-    } else if (token.startsWith('**') && token.endsWith('**')) {
-      const strong = document.createElement('strong');
-      strong.textContent = token.slice(2, -2);
-      parent.appendChild(strong);
-    } else if (token.startsWith('~~') && token.endsWith('~~')) {
-      const del = document.createElement('del');
-      del.textContent = token.slice(2, -2);
-      parent.appendChild(del);
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      const em = document.createElement('em');
-      em.textContent = token.slice(1, -1);
-      parent.appendChild(em);
-    } else if (/^https?:\/\//i.test(token)) {
-      const a = document.createElement('a');
-      a.className = 'note-md-link';
-      a.href = '#';
-      a.textContent = token;
-      a.title = token;
-      a.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        queuePanelInvoke('open_local_path', { path: token });
-      });
-      parent.appendChild(a);
-    }
-    lastIdx = match.index + token.length;
-  }
-  if (lastIdx < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
-  }
+function ensureNoteTabMigrated(tab) {
+  if (!tab || typeof tab !== 'object') return false;
+  if (tab.rich) return false;
+  const raw = typeof tab.content === 'string' ? tab.content : '';
+  tab.content = raw ? legacyMarkdownToRichHtml(raw) : '';
+  tab.rich = true;
+  return true;
 }
 
-function renderMarkdownInto(container, markdownText, onToggleTaskLine) {
-  container.replaceChildren();
-  const lines = String(markdownText || '').split(/\r?\n/);
-  let i = 0;
-  let listEl = null;
+function deleteOrphanedNoteMedia(candidateIds, excludeWidgetId = null, excludeTabId = null) {
+  const uniqueCandidates = Array.from(new Set((candidateIds || []).filter(Boolean)));
+  if (uniqueCandidates.length === 0) return;
 
-  const flushList = () => {
-    if (listEl) {
-      container.appendChild(listEl);
-      listEl = null;
-    }
-  };
-
-  while (i < lines.length) {
-    const line = lines[i];
-
-    // Fenced code block
-    const fenceMatch = line.match(/^```([a-zA-Z0-9_-]*)\s*$/);
-    if (fenceMatch) {
-      flushList();
-      const lang = (fenceMatch[1] || '').trim() || 'code';
-      const codeLines = [];
-      i += 1;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
-        codeLines.push(lines[i]);
-        i += 1;
-      }
-      if (i < lines.length) i += 1;
-
-      const block = document.createElement('div');
-      block.className = 'note-code-block';
-
-      const head = document.createElement('div');
-      head.className = 'note-code-head';
-      const langEl = document.createElement('span');
-      langEl.textContent = lang;
-
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'note-code-copy';
-      copyBtn.textContent = t('common.copy');
-      const codeContent = codeLines.join('\n');
-      copyBtn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        try {
-          await navigator.clipboard.writeText(codeContent);
-          copyBtn.dataset.state = 'copied';
-          copyBtn.textContent = t('common.copied');
-          setTimeout(() => {
-            delete copyBtn.dataset.state;
-            copyBtn.textContent = t('common.copy');
-          }, 1400);
-        } catch {
-          copyBtn.dataset.state = 'error';
-          copyBtn.textContent = t('common.error');
+  const stillUsed = new Set();
+  for (const spState of spaces.values()) {
+    for (const w of spState.widgets || []) {
+      if (w.type !== 'note' || !Array.isArray(w.data?.tabs)) continue;
+      for (const tab of w.data.tabs) {
+        if (w.id === excludeWidgetId && tab.id === excludeTabId) continue;
+        for (const id of extractMediaIdsFromHtml(tab.content)) {
+          stillUsed.add(id);
         }
-      });
-
-      const pre = document.createElement('pre');
-      const codeEl = document.createElement('code');
-      codeEl.textContent = codeContent;
-      pre.appendChild(codeEl);
-
-      head.append(langEl, copyBtn);
-      block.append(head, pre);
-      container.appendChild(block);
-      continue;
-    }
-
-    // Headings (#, ##, ###)
-    const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
-    if (headingMatch) {
-      flushList();
-      const level = headingMatch[1].length;
-      const h = document.createElement(`h${level}`);
-      h.className = `note-md-h${level}`;
-      appendMarkdownInline(h, headingMatch[2]);
-      container.appendChild(h);
-      i += 1;
-      continue;
-    }
-
-    // Task checkbox (- [ ] / - [x])
-    const taskMatch = line.match(/^[-*]\s+\[([ xX])\]\s*(.*)$/);
-    if (taskMatch) {
-      if (!listEl || !listEl.classList.contains('is-task-list')) {
-        flushList();
-        listEl = document.createElement('ul');
-        listEl.className = 'note-md-list is-task-list';
       }
-      const lineIdx = i;
-      const checked = taskMatch[1].toLowerCase() === 'x';
-      const li = document.createElement('li');
-      li.className = 'note-md-task';
-      if (checked) li.classList.add('is-done');
-
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = checked;
-      cb.addEventListener('change', () => onToggleTaskLine(lineIdx));
-
-      const span = document.createElement('span');
-      appendMarkdownInline(span, taskMatch[2]);
-
-      li.append(cb, span);
-      listEl.appendChild(li);
-      i += 1;
-      continue;
     }
-
-    // Bullet list (- or *)
-    const bulletMatch = line.match(/^[-*]\s+(.*)$/);
-    if (bulletMatch) {
-      if (!listEl || listEl.classList.contains('is-task-list')) {
-        flushList();
-        listEl = document.createElement('ul');
-        listEl.className = 'note-md-list';
-      }
-      const li = document.createElement('li');
-      appendMarkdownInline(li, bulletMatch[1]);
-      listEl.appendChild(li);
-      i += 1;
-      continue;
-    }
-
-    flushList();
-
-    if (!line.trim()) {
-      const spacer = document.createElement('div');
-      spacer.className = 'note-md-spacer';
-      container.appendChild(spacer);
-      i += 1;
-      continue;
-    }
-
-    const p = document.createElement('p');
-    p.className = 'note-md-p';
-    appendMarkdownInline(p, line);
-    container.appendChild(p);
-    i += 1;
   }
 
-  flushList();
+  for (const id of uniqueCandidates) {
+    if (!stillUsed.has(id)) {
+      queuePanelInvoke('delete_note_image', { id });
+    }
+  }
 }
 
-function highlightPreviewMatches(container, query) {
-  const clean = query.trim().toLowerCase();
-  if (!clean) return [];
-
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      if (!node.nodeValue || !node.parentElement) return NodeFilter.FILTER_REJECT;
-      if (node.parentElement.closest('button')) return NodeFilter.FILTER_REJECT;
-      return node.nodeValue.toLowerCase().includes(clean)
-        ? NodeFilter.FILTER_ACCEPT
-        : NodeFilter.FILTER_REJECT;
-    }
-  });
-
-  const nodes = [];
-  let n;
-  while ((n = walker.nextNode())) nodes.push(n);
-
-  const hits = [];
-  for (const textNode of nodes) {
-    const val = textNode.nodeValue;
-    const lower = val.toLowerCase();
-    const frag = document.createDocumentFragment();
-    let pos = 0;
-    let found = lower.indexOf(clean, pos);
-    while (found !== -1) {
-      if (found > pos) frag.appendChild(document.createTextNode(val.slice(pos, found)));
-      const mark = document.createElement('mark');
-      mark.className = 'note-search-hit';
-      mark.textContent = val.slice(found, found + clean.length);
-      frag.appendChild(mark);
-      hits.push(mark);
-      pos = found + clean.length;
-      found = lower.indexOf(clean, pos);
-    }
-    if (pos < val.length) frag.appendChild(document.createTextNode(val.slice(pos)));
-    textNode.parentNode.replaceChild(frag, textNode);
-  }
-  return hits;
+function makeFormatToggleSvg() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.85');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M4 7V4h16v3M9 20h6M12 4v16');
+  svg.appendChild(p);
+  return svg;
 }
 
 function renderNoteBody(bodyEl, widget, state) {
   if (!Array.isArray(widget.data?.tabs) || widget.data.tabs.length === 0) {
     widget.data = normalizeWidgetData('note', widget.data);
+  }
+
+  let migratedAny = false;
+  for (const tabItem of widget.data.tabs) {
+    if (ensureNoteTabMigrated(tabItem)) migratedAny = true;
+  }
+  if (migratedAny) {
+    saveWidgets(state.spaceId, state.widgets);
   }
 
   const shell = document.createElement('div');
@@ -1170,159 +1005,135 @@ function renderNoteBody(bodyEl, widget, state) {
   addTabBtn.className = 'note-tab-add';
   addTabBtn.textContent = '+';
   addTabBtn.title = t('note.newTabTitle');
-  tabsRow.append(tabsScroll, renameTabBtn, addTabBtn);
+  const toggleToolbarBtn = document.createElement('button');
+  toggleToolbarBtn.type = 'button';
+  toggleToolbarBtn.className = `note-tab-fmt-toggle${widget.data.toolbarHidden ? '' : ' is-active'}`;
+  toggleToolbarBtn.title = t('editor.toggleToolbarTitle');
+  toggleToolbarBtn.appendChild(makeFormatToggleSvg());
+  tabsRow.append(tabsScroll, renameTabBtn, addTabBtn, toggleToolbarBtn);
 
-  const toolbar = document.createElement('div');
-  toolbar.className = 'note-toolbar';
+  const editorHost = document.createElement('div');
+  editorHost.style.display = 'flex';
+  editorHost.style.flex = '1';
+  editorHost.style.minHeight = '0';
+  editorHost.style.minWidth = '0';
 
-  const modeSwitch = document.createElement('div');
-  modeSwitch.className = 'note-mode-switch';
-  const editModeBtn = document.createElement('button');
-  editModeBtn.type = 'button';
-  editModeBtn.className = 'note-mode-btn';
-  editModeBtn.textContent = t('note.modeText');
-  const previewModeBtn = document.createElement('button');
-  previewModeBtn.type = 'button';
-  previewModeBtn.className = 'note-mode-btn';
-  previewModeBtn.textContent = t('note.modeMarkdown');
-  modeSwitch.append(editModeBtn, previewModeBtn);
+  const footer = document.createElement('div');
+  footer.className = 'note-rich-footer';
+  const statsEl = document.createElement('span');
+  statsEl.className = 'note-rich-stats';
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'note-rich-copy-btn';
+  copyBtn.textContent = t('common.copy');
+  copyBtn.title = t('editor.copyTextTitle');
+  footer.append(statsEl, copyBtn);
 
-  const fmtGroup = document.createElement('div');
-  fmtGroup.className = 'note-fmt-group';
-
-  const searchToggleBtn = document.createElement('button');
-  searchToggleBtn.type = 'button';
-  searchToggleBtn.className = 'note-tool-btn';
-  searchToggleBtn.textContent = '🔍';
-  searchToggleBtn.title = t('note.searchTitle');
-
-  toolbar.append(modeSwitch, fmtGroup, searchToggleBtn);
-
-  const searchBar = document.createElement('div');
-  searchBar.className = 'note-search-bar';
-  searchBar.hidden = true;
-  const searchInput = document.createElement('input');
-  searchInput.type = 'text';
-  searchInput.className = 'note-search-input';
-  searchInput.placeholder = t('note.searchPlaceholder');
-  const searchCountEl = document.createElement('span');
-  searchCountEl.className = 'note-search-count';
-  searchCountEl.textContent = '0 / 0';
-  const prevMatchBtn = document.createElement('button');
-  prevMatchBtn.type = 'button';
-  prevMatchBtn.className = 'note-tool-btn';
-  prevMatchBtn.textContent = '↑';
-  const nextMatchBtn = document.createElement('button');
-  nextMatchBtn.type = 'button';
-  nextMatchBtn.className = 'note-tool-btn';
-  nextMatchBtn.textContent = '↓';
-  const closeSearchBtn = document.createElement('button');
-  closeSearchBtn.type = 'button';
-  closeSearchBtn.className = 'note-tool-btn';
-  closeSearchBtn.textContent = '✕';
-  searchBar.append(searchInput, searchCountEl, prevMatchBtn, nextMatchBtn, closeSearchBtn);
-
-  const textarea = document.createElement('textarea');
-  textarea.className = 'note-textarea';
-  textarea.placeholder = t('note.editorPlaceholder');
-
-  const previewEl = document.createElement('div');
-  previewEl.className = 'note-md-preview';
-
-  shell.append(tabsRow, toolbar, searchBar, textarea, previewEl);
+  shell.append(tabsRow, editorHost, footer);
   bodyEl.appendChild(shell);
 
-  let matchIdx = -1;
-  let editMatchRanges = [];
-  let previewHits = [];
+  let saveTimer = null;
+  let dirty = false;
 
   const getActiveTab = () => {
-    const found = widget.data.tabs.find((t) => t.id === widget.data.activeTabId);
+    const found = widget.data.tabs.find((tabItem) => tabItem.id === widget.data.activeTabId);
     if (found) return found;
     widget.data.activeTabId = widget.data.tabs[0].id;
     return widget.data.tabs[0];
   };
 
-  const applySearch = (jumpToCurrent = false) => {
-    const q = searchInput.value.trim().toLowerCase();
-    const tab = getActiveTab();
+  const updateStats = (stats) => {
+    const words = Number(stats?.words) || 0;
+    const chars = Number(stats?.chars) || 0;
+    statsEl.textContent = t('editor.statsWordsChars', { words, chars });
+  };
 
-    if (widget.data.mode === 'preview') {
-      renderMarkdownInto(previewEl, tab.content, onToggleTaskLine);
-      previewHits = q ? highlightPreviewMatches(previewEl, q) : [];
-      editMatchRanges = [];
-      if (previewHits.length === 0) {
-        matchIdx = -1;
-        searchCountEl.textContent = '0 / 0';
-        return;
-      }
-      if (matchIdx < 0 || matchIdx >= previewHits.length) matchIdx = 0;
-      previewHits.forEach((el, idx) => el.classList.toggle('is-current', idx === matchIdx));
-      searchCountEl.textContent = `${matchIdx + 1} / ${previewHits.length}`;
-      if (jumpToCurrent) {
-        previewHits[matchIdx].scrollIntoView({ block: 'nearest' });
-      }
-    } else {
-      previewHits = [];
-      editMatchRanges = [];
-      if (q) {
-        const lower = (tab.content || '').toLowerCase();
-        let pos = lower.indexOf(q, 0);
-        while (pos !== -1) {
-          editMatchRanges.push([pos, pos + q.length]);
-          pos = lower.indexOf(q, pos + q.length);
-        }
-      }
-      if (editMatchRanges.length === 0) {
-        matchIdx = -1;
-        searchCountEl.textContent = '0 / 0';
-        return;
-      }
-      if (matchIdx < 0 || matchIdx >= editMatchRanges.length) matchIdx = 0;
-      searchCountEl.textContent = `${matchIdx + 1} / ${editMatchRanges.length}`;
-      if (jumpToCurrent) {
-        const [start, end] = editMatchRanges[matchIdx];
-        textarea.focus();
-        textarea.setSelectionRange(start, end);
-        const lineNum = tab.content.slice(0, start).split('\n').length;
-        textarea.scrollTop = Math.max(0, (lineNum - 2) * 20);
-      }
+  const flushSave = () => {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (dirty) {
+      dirty = false;
+      saveWidgets(state.spaceId, state.widgets);
     }
   };
 
-  const onToggleTaskLine = (lineIdx) => {
+  const scheduleSave = () => {
+    dirty = true;
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      if (dirty) {
+        dirty = false;
+        saveWidgets(state.spaceId, state.widgets);
+      }
+    }, 300);
+  };
+
+  const editor = createRichEditor(editorHost, {
+    initialHtml: getActiveTab().content,
+    placeholder: t('editor.placeholder'),
+    toolbarVisible: !widget.data.toolbarHidden,
+    onChange: (html, stats) => {
+      const tab = getActiveTab();
+      tab.content = html;
+      tab.rich = true;
+      updateStats(stats);
+      scheduleSave();
+    },
+    onBlur: (html, stats) => {
+      const tab = getActiveTab();
+      tab.content = html;
+      tab.rich = true;
+      updateStats(stats);
+      flushSave();
+    },
+    onOpenExternalUrl: (url) => {
+      queuePanelInvoke('open_local_path', { path: url });
+    },
+    onRequestDeleteMedia: (id) => {
+      flushSave();
+      deleteOrphanedNoteMedia([id]);
+    }
+  });
+
+  updateStats(editor.getStats());
+
+  const loadActiveTabIntoEditor = () => {
     const tab = getActiveTab();
-    const lines = String(tab.content || '').split(/\r?\n/);
-    if (lineIdx < 0 || lineIdx >= lines.length) return;
-    lines[lineIdx] = lines[lineIdx].replace(/^([-*]\s+\[)([ xX])(\])/, (_, a, stateChar, b) =>
-      `${a}${stateChar.toLowerCase() === 'x' ? ' ' : 'x'}${b}`
-    );
-    tab.content = lines.join('\n');
-    textarea.value = tab.content;
+    ensureNoteTabMigrated(tab);
+    editor.setHtml(tab.content);
+    updateStats(editor.getStats());
+  };
+
+  toggleToolbarBtn.addEventListener('click', () => {
+    const nextVisible = !editor.isToolbarVisible();
+    editor.setToolbarVisible(nextVisible);
+    widget.data.toolbarHidden = !nextVisible;
+    toggleToolbarBtn.classList.toggle('is-active', nextVisible);
     saveWidgets(state.spaceId, state.widgets);
-    syncEditorView();
-  };
+  });
 
-  const syncEditorView = () => {
-    const tab = getActiveTab();
-    const isPreview = widget.data.mode === 'preview';
-    editModeBtn.classList.toggle('active', !isPreview);
-    previewModeBtn.classList.toggle('active', isPreview);
-    fmtGroup.hidden = isPreview;
-    textarea.hidden = isPreview;
-    previewEl.hidden = !isPreview;
-    if (textarea.value !== tab.content) textarea.value = tab.content;
-
-    if (isPreview) {
-      renderMarkdownInto(previewEl, tab.content, onToggleTaskLine);
-      if (!searchBar.hidden && searchInput.value.trim()) applySearch(false);
-    } else if (!searchBar.hidden && searchInput.value.trim()) {
-      applySearch(false);
+  copyBtn.addEventListener('click', async () => {
+    const text = editor.getPlainText();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = t('common.copied');
+      setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = t('common.copy');
+      }, 1400);
+    } catch {
+      copyBtn.textContent = t('common.error');
+      setTimeout(() => {
+        if (copyBtn.isConnected) copyBtn.textContent = t('common.copy');
+      }, 1400);
     }
-  };
+  });
 
   const startNoteTabRename = (tabId) => {
-    const tab = widget.data.tabs.find((t) => t.id === tabId);
+    const tab = widget.data.tabs.find((x) => x.id === tabId);
     const btn = Array.from(tabsScroll.children).find((el) => el.dataset?.tabId === tabId);
     if (!tab || !btn || btn.dataset.renaming === 'true') return;
     const label = btn.querySelector('.note-tab-title');
@@ -1388,13 +1199,14 @@ function renderNoteBody(bodyEl, widget, state) {
       btn.addEventListener('click', (e) => {
         if (e.target.closest('.note-tab-close, input')) return;
         if (widget.data.activeTabId === tab.id) return;
+        getActiveTab().content = editor.getHtml();
+        flushSave();
         widget.data.activeTabId = tab.id;
-        matchIdx = 0;
         saveWidgets(state.spaceId, state.widgets);
         tabsScroll.querySelectorAll('.note-tab').forEach((el) => {
           el.classList.toggle('active', el.dataset.tabId === tab.id);
         });
-        syncEditorView();
+        loadActiveTabIntoEditor();
       });
 
       btn.addEventListener('dblclick', (e) => {
@@ -1420,14 +1232,18 @@ function renderNoteBody(bodyEl, widget, state) {
         del.title = t('note.deleteTabTitle');
         del.addEventListener('click', (e) => {
           e.stopPropagation();
+          getActiveTab().content = editor.getHtml();
+          const mediaToCheck = extractMediaIdsFromHtml(tab.content);
           const idx = widget.data.tabs.findIndex((x) => x.id === tab.id);
           widget.data.tabs = widget.data.tabs.filter((x) => x.id !== tab.id);
           if (widget.data.activeTabId === tab.id) {
             widget.data.activeTabId = widget.data.tabs[Math.max(0, idx - 1)].id;
           }
+          flushSave();
           saveWidgets(state.spaceId, state.widgets);
+          deleteOrphanedNoteMedia(mediaToCheck);
           renderTabs();
-          syncEditorView();
+          loadActiveTabIntoEditor();
         });
         btn.appendChild(del);
       }
@@ -1441,183 +1257,67 @@ function renderNoteBody(bodyEl, widget, state) {
   });
 
   addTabBtn.addEventListener('click', () => {
-    const used = new Set(widget.data.tabs.map((t) => t.id));
+    getActiveTab().content = editor.getHtml();
+    flushSave();
+    const used = new Set(widget.data.tabs.map((x) => x.id));
     const newTab = {
       id: generateId(used),
       title: t('note.defaultTabTitle', { index: widget.data.tabs.length + 1 }),
-      content: ''
+      content: '',
+      rich: true
     };
     widget.data.tabs.push(newTab);
     widget.data.activeTabId = newTab.id;
     saveWidgets(state.spaceId, state.widgets);
     renderTabs();
-    syncEditorView();
-    if (widget.data.mode === 'edit') textarea.focus();
-  });
-
-  const insertMarkdown = (kind) => {
-    const tab = getActiveTab();
-    const start = textarea.selectionStart ?? tab.content.length;
-    const end = textarea.selectionEnd ?? start;
-    const selected = tab.content.slice(start, end);
-    let insert = '';
-    let caretDelta = 0;
-
-    if (kind === 'h') {
-      const text = selected || t('note.mdHeadingSample');
-      insert = `## ${text}`;
-      caretDelta = insert.length;
-    } else if (kind === 'b') {
-      const text = selected || t('note.mdBoldSample');
-      insert = `**${text}**`;
-      caretDelta = selected ? insert.length : 2 + text.length;
-    } else if (kind === 'code') {
-      const text = selected || t('note.mdCodeSample');
-      if (text.includes('\n')) {
-        insert = `\`\`\`\n${text}\n\`\`\``;
-        caretDelta = insert.length;
-      } else {
-        insert = `\`${text}\``;
-        caretDelta = insert.length;
-      }
-    } else {
-      const text = selected || t('note.mdListSample');
-      insert = text
-        .split('\n')
-        .map((l) => `- ${l}`)
-        .join('\n');
-      caretDelta = insert.length;
-    }
-
-    tab.content = tab.content.slice(0, start) + insert + tab.content.slice(end);
-    textarea.value = tab.content;
-    textarea.focus();
-    textarea.setSelectionRange(start + caretDelta, start + caretDelta);
-    saveWidgets(state.spaceId, state.widgets);
-  };
-
-  const fmtBtns = [];
-  [
-    { kind: 'h', label: 'H', titleKey: 'note.mdHeadingTitle' },
-    { kind: 'b', label: 'B', titleKey: 'note.mdBoldTitle' },
-    { kind: 'code', label: '</>', titleKey: 'note.mdCodeTitle' },
-    { kind: 'list', label: '•', titleKey: 'note.mdListTitle' }
-  ].forEach((btnDef) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'note-tool-btn';
-    b.textContent = btnDef.label;
-    b.title = t(btnDef.titleKey);
-    b.addEventListener('click', () => insertMarkdown(btnDef.kind));
-    fmtGroup.appendChild(b);
-    fmtBtns.push({ el: b, titleKey: btnDef.titleKey });
-  });
-
-  editModeBtn.addEventListener('click', () => {
-    widget.data.mode = 'edit';
-    saveWidgets(state.spaceId, state.widgets);
-    syncEditorView();
-  });
-
-  previewModeBtn.addEventListener('click', () => {
-    widget.data.mode = 'preview';
-    saveWidgets(state.spaceId, state.widgets);
-    syncEditorView();
-  });
-
-  const openSearch = () => {
-    searchBar.hidden = false;
-    searchToggleBtn.classList.add('active');
-    searchInput.focus();
-    searchInput.select();
-    applySearch(false);
-  };
-
-  const closeSearch = () => {
-    searchBar.hidden = true;
-    searchToggleBtn.classList.remove('active');
-    searchInput.value = '';
-    matchIdx = -1;
-    if (widget.data.mode === 'preview') {
-      renderMarkdownInto(previewEl, getActiveTab().content, onToggleTaskLine);
-    }
-  };
-
-  searchToggleBtn.addEventListener('click', () => {
-    if (searchBar.hidden) openSearch();
-    else closeSearch();
-  });
-  closeSearchBtn.addEventListener('click', closeSearch);
-
-  searchInput.addEventListener('input', () => {
-    matchIdx = 0;
-    applySearch(false);
-  });
-
-  const stepMatch = (delta) => {
-    const count = widget.data.mode === 'preview' ? previewHits.length : editMatchRanges.length;
-    if (count === 0) return;
-    matchIdx = (matchIdx + delta + count) % count;
-    applySearch(true);
-  };
-
-  prevMatchBtn.addEventListener('click', () => stepMatch(-1));
-  nextMatchBtn.addEventListener('click', () => stepMatch(1));
-  searchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      stepMatch(e.shiftKey ? -1 : 1);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      closeSearch();
-    }
+    loadActiveTabIntoEditor();
+    editor.focus();
   });
 
   shell.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyF') {
-      e.preventDefault();
-      e.stopPropagation();
-      openSearch();
-    } else if (e.key === 'F2' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (e.key === 'F2' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
       startNoteTabRename(getActiveTab().id);
     }
   });
 
-  textarea.addEventListener('input', () => {
-    const tab = getActiveTab();
-    tab.content = textarea.value;
-    saveWidgets(state.spaceId, state.widgets);
-    if (!searchBar.hidden && searchInput.value.trim()) applySearch(false);
+  state.noteAppendMap?.set(widget.id, (plainLine) => {
+    if (typeof plainLine === 'string' && plainLine.trim()) {
+      editor.appendPlainText(plainLine);
+      getActiveTab().content = editor.getHtml();
+      getActiveTab().rich = true;
+      updateStats(editor.getStats());
+      flushSave();
+    } else {
+      loadActiveTabIntoEditor();
+    }
   });
 
-  state.noteAppendMap?.set(widget.id, () => {
-    syncEditorView();
+  state.noteFlushMap?.set(widget.id, () => {
+    getActiveTab().content = editor.getHtml();
+    flushSave();
+  });
+
+  state.noteCleanupMap?.set(widget.id, () => {
+    flushSave();
+    editor.destroy();
   });
 
   state.langSyncMap?.set(widget.id, () => {
     renameTabBtn.title = t('note.renameTabTitle');
     addTabBtn.title = t('note.newTabTitle');
-    editModeBtn.textContent = t('note.modeText');
-    previewModeBtn.textContent = t('note.modeMarkdown');
-    searchToggleBtn.title = t('note.searchTitle');
-    searchInput.placeholder = t('note.searchPlaceholder');
-    textarea.placeholder = t('note.editorPlaceholder');
-    fmtBtns.forEach(({ el, titleKey }) => {
-      el.title = t(titleKey);
-    });
+    toggleToolbarBtn.title = t('editor.toggleToolbarTitle');
+    copyBtn.textContent = t('common.copy');
+    copyBtn.title = t('editor.copyTextTitle');
+    editor.refreshLanguage();
+    updateStats(editor.getStats());
     if (!tabsScroll.querySelector('input')) {
       renderTabs();
     }
-    previewEl.querySelectorAll('.note-code-copy').forEach((btn) => {
-      if (btn.dataset.state === 'copied') btn.textContent = t('common.copied');
-      else if (btn.dataset.state === 'error') btn.textContent = t('common.error');
-      else btn.textContent = t('common.copy');
-    });
   });
+
   renderTabs();
-  syncEditorView();
 }
 
 function renderChecklistBody(bodyEl, widget, state) {
@@ -2782,13 +2482,22 @@ export function closeSpaceWindow(spaceId, widgetId) {
   const webHostEl = state.webHostMap?.get(widgetId);
   if (webHostEl) state.resizeObserver?.unobserve(webHostEl);
 
+  const removedWidget = state.widgets.find((w) => w.id === widgetId);
+  const removedMediaIds =
+    removedWidget?.type === 'note' && Array.isArray(removedWidget.data?.tabs)
+      ? removedWidget.data.tabs.flatMap((tab) => extractMediaIdsFromHtml(tab.content))
+      : [];
+  state.noteCleanupMap?.get(widgetId)?.();
   state.widgets = state.widgets.filter((w) => w.id !== widgetId);
+  if (removedMediaIds.length > 0) deleteOrphanedNoteMedia(removedMediaIds);
   state.cardMap.delete(widgetId);
   state.webHostMap?.delete(widgetId);
   state.changeDotMap?.delete(widgetId);
   state.webClipUiMap?.delete(widgetId);
   state.checklistAppendMap?.delete(widgetId);
   state.noteAppendMap?.delete(widgetId);
+  state.noteFlushMap?.delete(widgetId);
+  state.noteCleanupMap?.delete(widgetId);
   state.occludedMap?.delete(widgetId);
   state.maxBtnSyncMap?.delete(widgetId);
   state.langSyncMap?.delete(widgetId);
@@ -3620,6 +3329,8 @@ export function initWorkspaceGrid(spaceId) {
     webClipUiMap: new Map(),
     checklistAppendMap: new Map(),
     noteAppendMap: new Map(),
+    noteFlushMap: new Map(),
+    noteCleanupMap: new Map(),
     occludedMap: new Map(),
     maxBtnSyncMap: new Map(),
     langSyncMap: new Map(),
@@ -3737,10 +3448,16 @@ function bindClipperEvents() {
       }
       const tab =
         widget.data.tabs.find((t) => t.id === widget.data.activeTabId) || widget.data.tabs[0];
-      const prev = typeof tab.content === 'string' ? tab.content : '';
-      tab.content = prev ? `${prev.replace(/\s+$/, '')}\n${stamp}${text}` : `${stamp}${text}`;
-      state.noteAppendMap?.get(widget.id)?.();
-      saveWidgets(state.spaceId, state.widgets);
+      ensureNoteTabMigrated(tab);
+      const line = `${stamp}${text}`;
+      const liveAppend = state.noteAppendMap?.get(widget.id);
+      if (liveAppend) {
+        liveAppend(line);
+      } else {
+        tab.content = appendPlainTextToRichHtml(tab.content, line);
+        tab.rich = true;
+        saveWidgets(state.spaceId, state.widgets);
+      }
     } else {
       const existingIds = new Set(widget.data.items.map((x) => x.id));
       const item = { id: generateId(existingIds), text, done: false };
@@ -3829,6 +3546,7 @@ window.addEventListener('slate:workspace-removed', (e) => {
   const state = spaceId ? spaces.get(spaceId) : null;
   if (state) {
     for (const widget of state.widgets) {
+      state.noteCleanupMap?.get(widget.id)?.();
       cleanupWidgetResources(widget.id);
       if (
         widget.type === 'ai' ||
@@ -3963,6 +3681,9 @@ onLanguageChange(() => {
 });
 window.addEventListener('slate:sleep-changed', (e) => {
   if (e.detail?.sleeping) {
+    for (const spState of spaces.values()) {
+      for (const flushFn of spState.noteFlushMap?.values() || []) flushFn();
+    }
     if (workspaceResizeTimer !== null) {
       clearTimeout(workspaceResizeTimer);
       workspaceResizeTimer = null;
@@ -3988,5 +3709,10 @@ window.addEventListener('slate:sleep-changed', (e) => {
     }
     startAutoRefreshLoop();
     applyRuntimeStageClamp();
+  }
+});
+window.addEventListener('beforeunload', () => {
+  for (const spState of spaces.values()) {
+    for (const flushFn of spState.noteFlushMap?.values() || []) flushFn();
   }
 });

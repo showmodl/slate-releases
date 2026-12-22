@@ -1628,7 +1628,9 @@ document.addEventListener('DOMContentLoaded', () => {
   let isMoreMenuOpen = false;
 
   const syncWebviewModalOverlay = () => {
-    const hasShelfOverlay = Boolean(document.querySelector('.shelf-context-menu, .shelf-edit-popover'));
+    const hasShelfOverlay = Boolean(
+      document.querySelector('.shelf-context-menu, .shelf-edit-popover, .slate-rich-lightbox'),
+    );
     const blocked = Boolean(
       activeModalClose || isMixerOpen || isMoreMenuOpen || hasShelfOverlay || isTourOverlayOpen(),
     );

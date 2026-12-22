@@ -5,21 +5,182 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use tauri_plugin_global_shortcut::Shortcut;
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const DEFAULT_TOGGLE_HOTKEY: &str = "Ctrl+Alt+S";
+pub const DEFAULT_HOTKEY_TOGGLE_MAIN: &str = "Control+Alt+S";
+pub const DEFAULT_HOTKEY_TOGGLE_ISLAND: &str = "Alt+M";
+pub const DEFAULT_HOTKEY_QUICK_CAPTURE: &str = "Alt+Space";
 const DISPLAY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 
-static MAIN_TOGGLE_SHORTCUT: OnceLock<Mutex<Option<Shortcut>>> = OnceLock::new();
 static DISPLAY_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
 static DISPLAY_SETTLE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-fn toggle_shortcut_slot() -> &'static Mutex<Option<Shortcut>> {
-    MAIN_TOGGLE_SHORTCUT.get_or_init(|| Mutex::new(None))
+fn default_hotkey_toggle_main() -> String {
+    DEFAULT_HOTKEY_TOGGLE_MAIN.to_string()
+}
+
+fn default_hotkey_toggle_island() -> String {
+    DEFAULT_HOTKEY_TOGGLE_ISLAND.to_string()
+}
+
+fn default_hotkey_quick_capture() -> String {
+    DEFAULT_HOTKEY_QUICK_CAPTURE.to_string()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HotkeySettings {
+    #[serde(default = "default_hotkey_toggle_main", alias = "toggle_main")]
+    pub toggle_main: String,
+    #[serde(default = "default_hotkey_toggle_island", alias = "toggle_island")]
+    pub toggle_island: String,
+    #[serde(default = "default_hotkey_quick_capture", alias = "quick_capture")]
+    pub quick_capture: String,
+}
+
+impl Default for HotkeySettings {
+    fn default() -> Self {
+        Self {
+            toggle_main: default_hotkey_toggle_main(),
+            toggle_island: default_hotkey_toggle_island(),
+            quick_capture: default_hotkey_quick_capture(),
+        }
+    }
+}
+
+pub fn normalize_shortcut_str(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("invalid".to_string());
+    }
+
+    let mut has_ctrl = false;
+    let mut has_alt = false;
+    let mut has_shift = false;
+    let mut has_super = false;
+    let mut main_key: Option<String> = None;
+
+    for part in trimmed.split('+') {
+        let tok = part.trim();
+        if tok.is_empty() {
+            return Err("invalid".to_string());
+        }
+        let lower = tok.to_ascii_lowercase();
+        match lower.as_str() {
+            "ctrl" | "control" | "commandorcontrol" | "cmdorctrl" => has_ctrl = true,
+            "alt" | "option" => has_alt = true,
+            "shift" => has_shift = true,
+            "super" | "meta" | "win" | "cmd" | "command" => has_super = true,
+            _ => {
+                if main_key.is_some() {
+                    return Err("invalid".to_string());
+                }
+                let canonical_key = normalize_main_key(tok)?;
+                main_key = Some(canonical_key);
+            }
+        }
+    }
+
+    if !(has_ctrl || has_alt || has_shift || has_super) {
+        return Err("invalid".to_string());
+    }
+    let Some(key) = main_key else {
+        return Err("invalid".to_string());
+    };
+
+    let mut parts: Vec<&str> = Vec::with_capacity(5);
+    if has_ctrl {
+        parts.push("Control");
+    }
+    if has_alt {
+        parts.push("Alt");
+    }
+    if has_shift {
+        parts.push("Shift");
+    }
+    if has_super {
+        parts.push("Super");
+    }
+    parts.push(&key);
+    let canonical = parts.join("+");
+
+    if Shortcut::from_str(&canonical).is_err() {
+        return Err("invalid".to_string());
+    }
+    Ok(canonical)
+}
+
+fn normalize_main_key(raw: &str) -> Result<String, String> {
+    let up = raw.trim().to_ascii_uppercase();
+    if up.len() == 1 {
+        let ch = up.as_bytes()[0];
+        if ch.is_ascii_alphabetic() || ch.is_ascii_digit() {
+            return Ok(up);
+        }
+    }
+    if let Some(rest) = up.strip_prefix("KEY") {
+        if rest.len() == 1 && rest.as_bytes()[0].is_ascii_alphabetic() {
+            return Ok(rest.to_string());
+        }
+    }
+    if let Some(rest) = up.strip_prefix("DIGIT") {
+        if rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit() {
+            return Ok(rest.to_string());
+        }
+    }
+    if let Some(rest) = up.strip_prefix('F') {
+        if let Ok(n) = rest.parse::<u8>() {
+            if (1..=12).contains(&n) {
+                return Ok(format!("F{n}"));
+            }
+        }
+    }
+    let mapped = match up.as_str() {
+        "SPACE" => "Space",
+        "TAB" => "Tab",
+        "ENTER" => "Enter",
+        "BACKSPACE" => "Backspace",
+        "INSERT" => "Insert",
+        "DELETE" => "Delete",
+        "HOME" => "Home",
+        "END" => "End",
+        "PAGEUP" => "PageUp",
+        "PAGEDOWN" => "PageDown",
+        "PAUSE" | "PAUSEBREAK" => "Pause",
+        "PRINTSCREEN" => "PrintScreen",
+        "ARROWUP" | "UP" => "ArrowUp",
+        "ARROWDOWN" | "DOWN" => "ArrowDown",
+        "ARROWLEFT" | "LEFT" => "ArrowLeft",
+        "ARROWRIGHT" | "RIGHT" => "ArrowRight",
+        "BACKQUOTE" | "`" => "Backquote",
+        "MINUS" | "-" => "Minus",
+        "EQUAL" | "=" => "Equal",
+        "BRACKETLEFT" | "[" => "BracketLeft",
+        "BRACKETRIGHT" | "]" => "BracketRight",
+        "BACKSLASH" | "\\" => "Backslash",
+        "SEMICOLON" | ";" => "Semicolon",
+        "QUOTE" | "'" => "Quote",
+        "COMMA" | "," => "Comma",
+        "PERIOD" | "." => "Period",
+        "SLASH" | "/" => "Slash",
+        "NUMPAD0" | "NUM0" => "Numpad0",
+        "NUMPAD1" | "NUM1" => "Numpad1",
+        "NUMPAD2" | "NUM2" => "Numpad2",
+        "NUMPAD3" | "NUM3" => "Numpad3",
+        "NUMPAD4" | "NUM4" => "Numpad4",
+        "NUMPAD5" | "NUM5" => "Numpad5",
+        "NUMPAD6" | "NUM6" => "Numpad6",
+        "NUMPAD7" | "NUM7" => "Numpad7",
+        "NUMPAD8" | "NUM8" => "Numpad8",
+        "NUMPAD9" | "NUM9" => "Numpad9",
+        _ => return Err("invalid".to_string()),
+    };
+    Ok(mapped.to_string())
 }
 
 fn default_true() -> bool {
@@ -73,6 +234,7 @@ pub struct AppSettings {
     pub close_to_tray: bool,
     #[serde(alias = "targetMonitor")]
     pub target_monitor: Option<String>,
+    #[allow(dead_code)]
     #[serde(default = "default_toggle_hotkey", alias = "toggleHotkey")]
     pub toggle_hotkey: String,
     #[serde(default = "default_true", alias = "minimizeOnGameLaunch")]
@@ -89,6 +251,10 @@ pub struct AppSettings {
     pub onboarding_completed: bool,
     #[serde(default, alias = "lastSeenVersion")]
     pub last_seen_version: Option<String>,
+    #[serde(default, alias = "hotkeys")]
+    pub hotkeys: HotkeySettings,
+    #[serde(default = "default_true", alias = "disableHotkeysInFullscreenGames")]
+    pub disable_hotkeys_in_fullscreen_games: bool,
 }
 
 impl Default for AppSettings {
@@ -106,6 +272,8 @@ impl Default for AppSettings {
             startup_greeting_enabled: true,
             onboarding_completed: false,
             last_seen_version: None,
+            hotkeys: HotkeySettings::default(),
+            disable_hotkeys_in_fullscreen_games: true,
         }
     }
 }
@@ -121,6 +289,7 @@ pub struct UpdateAppSettingsInput {
     pub close_to_tray: bool,
     #[serde(alias = "targetMonitor")]
     pub target_monitor: Option<String>,
+    #[allow(dead_code)]
     #[serde(default = "default_toggle_hotkey", alias = "toggleHotkey")]
     pub toggle_hotkey: String,
     #[serde(default = "default_true", alias = "minimizeOnGameLaunch")]
@@ -137,6 +306,8 @@ pub struct UpdateAppSettingsInput {
     pub onboarding_completed: Option<bool>,
     #[serde(default, alias = "lastSeenVersion")]
     pub last_seen_version: Option<String>,
+    #[serde(default, alias = "disableHotkeysInFullscreenGames")]
+    pub disable_hotkeys_in_fullscreen_games: Option<bool>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -154,6 +325,7 @@ impl Default for UpdateAppSettingsInput {
             startup_greeting_enabled: None,
             onboarding_completed: None,
             last_seen_version: None,
+            disable_hotkeys_in_fullscreen_games: None,
         }
     }
 }
@@ -205,6 +377,20 @@ impl SettingsState {
         self.0
             .lock()
             .map(|s| s.startup_greeting_enabled)
+            .unwrap_or(true)
+    }
+
+    pub fn hotkeys(&self) -> HotkeySettings {
+        self.0
+            .lock()
+            .map(|s| s.hotkeys.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn disable_hotkeys_in_fullscreen_games(&self) -> bool {
+        self.0
+            .lock()
+            .map(|s| s.disable_hotkeys_in_fullscreen_games)
             .unwrap_or(true)
     }
 }
@@ -280,6 +466,21 @@ fn normalize_settings(settings: &mut AppSettings) {
         .take()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+
+    settings.hotkeys.toggle_main = normalize_shortcut_str(&settings.hotkeys.toggle_main)
+        .unwrap_or_else(|_| default_hotkey_toggle_main());
+    settings.hotkeys.toggle_island = normalize_shortcut_str(&settings.hotkeys.toggle_island)
+        .unwrap_or_else(|_| default_hotkey_toggle_island());
+    settings.hotkeys.quick_capture = normalize_shortcut_str(&settings.hotkeys.quick_capture)
+        .unwrap_or_else(|_| default_hotkey_quick_capture());
+
+    if settings.hotkeys.toggle_main == DEFAULT_HOTKEY_TOGGLE_MAIN {
+        if let Ok(legacy) = normalize_shortcut_str(&settings.toggle_hotkey) {
+            if legacy != DEFAULT_HOTKEY_TOGGLE_MAIN {
+                settings.hotkeys.toggle_main = legacy;
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -672,6 +873,7 @@ pub fn install_display_change_hook(app: &tauri::AppHandle, main_win: &tauri::Win
     display_hook::install(app, main_win);
 }
 
+#[cfg(test)]
 pub fn parse_toggle_shortcut(raw: &str) -> Option<Shortcut> {
     let cleaned = raw.trim();
     if cleaned.is_empty() {
@@ -690,38 +892,6 @@ pub fn parse_toggle_shortcut(raw: &str) -> Option<Shortcut> {
         .collect::<Vec<_>>()
         .join("+");
     Shortcut::from_str(&normalized).ok()
-}
-
-pub fn sync_main_toggle_shortcut(app: &tauri::AppHandle, raw_hotkey: &str) {
-    let gs = app.global_shortcut();
-    if let Ok(mut slot) = toggle_shortcut_slot().lock() {
-        if let Some(prev) = slot.take() {
-            let _ = gs.unregister(prev);
-        }
-        let target_str = if raw_hotkey.trim().is_empty() {
-            DEFAULT_TOGGLE_HOTKEY
-        } else {
-            raw_hotkey.trim()
-        };
-        let Some(next) = parse_toggle_shortcut(target_str) else {
-            eprintln!("Slate: не удалось разобрать хоткей '{target_str}'");
-            return;
-        };
-        if let Err(err) = gs.register(next) {
-            eprintln!("Slate: глобальный хоткей '{target_str}' недоступен ({err})");
-            return;
-        }
-        *slot = Some(next);
-    }
-}
-
-pub fn is_main_toggle_shortcut(shortcut: &Shortcut) -> bool {
-    toggle_shortcut_slot()
-        .lock()
-        .ok()
-        .and_then(|s| *s)
-        .map(|s| s == *shortcut)
-        .unwrap_or(false)
 }
 
 pub fn handle_main_toggle_shortcut(app: &tauri::AppHandle) {
@@ -838,6 +1008,8 @@ pub fn update_app_settings(
         prev_greeting,
         prev_onboarding,
         prev_last_seen,
+        prev_hotkeys,
+        prev_disable_in_games,
     ) = {
         let guard = state
             .0
@@ -852,6 +1024,8 @@ pub fn update_app_settings(
             guard.startup_greeting_enabled,
             guard.onboarding_completed,
             guard.last_seen_version.clone(),
+            guard.hotkeys.clone(),
+            guard.disable_hotkeys_in_fullscreen_games,
         )
     };
     let prev_effective_lang = normalize_language(prev_lang.as_deref())
@@ -862,7 +1036,7 @@ pub fn update_app_settings(
         start_minimized: settings.start_minimized,
         close_to_tray: settings.close_to_tray,
         target_monitor: settings.target_monitor,
-        toggle_hotkey: settings.toggle_hotkey,
+        toggle_hotkey: prev_hotkey,
         minimize_on_game_launch: settings.minimize_on_game_launch,
         hidden_audio_apps: settings.hidden_audio_apps.unwrap_or_else(|| prev_hidden.clone()),
         language: match settings.language {
@@ -873,6 +1047,10 @@ pub fn update_app_settings(
         startup_greeting_enabled: settings.startup_greeting_enabled.unwrap_or(prev_greeting),
         onboarding_completed: settings.onboarding_completed.unwrap_or(prev_onboarding),
         last_seen_version: settings.last_seen_version.or(prev_last_seen),
+        hotkeys: prev_hotkeys,
+        disable_hotkeys_in_fullscreen_games: settings
+            .disable_hotkeys_in_fullscreen_games
+            .unwrap_or(prev_disable_in_games),
     };
     normalize_settings(&mut full);
     save_settings_atomic(&app, &full)?;
@@ -882,7 +1060,6 @@ pub fn update_app_settings(
         .store(full.close_to_tray, Ordering::SeqCst);
 
     let blacklist_changed = prev_hidden != full.hidden_audio_apps;
-    let hotkey_changed = prev_hotkey != full.toggle_hotkey;
     let monitor_changed = prev_monitor != full.target_monitor;
     let next_effective_lang = normalize_language(full.language.as_deref())
         .unwrap_or_else(|| detect_os_language().to_string());
@@ -902,9 +1079,6 @@ pub fn update_app_settings(
     if lang_changed {
         crate::system_app::refresh_tray_menu(&app, &next_effective_lang);
         let _ = app.emit("slate://language-changed", &next_effective_lang);
-    }
-    if hotkey_changed {
-        sync_main_toggle_shortcut(&app, &full.toggle_hotkey);
     }
     if monitor_changed {
         if let Some(main_win) = app.get_window("main") {
@@ -1198,5 +1372,53 @@ mod tests {
         let mut invalid: AppSettings = serde_json::from_str(r#"{"language":"fr"}"#).unwrap();
         normalize_settings(&mut invalid);
         assert_eq!(invalid.language, None);
+    }
+
+    #[test]
+    fn normalizes_and_validates_shortcuts() {
+        assert_eq!(
+            super::normalize_shortcut_str(" ctrl + alt + s ").unwrap(),
+            "Control+Alt+S"
+        );
+        assert_eq!(
+            super::normalize_shortcut_str("Shift+Control+KeyK").unwrap(),
+            "Control+Shift+K"
+        );
+        assert_eq!(
+            super::normalize_shortcut_str("Alt+Space").unwrap(),
+            "Alt+Space"
+        );
+        assert_eq!(
+            super::normalize_shortcut_str("Ctrl+Digit5").unwrap(),
+            "Control+5"
+        );
+        assert_eq!(
+            super::normalize_shortcut_str("Alt+F10").unwrap(),
+            "Alt+F10"
+        );
+        assert!(super::normalize_shortcut_str("").is_err());
+        assert!(super::normalize_shortcut_str("S").is_err());
+        assert!(super::normalize_shortcut_str("Control+Alt").is_err());
+        assert!(super::normalize_shortcut_str("Ctrl+Escape").is_err());
+        assert!(super::normalize_shortcut_str("Ctrl+Alt+UnknownKey").is_err());
+    }
+
+    #[test]
+    fn deserializes_hotkeys_and_game_guard_from_legacy_json() {
+        let legacy: AppSettings = serde_json::from_str(r#"{"launch_at_startup":true}"#).unwrap();
+        assert_eq!(legacy.hotkeys.toggle_main, "Control+Alt+S");
+        assert_eq!(legacy.hotkeys.toggle_island, "Alt+M");
+        assert_eq!(legacy.hotkeys.quick_capture, "Alt+Space");
+        assert!(legacy.disable_hotkeys_in_fullscreen_games);
+
+        let mut camel: AppSettings = serde_json::from_str(
+            r#"{"hotkeys":{"toggleMain":"ctrl+shift+s","toggleIsland":"alt+i","quickCapture":"ctrl+space"},"disableHotkeysInFullscreenGames":false}"#,
+        )
+        .unwrap();
+        normalize_settings(&mut camel);
+        assert_eq!(camel.hotkeys.toggle_main, "Control+Shift+S");
+        assert_eq!(camel.hotkeys.toggle_island, "Alt+I");
+        assert_eq!(camel.hotkeys.quick_capture, "Control+Space");
+        assert!(!camel.disable_hotkeys_in_fullscreen_games);
     }
 }

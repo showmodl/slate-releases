@@ -26,11 +26,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GW_OWNER, SW_RESTORE,
 };
 
-fn norm(p: &str) -> String {
+pub(crate) fn norm(p: &str) -> String {
     p.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
 
-fn file_url_to_path(url: &str) -> Option<String> {
+pub(crate) fn file_url_to_path(url: &str) -> Option<String> {
     let rest = url.strip_prefix("file://")?;
     let (unc, rest) = match rest.strip_prefix('/') {
         Some(r) => (false, r),
@@ -57,10 +57,10 @@ fn file_url_to_path(url: &str) -> Option<String> {
     Some(if unc { format!("\\\\{s}") } else { s })
 }
 
-struct StaComGuard(bool);
+pub(crate) struct StaComGuard(bool);
 
 impl StaComGuard {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         Self(hr.is_ok())
     }
@@ -74,7 +74,7 @@ impl Drop for StaComGuard {
     }
 }
 
-fn wide_buf_to_string(buf: &[u16]) -> String {
+pub(crate) fn wide_buf_to_string(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len])
 }
@@ -216,7 +216,23 @@ fn focus_exe_window(exe: &str) -> bool {
     }
 }
 
-fn try_focus(path: &str) -> bool {
+pub(crate) fn resolve_exe_target_path(path: &str) -> String {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "lnk" {
+        if let Some(info) = resolve_lnk_info(path) {
+            if info.target.to_ascii_lowercase().ends_with(".exe") {
+                return info.target;
+            }
+        }
+    }
+    path.to_string()
+}
+
+pub(crate) fn try_focus(path: &str) -> bool {
     let p = Path::new(path);
     if p.is_dir() {
         return focus_explorer_folder(path);
@@ -232,7 +248,7 @@ fn try_focus(path: &str) -> bool {
     }
 }
 
-fn launch_new_instance(path: &str) -> Result<(), String> {
+pub(crate) fn launch_new_instance(path: &str) -> Result<(), String> {
     let p = Path::new(path);
     if p.is_dir() {
         let win_path = path.replace('/', "\\");

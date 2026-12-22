@@ -6,6 +6,11 @@ export const CHANGELOG_TOURS = {
     { id: 'native-sound', keyPrefix: 'changelog.v161_s2' },
     { id: 'tours', keyPrefix: 'changelog.v161_s3' },
   ],
+  '1.7.0': [
+    { id: 'window-layouts', keyPrefix: 'changelog.v170_s1' },
+    { id: 'routines-2', keyPrefix: 'changelog.v170_s2' },
+    { id: 'hotkeys-guard', keyPrefix: 'changelog.v170_s3' },
+  ],
 };
 
 function el(tag, className, text) {
@@ -39,6 +44,28 @@ function buildVisual(cardId) {
       el('span', 'tour-mini-chip', t('settings.soundOff')),
       el('span', 'tour-mini-chip', t('settings.soundCritical')),
       el('span', 'tour-mini-chip', t('settings.soundAll')),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'window-layouts') {
+    const dock = el('div', 'tour-mini-dock');
+    dock.append(
+      el('span', 'tour-mini-pill is-active', t('layouts.snapSplit50')),
+      el('span', 'tour-mini-pill', t('layouts.snapSplit70')),
+      el('span', 'tour-mini-pill', t('layouts.snapGrid2x2')),
+    );
+    box.appendChild(dock);
+  } else if (cardId === 'routines-2') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', t('changelog.v170_s1_tag')),
+      el('span', 'tour-mini-chip', 'Pomodoro'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'hotkeys-guard') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Ctrl + Alt + S'),
+      el('span', 'tour-mini-chip', 'Alt + M'),
     );
     box.appendChild(chips);
   } else {

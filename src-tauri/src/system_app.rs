@@ -187,6 +187,11 @@ pub fn set_minimize_to_tray(state: tauri::State<'_, AppTrayState>, enabled: bool
     enabled
 }
 
+#[tauri::command]
+pub fn hide_main_to_tray(app: tauri::AppHandle) {
+    hide_main_window_to_tray(&app);
+}
+
 fn validate_space_id(space_id: &str) -> Result<&str, String> {
     let trimmed = space_id.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {

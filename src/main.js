@@ -9,6 +9,12 @@ import {
   getLatestChangelogVersion,
 } from './changelog-tour.js';
 import {
+  initWindowLayouts,
+  openWindowLayoutsModal,
+  WINDOW_LAYOUTS_KEY,
+  HIDE_AFTER_LAYOUT_KEY,
+} from './window-layouts.js';
+import {
   initI18n,
   getLang,
   t,
@@ -22,6 +28,7 @@ import {
   initWorkspaceGrid,
   triggerSpaceRoutine,
   openSpaceRoutineSettings,
+  getSpaceRoutineSummary,
 } from './workspace-grid.js';
 
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
@@ -95,6 +102,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const routineGroupEl = document.getElementById('topbar-routine-group');
   const topRoutineRunBtn = document.getElementById('btn-topbar-routine-run');
   const topRoutineCfgBtn = document.getElementById('btn-topbar-routine-config');
+  const windowLayoutsBtn = document.getElementById('btn-window-layouts');
   const appShell = document.querySelector('.app-shell');
   const dockNav = document.getElementById('dock-nav');
   const dockPillEl = document.getElementById('dock-active-pill');
@@ -300,10 +308,23 @@ document.addEventListener('DOMContentLoaded', () => {
     'is-entering-from-left',
   ];
 
+  const syncTopRoutineTooltip = (spaceId = activeSpaceId) => {
+    if (!topRoutineRunBtn) return;
+    const isGames = !spaceId || spaceId === 'games';
+    if (isGames) return;
+    const { actionCount } = getSpaceRoutineSummary(spaceId);
+    topRoutineRunBtn.title =
+      actionCount > 0
+        ? t('routines.runTooltipCount', { count: actionCount })
+        : t('topbar.routineRunTitle');
+  };
+
   const syncTopbarForSpace = (spaceId) => {
     const isGames = !spaceId || spaceId === 'games';
     if (routineGroupEl) routineGroupEl.hidden = isGames;
     if (widgetsDrawerBtn) widgetsDrawerBtn.hidden = isGames;
+    if (windowLayoutsBtn) windowLayoutsBtn.hidden = isGames;
+    syncTopRoutineTooltip(spaceId);
   };
 
   const syncDockPill = (immediate = false) => {
@@ -613,6 +634,12 @@ document.addEventListener('DOMContentLoaded', () => {
   topRoutineCfgBtn?.addEventListener('click', () => {
     if (activeSpaceId && activeSpaceId !== 'games') {
       openSpaceRoutineSettings(activeSpaceId);
+    }
+  });
+
+  window.addEventListener('slate:routine-changed', (e) => {
+    if (!e.detail?.spaceId || e.detail.spaceId === activeSpaceId) {
+      syncTopRoutineTooltip(activeSpaceId);
     }
   });
 
@@ -2246,6 +2273,10 @@ document.addEventListener('DOMContentLoaded', () => {
     tauriInvoke('close_main_window').catch(() => {});
   });
 
+  windowLayoutsBtn?.addEventListener('click', () => {
+    openWindowLayoutsModal();
+  });
+
   (async () => {
     const appCfg = await tauriInvoke('get_app_settings').catch(() => null);
     if (appCfg && typeof appCfg.close_to_tray === 'boolean') {
@@ -2287,8 +2318,11 @@ document.addEventListener('DOMContentLoaded', () => {
     overlay.appendChild(card);
 
     let closed = false;
+    let onCloseCb = null;
+    let escGuardFn = null;
     const onEsc = (e) => {
       if (e.key === 'Escape') {
+        if (typeof escGuardFn === 'function' && escGuardFn(e)) return;
         e.preventDefault();
         closeModal(false);
       }
@@ -2299,6 +2333,13 @@ document.addEventListener('DOMContentLoaded', () => {
       closed = true;
       window.removeEventListener('keydown', onEsc, true);
       if (activeModalClose === closeModal) activeModalClose = null;
+      if (typeof onCloseCb === 'function') {
+        try {
+          onCloseCb();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
 
       const finish = () => {
         overlay.remove();
@@ -2323,8 +2364,19 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.appendChild(overlay);
     syncWebviewModalOverlay();
 
-    render(body, closeModal, { titleEl, closeBtn });
+    render(body, closeModal, {
+      titleEl,
+      closeBtn,
+      setOnClose: (fn) => {
+        onCloseCb = fn;
+      },
+      setEscGuard: (fn) => {
+        escGuardFn = fn;
+      },
+    });
   };
+
+  initWindowLayouts({ openSlateModal, invoke: tauriInvoke });
 
   // --- OTA-обновления (GitHub Releases) и Настройки ------------------------
   const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
@@ -2794,7 +2846,50 @@ document.addEventListener('DOMContentLoaded', () => {
           openChangelogTour({ version: whatsNewVersion(), isReplay: true });
         });
 
-        body.append(sec, statusEl, updSec, guideSec);
+        const hkSec = document.createElement('div');
+        hkSec.className = 'slate-modal-section';
+        const hkHead = document.createElement('div');
+        hkHead.className = 'slate-hk-head';
+        const hkTitle = document.createElement('div');
+        hkTitle.className = 'slate-section-label';
+        hkTitle.textContent = t('settings.hotkeysSection');
+        const hkResetBtn = document.createElement('button');
+        hkResetBtn.type = 'button';
+        hkResetBtn.className = 'slate-btn slate-btn-sm';
+        hkResetBtn.textContent = t('settings.hotkeysResetBtn');
+        hkHead.append(hkTitle, hkResetBtn);
+
+        const hkList = document.createElement('div');
+        hkList.className = 'slate-hk-list';
+        const hkActions = [
+          { field: 'toggleMain', labelKey: 'settings.hotkeyToggleMain' },
+          { field: 'toggleIsland', labelKey: 'settings.hotkeyToggleIsland' },
+          { field: 'quickCapture', labelKey: 'settings.hotkeyQuickCapture' },
+        ];
+        const hkRowRefs = {};
+        hkActions.forEach(({ field, labelKey }) => {
+          const row = document.createElement('div');
+          row.className = 'slate-hk-row';
+          const lbl = document.createElement('span');
+          lbl.className = 'slate-hk-label';
+          lbl.textContent = t(labelKey);
+          const recBtn = document.createElement('button');
+          recBtn.type = 'button';
+          recBtn.className = 'slate-hk-recorder';
+          row.append(lbl, recBtn);
+          hkList.appendChild(row);
+          hkRowRefs[field] = { lbl, recBtn, labelKey };
+        });
+
+        const hkStatusEl = document.createElement('div');
+        hkStatusEl.className = 'slate-modal-status slate-hk-status';
+        const gameGuardToggle = createToggleRow(
+          t('settings.disableHotkeysInGames'),
+          t('settings.disableHotkeysInGamesDesc'),
+        );
+        hkSec.append(hkHead, hkList, hkStatusEl, gameGuardToggle.item);
+
+        body.append(sec, statusEl, hkSec, updSec, guideSec);
 
         const renderUpdateSection = () => {
           if (!updSec.isConnected) return false;
@@ -2875,7 +2970,214 @@ document.addEventListener('DOMContentLoaded', () => {
             ['off', 'critical', 'all'].includes(loadedCfg.notification_sound_mode)
               ? loadedCfg.notification_sound_mode
               : 'critical',
+          hotkeys: {
+            toggleMain: loadedCfg?.hotkeys?.toggleMain || 'Control+Alt+S',
+            toggleIsland: loadedCfg?.hotkeys?.toggleIsland || 'Alt+M',
+            quickCapture: loadedCfg?.hotkeys?.quickCapture || 'Alt+Space',
+          },
+          disable_hotkeys_in_fullscreen_games:
+            typeof loadedCfg?.disable_hotkeys_in_fullscreen_games === 'boolean'
+              ? loadedCfg.disable_hotkeys_in_fullscreen_games
+              : true,
         };
+
+        const formatHotkeyDisplay = (raw) =>
+          String(raw || '')
+            .split('+')
+            .map((p) => {
+              const s = p.trim();
+              if (s === 'Control') return 'Ctrl';
+              return s;
+            })
+            .filter(Boolean)
+            .join(' + ');
+
+        const codeToHotkeyKey = (code) => {
+          if (!code) return null;
+          if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+          if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+          if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+          if (
+            [
+              'Space',
+              'Tab',
+              'Enter',
+              'Backspace',
+              'Insert',
+              'Delete',
+              'Home',
+              'End',
+              'PageUp',
+              'PageDown',
+              'ArrowUp',
+              'ArrowDown',
+              'ArrowLeft',
+              'ArrowRight',
+              'Backquote',
+              'Minus',
+              'Equal',
+              'BracketLeft',
+              'BracketRight',
+              'Backslash',
+              'Semicolon',
+              'Quote',
+              'Comma',
+              'Period',
+              'Slash',
+            ].includes(code) ||
+            /^Numpad[0-9]$/.test(code)
+          ) {
+            return code;
+          }
+          return null;
+        };
+
+        let recordingField = null;
+        let hkSuspended = false;
+        let hkStatusKey = null;
+        let hkStatusIsErr = false;
+
+        const setHkStatus = (key, isErr = false) => {
+          hkStatusKey = key;
+          hkStatusIsErr = Boolean(isErr);
+          hkStatusEl.textContent = key ? t(key) : '';
+          hkStatusEl.classList.toggle('is-error', hkStatusIsErr);
+        };
+
+        const mapHotkeyErrorKey = (err) => {
+          const msg = String(err || '');
+          if (msg.includes('duplicate')) return 'settings.hotkeyErrDuplicate';
+          if (msg.includes('conflict')) return 'settings.hotkeyErrConflict';
+          if (msg.includes('need_mod')) return 'settings.hotkeyNeedModifier';
+          return 'settings.hotkeyErrInvalid';
+        };
+
+        const renderHotkeysUI = () => {
+          const hk = currentCfg.hotkeys || {
+            toggleMain: 'Control+Alt+S',
+            toggleIsland: 'Alt+M',
+            quickCapture: 'Alt+Space',
+          };
+          hkActions.forEach(({ field, labelKey }) => {
+            const ref = hkRowRefs[field];
+            if (!ref) return;
+            ref.lbl.textContent = t(labelKey);
+            const active = recordingField === field;
+            ref.recBtn.classList.toggle('is-recording', active);
+            ref.recBtn.textContent = active
+              ? t('settings.hotkeyPressCombo')
+              : formatHotkeyDisplay(hk[field]);
+          });
+        };
+
+        const stopHotkeyRecording = (resume = true) => {
+          const wasSuspended = hkSuspended;
+          recordingField = null;
+          window.removeEventListener('keydown', onHotkeyKeyDown, true);
+          renderHotkeysUI();
+          if (resume && wasSuspended) {
+            hkSuspended = false;
+            tauriInvoke('set_hotkeys_suspended', { suspended: false }).catch(() => {});
+          }
+        };
+
+        const onHotkeyKeyDown = async (e) => {
+          if (!recordingField) return;
+          e.preventDefault();
+          e.stopPropagation();
+
+          if (e.key === 'Escape') {
+            stopHotkeyRecording(true);
+            return;
+          }
+          if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+            return;
+          }
+
+          const keyName = codeToHotkeyKey(e.code);
+          if (!keyName) {
+            setHkStatus('settings.hotkeyErrInvalid', true);
+            return;
+          }
+          const mods = [];
+          if (e.ctrlKey) mods.push('Control');
+          if (e.altKey) mods.push('Alt');
+          if (e.shiftKey) mods.push('Shift');
+          if (mods.length === 0) {
+            setHkStatus('settings.hotkeyNeedModifier', true);
+            return;
+          }
+
+          const combo = [...mods, keyName].join('+');
+          const targetField = recordingField;
+          const prevHk = { ...currentCfg.hotkeys };
+          const nextHk = { ...prevHk, [targetField]: combo };
+          recordingField = null;
+          window.removeEventListener('keydown', onHotkeyKeyDown, true);
+          renderHotkeysUI();
+
+          try {
+            const res = await tauriInvoke('update_hotkeys', { hotkeys: nextHk });
+            hkSuspended = false;
+            currentCfg.hotkeys = res?.hotkeys || nextHk;
+            setHkStatus('settings.hotkeySaved', false);
+          } catch (err) {
+            currentCfg.hotkeys = prevHk;
+            hkSuspended = false;
+            tauriInvoke('set_hotkeys_suspended', { suspended: false }).catch(() => {});
+            setHkStatus(mapHotkeyErrorKey(err), true);
+          }
+          renderHotkeysUI();
+        };
+
+        const startHotkeyRecording = async (field) => {
+          if (recordingField === field) {
+            stopHotkeyRecording(true);
+            return;
+          }
+          setHkStatus(null, false);
+          recordingField = field;
+          renderHotkeysUI();
+          window.removeEventListener('keydown', onHotkeyKeyDown, true);
+          window.addEventListener('keydown', onHotkeyKeyDown, true);
+          if (!hkSuspended) {
+            hkSuspended = true;
+            await tauriInvoke('set_hotkeys_suspended', { suspended: true }).catch(() => {});
+          }
+        };
+
+        hkActions.forEach(({ field }) => {
+          hkRowRefs[field].recBtn.addEventListener('click', () => startHotkeyRecording(field));
+        });
+
+        hkResetBtn.addEventListener('click', async () => {
+          stopHotkeyRecording(false);
+          try {
+            const res = await tauriInvoke('reset_hotkeys');
+            hkSuspended = false;
+            currentCfg.hotkeys = res?.hotkeys || {
+              toggleMain: 'Control+Alt+S',
+              toggleIsland: 'Alt+M',
+              quickCapture: 'Alt+Space',
+            };
+            if (res?.errorCode) {
+              setHkStatus(mapHotkeyErrorKey(res.errorCode), true);
+            } else {
+              setHkStatus('settings.hotkeyResetDone', false);
+            }
+          } catch (err) {
+            hkSuspended = false;
+            setHkStatus(mapHotkeyErrorKey(err), true);
+          }
+          renderHotkeysUI();
+        });
+
+        modalRefs.setEscGuard?.(() => Boolean(recordingField));
+        modalRefs.setOnClose?.(() => {
+          if (recordingField || hkSuspended) {
+            stopHotkeyRecording(true);
+          }
+        });
 
         const syncControls = () => {
           launchToggle.input.checked = currentCfg.launch_at_startup;
@@ -2884,6 +3186,8 @@ document.addEventListener('DOMContentLoaded', () => {
           startMinToggle.item.classList.toggle('is-disabled', !currentCfg.launch_at_startup);
           trayToggle.input.checked = currentCfg.close_to_tray;
           gameMinToggle.input.checked = currentCfg.minimize_on_game_launch;
+          gameGuardToggle.input.checked = Boolean(currentCfg.disable_hotkeys_in_fullscreen_games);
+          renderHotkeysUI();
           greetingToggle.input.checked = currentCfg.startup_greeting_enabled;
           soundSelect.value = currentCfg.notification_sound_mode;
           monitorSelect.value = currentCfg.target_monitor || '';
@@ -2947,6 +3251,14 @@ document.addEventListener('DOMContentLoaded', () => {
           soundLbl.textContent = t('settings.notificationSoundLabel');
           renderSoundOptions(currentCfg.notification_sound_mode);
           soundTestBtn.textContent = t('settings.soundTestBtn');
+          hkTitle.textContent = t('settings.hotkeysSection');
+          hkResetBtn.textContent = t('settings.hotkeysResetBtn');
+          gameGuardToggle.titleEl.textContent = t('settings.disableHotkeysInGames');
+          if (gameGuardToggle.descEl) {
+            gameGuardToggle.descEl.textContent = t('settings.disableHotkeysInGamesDesc');
+          }
+          renderHotkeysUI();
+          if (hkStatusKey) hkStatusEl.textContent = t(hkStatusKey);
           updTitle.textContent = t('updates.sectionTitle');
           renderUpdateSection();
           guideTitle.textContent = t('settings.guideSection');
@@ -3050,6 +3362,14 @@ document.addEventListener('DOMContentLoaded', () => {
         soundTestBtn.addEventListener('click', () => {
           tauriInvoke('play_notification_sound', { severity: 'normal', force: true }).catch(() => {});
         });
+
+        gameGuardToggle.input.addEventListener('change', () => {
+          const enabled = gameGuardToggle.input.checked;
+          persistCfg(
+            { disable_hotkeys_in_fullscreen_games: enabled },
+            enabled ? 'settings.statusGameGuardOn' : 'settings.statusGameGuardOff',
+          );
+        });
       },
     });
   };
@@ -3082,6 +3402,8 @@ document.addEventListener('DOMContentLoaded', () => {
     key === 'slate_widgets_drawer' ||
     key === 'slate_space_themes' ||
     key === 'slate_custom_games' ||
+    key === WINDOW_LAYOUTS_KEY ||
+    key === HIDE_AFTER_LAYOUT_KEY ||
     key.startsWith('slate_workspace_') ||
     key.startsWith('slate_routine_');
 
@@ -3882,6 +4204,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
     syncDockPill(false);
+    syncTopRoutineTooltip(activeSpaceId);
   });
 
   // Keep all Tauri event subscriptions alive during sleep so Quick Capture,

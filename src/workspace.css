@@ -1722,9 +1722,9 @@ body.slate-resizing {
 }
 
 .routine-modal {
-  width: min(440px, 100%);
-  max-width: min(440px, calc(100vw - 24px));
-  max-height: calc(100vh - 80px);
+  width: min(500px, 100%);
+  max-width: min(500px, calc(100vw - 24px));
+  max-height: calc(100vh - 68px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -1804,7 +1804,7 @@ body.slate-resizing {
 
 .routine-target-list {
   list-style: none;
-  max-height: 190px;
+  max-height: 132px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -1874,6 +1874,117 @@ body.slate-resizing {
 
 .routine-done-btn:hover {
   background: #4f46e5;
+}
+
+.routine-context-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(12, 14, 21, 0.48);
+}
+
+.routine-context-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #9ca3af;
+}
+
+.routine-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.routine-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d1d5db;
+}
+
+.routine-select {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 18, 28, 0.92);
+  color: #f3f4f6;
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+
+.routine-select:focus {
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.72);
+}
+
+.routine-mute-chips,
+.routine-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.routine-quick-hint {
+  font-size: 11px;
+  color: #9ca3af;
+  margin-right: 2px;
+}
+
+.routine-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 68, 68, 0.34);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fecaca;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.routine-chip:hover {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(239, 68, 68, 0.56);
+}
+
+.routine-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d1d5db;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.routine-quick-chip:hover {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.22);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.5);
+  color: #ffffff;
+}
+
+.routine-mute-form {
+  display: flex;
+  gap: 6px;
+}
+
+.routine-mute-form .shelf-link-input {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ---------- Монитор ПК (Monitor) ---------- */

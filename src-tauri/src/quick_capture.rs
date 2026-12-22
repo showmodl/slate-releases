@@ -2,24 +2,12 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::ShortcutState;
 
 const CAPTURE_LABEL: &str = "quick_capture";
 const FOCUS_GRACE_MS: u64 = 180;
 
 static LAST_CAPTURE_SHOWN_MS: AtomicU64 = AtomicU64::new(0);
-
-fn primary_shortcut() -> Shortcut {
-    Shortcut::new(Some(Modifiers::ALT), Code::Space)
-}
-
-fn fallback_shortcut() -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space)
-}
-
-pub fn is_quick_capture_shortcut(shortcut: &Shortcut) -> bool {
-    *shortcut == primary_shortcut() || *shortcut == fallback_shortcut()
-}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,13 +72,6 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
             }
         }
     });
-
-    if let Err(err) = app.global_shortcut().register(primary_shortcut()) {
-        eprintln!("Slate Quick Capture: Alt+Space unavailable ({err}), trying Ctrl+Shift+Space");
-        if let Err(fb_err) = app.global_shortcut().register(fallback_shortcut()) {
-            eprintln!("Slate Quick Capture: fallback Ctrl+Shift+Space failed ({fb_err})");
-        }
-    }
 
     Ok(())
 }

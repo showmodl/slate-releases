@@ -1444,13 +1444,24 @@ function playPomodoroChime(ctrl) {
 function bindGlobalPomodoroStart() {
   if (pomoStartBound) return;
   pomoStartBound = true;
-  window.addEventListener('slate:start-pomodoro', (e) => {
-    const spaceId = e.detail?.spaceId;
+  const triggerStart = (spaceId) => {
     if (!spaceId) return;
-    for (const ctrl of pomoControllers.values()) {
+    for (const [id, ctrl] of pomoControllers.entries()) {
+      if (ctrl.bodyEl && !ctrl.bodyEl.isConnected) {
+        cleanupWidgetResources(id);
+        continue;
+      }
       if (ctrl.spaceId === spaceId && typeof ctrl.startFocus === 'function') {
         ctrl.startFocus();
       }
+    }
+  };
+  window.addEventListener('slate:start-pomodoro', (e) => {
+    triggerStart(e.detail?.spaceId);
+  });
+  window.addEventListener('slate:pomodoro-control', (e) => {
+    if (e.detail?.action === 'start') {
+      triggerStart(e.detail?.spaceId);
     }
   });
 }
@@ -1466,6 +1477,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
 
   const ctrl = {
     spaceId: state?.spaceId || '',
+    bodyEl,
     intervalId: null,
     running: false,
     endTime: 0,

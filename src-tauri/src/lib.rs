@@ -1,4 +1,5 @@
 mod games;
+mod hotkeys;
 mod island;
 mod media_audio;
 mod notify_sound;
@@ -13,6 +14,7 @@ mod updater;
 mod web_clipper;
 mod web_panels;
 mod window_focus;
+mod window_layouts;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -139,16 +141,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    if event.state != tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        return;
-                    }
-                    if quick_capture::is_quick_capture_shortcut(shortcut) {
-                        quick_capture::handle_global_shortcut(app, event.state);
-                    } else if island::is_island_shortcut(shortcut) {
-                        island::toggle_island_shortcut(app);
-                    } else if settings::is_main_toggle_shortcut(shortcut) {
-                        settings::handle_main_toggle_shortcut(app);
-                    }
+                    hotkeys::handle_shortcut_event(app, shortcut, event.state);
                 })
                 .build(),
         )
@@ -168,7 +161,7 @@ pub fn run() {
             quick_capture::setup_quick_capture(app)?;
             island::setup_dynamic_island(app)?;
             system_app::setup_tray(app.handle())?;
-            settings::sync_main_toggle_shortcut(app.handle(), &initial_settings.toggle_hotkey);
+            let _ = hotkeys::init_hotkeys(app.handle(), &initial_settings);
 
             // Load persisted custom games filter immediately, then warm Steam & Epic scan in background.
             games::init_custom_games_filter_from_disk(app.handle());
@@ -273,6 +266,9 @@ pub fn run() {
             settings::unhide_audio_app,
             settings::list_monitors,
             settings::close_main_window,
+            hotkeys::update_hotkeys,
+            hotkeys::reset_hotkeys,
+            hotkeys::set_hotkeys_suspended,
             web_panels::upsert_web_panel,
             web_panels::set_web_panel_visible,
             web_panels::hide_all_web_panels,
@@ -334,12 +330,15 @@ pub fn run() {
             sessions::import_session_from_file,
             system_app::get_minimize_to_tray,
             system_app::set_minimize_to_tray,
+            system_app::hide_main_to_tray,
             system_app::pick_space_wallpaper,
             system_app::load_space_wallpaper,
             system_app::clear_space_wallpaper,
             system_app::inspect_shelf_path,
             system_app::open_shelf_item,
             window_focus::focus_or_launch_shelf_item,
+            window_layouts::capture_open_windows_layout,
+            window_layouts::apply_window_layout,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

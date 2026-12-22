@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 const ISLAND_LABEL: &str = "dynamic_island";
 const ISLAND_WIDTH_LOGICAL: f64 = 452.0;
@@ -80,18 +79,6 @@ fn default_notif_sound() -> String {
 
 fn pending_queue() -> &'static Mutex<Vec<IslandNotificationPayload>> {
     PENDING_NOTIFICATIONS.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn primary_shortcut() -> Shortcut {
-    Shortcut::new(Some(Modifiers::ALT), Code::KeyM)
-}
-
-fn fallback_shortcut() -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyM)
-}
-
-pub fn is_island_shortcut(shortcut: &Shortcut) -> bool {
-    *shortcut == primary_shortcut() || *shortcut == fallback_shortcut()
 }
 
 fn clamp_island_logical_width(target_w: f64, logical_monitor_w: f64) -> f64 {
@@ -453,13 +440,6 @@ pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::
     ISLAND_MEDIA_ACTIVE.store(false, Ordering::SeqCst);
     ISLAND_JS_READY.store(false, Ordering::SeqCst);
     crate::media_audio::set_island_visible_flag(false);
-
-    if let Err(err) = app.global_shortcut().register(primary_shortcut()) {
-        eprintln!("Slate Island: Alt+M unavailable ({err}), trying Ctrl+Shift+M");
-        if let Err(fb_err) = app.global_shortcut().register(fallback_shortcut()) {
-            eprintln!("Slate Island: fallback Ctrl+Shift+M failed ({fb_err})");
-        }
-    }
 
     Ok(())
 }

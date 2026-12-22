@@ -1,4 +1,5 @@
-import { t, onLanguageChange, getAllTranslations } from './i18n.js';
+import { t, onLanguageChange, getAllTranslations, localizeAudioDeviceName } from './i18n.js';
+import { loadWindowLayouts, applyWindowLayoutById } from './window-layouts.js';
 import {
   normalizeExtraWidgetData,
   renderShelfBody,
@@ -2870,34 +2871,82 @@ export function openSpaceRoutineSettings(spaceId) {
   return openRoutineModal(spaceId);
 }
 
+function normalizeMuteProcessName(raw) {
+  const cleaned = String(raw ?? '').trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!cleaned) return '';
+  const base = cleaned.split(/[\\/]/).pop() || cleaned;
+  return base.trim().toLowerCase().replace(/\.exe$/i, '').trim();
+}
+
+function normalizeMuteAppsList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    const key = normalizeMuteProcessName(item);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
+}
+
 function loadRoutineConfig(spaceId) {
-  const empty = { targets: [], closeOtherWebPanels: false, startPomodoro: false };
+  const empty = {
+    targets: [],
+    closeOtherWebPanels: false,
+    startPomodoro: false,
+    audioOutputId: '',
+    muteApps: [],
+    layoutId: '',
+    hideMainAfter: false
+  };
   try {
     const raw = localStorage.getItem(ROUTINE_PREFIX + spaceId);
     if (!raw) return empty;
     const parsed = JSON.parse(raw);
     const targets = Array.isArray(parsed?.targets)
       ? parsed.targets
-          .filter((t) => t && typeof t.path === 'string' && t.path.trim())
-          .map((t) => ({
-            id: typeof t.id === 'string' && t.id ? t.id : generateId(),
-            path: t.path.trim(),
-            name: String(t.name || t.path).trim() || t.path.trim()
+          .filter((item) => item && typeof item.path === 'string' && item.path.trim())
+          .map((item) => ({
+            id: typeof item.id === 'string' && item.id ? item.id : generateId(),
+            path: item.path.trim(),
+            name: String(item.name || item.path).trim() || item.path.trim()
           }))
       : [];
     return {
       targets,
       closeOtherWebPanels: Boolean(parsed?.closeOtherWebPanels),
-      startPomodoro: Boolean(parsed?.startPomodoro)
+      startPomodoro: Boolean(parsed?.startPomodoro),
+      audioOutputId: typeof parsed?.audioOutputId === 'string' ? parsed.audioOutputId.trim() : '',
+      muteApps: normalizeMuteAppsList(parsed?.muteApps),
+      layoutId: typeof parsed?.layoutId === 'string' ? parsed.layoutId.trim() : '',
+      hideMainAfter: Boolean(parsed?.hideMainAfter)
     };
   } catch {
     return empty;
   }
 }
 
+export function getSpaceRoutineSummary(spaceId) {
+  const cfg = loadRoutineConfig(spaceId);
+  const layouts = loadWindowLayouts();
+  const hasLayout = Boolean(cfg.layoutId && layouts.some((l) => l.id === cfg.layoutId));
+  let actionCount = 0;
+  if (cfg.targets.length > 0) actionCount += 1;
+  if (cfg.audioOutputId) actionCount += 1;
+  if (cfg.muteApps.length > 0) actionCount += 1;
+  if (hasLayout) actionCount += 1;
+  if (cfg.startPomodoro) actionCount += 1;
+  if (cfg.closeOtherWebPanels) actionCount += 1;
+  return { actionCount, hasLayout, cfg };
+}
+
 function saveRoutineConfig(spaceId, cfg) {
   try {
     localStorage.setItem(ROUTINE_PREFIX + spaceId, JSON.stringify(cfg));
+    window.dispatchEvent(new CustomEvent('slate:routine-changed', { detail: { spaceId } }));
   } catch (err) {
     console.warn('Slate: не удалось сохранить сценарий запуска:', err);
   }
@@ -3106,6 +3155,174 @@ function openRoutineModal(spaceId) {
     return label;
   };
 
+  const contextSec = document.createElement('div');
+  contextSec.className = 'routine-context-sec';
+  const contextTitle = document.createElement('div');
+  contextTitle.className = 'routine-context-title';
+  contextTitle.textContent = t('routines.contextSection');
+
+  // Audio output selector
+  const audioField = document.createElement('div');
+  audioField.className = 'routine-field';
+  const audioLbl = document.createElement('div');
+  audioLbl.className = 'routine-field-label';
+  audioLbl.textContent = t('routines.audioOutputLabel');
+  const audioSelect = document.createElement('select');
+  audioSelect.className = 'routine-select';
+  let loadedDevices = [];
+  const renderAudioOptions = () => {
+    const curVal = cfg.audioOutputId || '';
+    audioSelect.replaceChildren();
+    const keepOpt = document.createElement('option');
+    keepOpt.value = '';
+    keepOpt.textContent = t('routines.audioOutputKeep');
+    audioSelect.appendChild(keepOpt);
+    let foundCur = !curVal;
+    loadedDevices.forEach((dev) => {
+      if (!dev?.id) return;
+      const opt = document.createElement('option');
+      opt.value = dev.id;
+      opt.textContent = localizeAudioDeviceName(dev.name || dev.id);
+      if (dev.id === curVal) foundCur = true;
+      audioSelect.appendChild(opt);
+    });
+    if (curVal && !foundCur) {
+      const missingOpt = document.createElement('option');
+      missingOpt.value = curVal;
+      missingOpt.textContent = t('routines.audioOutputDisconnected');
+      audioSelect.appendChild(missingOpt);
+    }
+    audioSelect.value = curVal;
+  };
+  audioSelect.addEventListener('change', () => {
+    cfg.audioOutputId = audioSelect.value || '';
+    saveRoutineConfig(spaceId, cfg);
+  });
+  renderAudioOptions();
+  audioField.append(audioLbl, audioSelect);
+
+  // Mute apps chips + quick active sessions + manual input
+  const muteField = document.createElement('div');
+  muteField.className = 'routine-field';
+  const muteLbl = document.createElement('div');
+  muteLbl.className = 'routine-field-label';
+  muteLbl.textContent = t('routines.muteAppsLabel');
+  const muteChipsEl = document.createElement('div');
+  muteChipsEl.className = 'routine-mute-chips';
+  const muteQuickEl = document.createElement('div');
+  muteQuickEl.className = 'routine-quick-row';
+  let activeAudioSessions = [];
+
+  const renderMuteUi = () => {
+    muteChipsEl.replaceChildren();
+    cfg.muteApps.forEach((proc) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'routine-chip';
+      chip.textContent = `${proc} ×`;
+      chip.title = t('common.delete');
+      chip.addEventListener('click', () => {
+        cfg.muteApps = cfg.muteApps.filter((x) => x !== proc);
+        saveRoutineConfig(spaceId, cfg);
+        renderMuteUi();
+      });
+      muteChipsEl.appendChild(chip);
+    });
+
+    muteQuickEl.replaceChildren();
+    const chosenSet = new Set(cfg.muteApps);
+    const available = [];
+    const seenQuick = new Set();
+    for (const s of activeAudioSessions) {
+      if (s?.isRegisteredGame) continue;
+      const key = normalizeMuteProcessName(s?.processName);
+      if (!key || chosenSet.has(key) || seenQuick.has(key)) continue;
+      seenQuick.add(key);
+      available.push({ key, label: String(s.displayName || key).trim() || key });
+      if (available.length >= 8) break;
+    }
+    if (available.length > 0) {
+      const hint = document.createElement('span');
+      hint.className = 'routine-quick-hint';
+      hint.textContent = t('routines.muteActiveHint');
+      muteQuickEl.appendChild(hint);
+      available.forEach((item) => {
+        const qBtn = document.createElement('button');
+        qBtn.type = 'button';
+        qBtn.className = 'routine-quick-chip';
+        qBtn.textContent = `+ ${item.label}`;
+        qBtn.addEventListener('click', () => {
+          cfg.muteApps = normalizeMuteAppsList([...cfg.muteApps, item.key]);
+          saveRoutineConfig(spaceId, cfg);
+          renderMuteUi();
+        });
+        muteQuickEl.appendChild(qBtn);
+      });
+    }
+  };
+
+  const muteForm = document.createElement('form');
+  muteForm.className = 'routine-mute-form';
+  const muteInput = document.createElement('input');
+  muteInput.type = 'text';
+  muteInput.className = 'shelf-link-input';
+  muteInput.placeholder = t('routines.mutePlaceholder');
+  const muteAddBtn = document.createElement('button');
+  muteAddBtn.type = 'submit';
+  muteAddBtn.className = 'shelf-link-submit';
+  muteAddBtn.textContent = t('routines.muteAddBtn');
+  muteForm.append(muteInput, muteAddBtn);
+  muteForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const parts = muteInput.value.split(/[,;]+/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    muteInput.value = '';
+    cfg.muteApps = normalizeMuteAppsList([...cfg.muteApps, ...parts]);
+    saveRoutineConfig(spaceId, cfg);
+    renderMuteUi();
+  });
+  renderMuteUi();
+  muteField.append(muteLbl, muteChipsEl, muteQuickEl, muteForm);
+
+  // Window layout selector
+  const layoutField = document.createElement('div');
+  layoutField.className = 'routine-field';
+  const layoutLbl = document.createElement('div');
+  layoutLbl.className = 'routine-field-label';
+  layoutLbl.textContent = t('routines.windowLayoutLabel');
+  const layoutSelect = document.createElement('select');
+  layoutSelect.className = 'routine-select';
+  const renderLayoutOptions = () => {
+    const curVal = cfg.layoutId || '';
+    const presets = loadWindowLayouts();
+    layoutSelect.replaceChildren();
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = t('routines.layoutNone');
+    layoutSelect.appendChild(noneOpt);
+    let foundCur = !curVal;
+    presets.forEach((p) => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      if (p.id === curVal) foundCur = true;
+      layoutSelect.appendChild(opt);
+    });
+    if (curVal && !foundCur) {
+      const missOpt = document.createElement('option');
+      missOpt.value = curVal;
+      missOpt.textContent = t('routines.layoutMissing');
+      layoutSelect.appendChild(missOpt);
+    }
+    layoutSelect.value = curVal;
+  };
+  layoutSelect.addEventListener('change', () => {
+    cfg.layoutId = layoutSelect.value || '';
+    saveRoutineConfig(spaceId, cfg);
+  });
+  renderLayoutOptions();
+  layoutField.append(layoutLbl, layoutSelect);
+
   const optClose = makeCheck(
     cfg.closeOtherWebPanels,
     t('routines.unloadOtherWebPanels'),
@@ -3124,6 +3341,17 @@ function openRoutineModal(spaceId) {
     }
   );
 
+  const optHideMain = makeCheck(
+    cfg.hideMainAfter,
+    t('routines.hideMainAfterOpt'),
+    (val) => {
+      cfg.hideMainAfter = val;
+      saveRoutineConfig(spaceId, cfg);
+    }
+  );
+
+  contextSec.append(contextTitle, audioField, muteField, layoutField, optPomo, optHideMain);
+
   const footer = document.createElement('div');
   footer.className = 'routine-modal-footer';
   const doneBtn = document.createElement('button');
@@ -3132,9 +3360,25 @@ function openRoutineModal(spaceId) {
   doneBtn.textContent = t('routines.doneBtn');
   footer.appendChild(doneBtn);
 
-  modal.append(header, addBar, linkRow, listEl, optClose, optPomo, footer);
+  modal.append(header, addBar, linkRow, listEl, optClose, contextSec, footer);
   backdrop.appendChild(modal);
   document.body.appendChild(backdrop);
+
+  invoke('list_audio_outputs')
+    .then((devices) => {
+      if (!backdrop.isConnected || !Array.isArray(devices)) return;
+      loadedDevices = devices;
+      renderAudioOptions();
+    })
+    .catch(() => {});
+
+  invoke('get_audio_sessions')
+    .then((mixer) => {
+      if (!backdrop.isConnected || !Array.isArray(mixer?.sessions)) return;
+      activeAudioSessions = mixer.sessions;
+      renderMuteUi();
+    })
+    .catch(() => {});
 
   onLanguageChange(() => {
     if (!backdrop.isConnected) return false;
@@ -3143,10 +3387,21 @@ function openRoutineModal(spaceId) {
     addFolderBtn.textContent = t('routines.addFolder');
     linkInput.placeholder = t('routines.linkPlaceholder');
     linkBtn.textContent = t('routines.addBtn');
+    contextTitle.textContent = t('routines.contextSection');
+    audioLbl.textContent = t('routines.audioOutputLabel');
+    renderAudioOptions();
+    muteLbl.textContent = t('routines.muteAppsLabel');
+    muteInput.placeholder = t('routines.mutePlaceholder');
+    muteAddBtn.textContent = t('routines.muteAddBtn');
+    renderMuteUi();
+    layoutLbl.textContent = t('routines.windowLayoutLabel');
+    renderLayoutOptions();
     const closeSpan = optClose.querySelector('span');
     if (closeSpan) closeSpan.textContent = t('routines.unloadOtherWebPanels');
     const pomoSpan = optPomo.querySelector('span');
     if (pomoSpan) pomoSpan.textContent = t('routines.startPomodoroOpt');
+    const hideSpan = optHideMain.querySelector('span');
+    if (hideSpan) hideSpan.textContent = t('routines.hideMainAfterOpt');
     doneBtn.textContent = t('routines.doneBtn');
     renderTargets();
     return true;
@@ -3186,41 +3441,129 @@ function openRoutineModal(spaceId) {
 }
 
 async function executeSpaceRoutine(spaceId, runBtn) {
-  const cfg = loadRoutineConfig(spaceId);
-  if (cfg.targets.length === 0 && !cfg.closeOtherWebPanels && !cfg.startPomodoro) {
+  const { cfg, hasLayout, actionCount } = getSpaceRoutineSummary(spaceId);
+  if (actionCount === 0) {
     openRoutineModal(spaceId);
     return;
   }
 
   const invoke = window.__TAURI__?.core?.invoke;
-  if (cfg.targets.length > 0 && typeof invoke === 'function') {
+  const canInvoke = typeof invoke === 'function';
+  let executedSteps = 0;
+
+  // 1) Audio output
+  if (cfg.audioOutputId && canInvoke) {
     try {
-      await invoke('run_workspace_routine', { targets: cfg.targets.map((t) => t.path) });
+      await invoke('set_audio_output', { deviceId: cfg.audioOutputId });
+      executedSteps += 1;
+    } catch (err) {
+      console.warn('Slate routine audio output failed:', err);
+    }
+  }
+
+  // 2) Mute selected apps
+  if (cfg.muteApps.length > 0 && canInvoke) {
+    let mutedAny = false;
+    for (const processName of cfg.muteApps) {
+      try {
+        await invoke('set_app_session_mute', { processName, muted: true });
+        mutedAny = true;
+      } catch (err) {
+        console.warn('Slate routine mute failed:', processName, err);
+      }
+    }
+    if (mutedAny) executedSteps += 1;
+  }
+
+  // 3) Apps & links
+  if (cfg.targets.length > 0 && canInvoke) {
+    try {
+      await invoke('run_workspace_routine', { targets: cfg.targets.map((item) => item.path) });
+      executedSteps += 1;
     } catch (err) {
       console.warn('Slate: ошибка запуска сценария:', err);
     }
   }
 
   if (cfg.closeOtherWebPanels) {
-    const state = spaces.get(spaceId);
-    const keepIds = state
-      ? state.widgets
-          .filter((w) => w.type === 'ai' || w.type === 'webclip')
-          .map((w) => getWebPanelId(w.id))
-      : [];
-    keepIds.push('ai-drawer-gemini', 'ai-drawer-chatgpt', 'ai-drawer-claude');
-    const keepSet = new Set(keepIds);
-    for (const id of Array.from(createdPanels)) {
-      if (!keepSet.has(id)) {
-        createdPanels.delete(id);
-        panelCache.delete(id);
+    try {
+      const state = spaces.get(spaceId);
+      const keepIds = state
+        ? state.widgets
+            .filter((w) => w.type === 'ai' || w.type === 'webclip')
+            .map((w) => getWebPanelId(w.id))
+        : [];
+      keepIds.push('ai-drawer-gemini', 'ai-drawer-chatgpt', 'ai-drawer-claude');
+      const keepSet = new Set(keepIds);
+      for (const id of Array.from(createdPanels)) {
+        if (!keepSet.has(id)) {
+          createdPanels.delete(id);
+          panelCache.delete(id);
+        }
       }
+      queuePanelInvoke('close_web_panels_except', { keepIds });
+      executedSteps += 1;
+    } catch (err) {
+      console.warn('Slate routine close panels failed:', err);
     }
-    queuePanelInvoke('close_web_panels_except', { keepIds });
   }
 
+  // 4) Pomodoro auto-start
   if (cfg.startPomodoro) {
-    window.dispatchEvent(new CustomEvent('slate:start-pomodoro', { detail: { spaceId } }));
+    try {
+      window.dispatchEvent(
+        new CustomEvent('slate:pomodoro-control', { detail: { spaceId, action: 'start' } })
+      );
+      executedSteps += 1;
+    } catch (err) {
+      console.warn('Slate routine pomodoro failed:', err);
+    }
+  }
+
+  // 5) Window Layout (passes hideMainAfter so Z-order raises before hiding Slate)
+  let hidViaLayout = false;
+  if (hasLayout && canInvoke) {
+    try {
+      if (cfg.targets.length > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+      }
+      const rep = await applyWindowLayoutById(cfg.layoutId, {
+        hideMainAfter: Boolean(cfg.hideMainAfter),
+        invoke
+      });
+      if (rep) {
+        executedSteps += 1;
+        hidViaLayout = Boolean(cfg.hideMainAfter) && (Number(rep.placed) > 0 || Number(rep.launched) > 0);
+      }
+    } catch (err) {
+      console.warn('Slate routine layout failed:', err);
+    }
+  }
+
+  // 6) Hide Slate to tray without layout (never quits app even if close_to_tray is false)
+  if (cfg.hideMainAfter && !hidViaLayout && canInvoke) {
+    try {
+      await invoke('hide_main_to_tray');
+    } catch (err) {
+      console.warn('Slate routine hide_main_to_tray failed:', err);
+    }
+  }
+
+  // 7) Passive Dynamic Island notification
+  if (canInvoke) {
+    invoke('push_island_notification', {
+      payload: {
+        id: `routine-${Date.now()}`,
+        kind: 'info',
+        title: t('routines.toastTitle'),
+        subtitle: t('routines.toastSubtitle', { count: Math.max(1, executedSteps) }),
+        urgency: 'calm',
+        durationMs: 3200,
+        sound: 'normal',
+        interactive: false,
+        actions: []
+      }
+    }).catch(() => {});
   }
 
   if (runBtn) {

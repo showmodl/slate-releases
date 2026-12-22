@@ -1,0 +1,1069 @@
+//! Window Layouts for Slate v1.7.0: captures and restores user window positions
+//! across monitors with DWM extended-frame shadow compensation and multi-DPI settling.
+//! Uses only public Win32/DWM APIs on explicit user action (no hooks or injections).
+
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use windows::core::{Interface, VARIANT};
+use windows::Win32::Foundation::{
+    CloseHandle, BOOL, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, RECT,
+};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+    MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::{IShellWindows, IWebBrowserApp, ShellWindows};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, EnumWindows, GetClassNameW, GetWindow, GetWindowLongPtrW,
+    GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SetForegroundWindow,
+    SetWindowPlacement, SetWindowPos, ShowWindow, ASFW_ANY, GWL_EXSTYLE, GW_OWNER, HWND_NOTOPMOST,
+    HWND_TOP, HWND_TOPMOST, MONITORINFOF_PRIMARY, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS,
+    WPF_RESTORETOMAXIMIZED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+};
+
+use crate::window_focus::{
+    file_url_to_path, launch_new_instance, norm, resolve_exe_target_path, wide_buf_to_string,
+    StaComGuard,
+};
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RectI32 {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl From<RECT> for RectI32 {
+    fn from(r: RECT) -> Self {
+        Self {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowLayoutSlot {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    pub exe_path: String,
+    #[serde(default)]
+    pub is_folder: bool,
+    #[serde(default)]
+    pub monitor_id: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    #[serde(default)]
+    pub maximized: bool,
+    #[serde(default = "default_true")]
+    pub launch_if_missing: bool,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowLayoutPreset {
+    pub id: String,
+    pub name: String,
+    pub slots: Vec<WindowLayoutSlot>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyLayoutReport {
+    pub placed: usize,
+    pub launched: usize,
+    pub skipped_admin: usize,
+    pub missing: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkMonitor {
+    pub hmonitor: isize,
+    pub device_id: String,
+    pub rc_work: RectI32,
+    pub is_primary: bool,
+}
+
+struct ProcessHandleGuard(HANDLE);
+
+impl Drop for ProcessHandleGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+pub fn rel_rect_from_work_area(visible: RectI32, rc_work: RectI32) -> (f64, f64, f64, f64) {
+    let work_w = (rc_work.right - rc_work.left).max(1) as f64;
+    let work_h = (rc_work.bottom - rc_work.top).max(1) as f64;
+
+    let raw_w = (visible.right - visible.left).max(1) as f64 / work_w;
+    let raw_h = (visible.bottom - visible.top).max(1) as f64 / work_h;
+    let w = raw_w.clamp(0.05, 1.0);
+    let h = raw_h.clamp(0.05, 1.0);
+
+    let raw_x = (visible.left - rc_work.left) as f64 / work_w;
+    let raw_y = (visible.top - rc_work.top) as f64 / work_h;
+    let x = raw_x.clamp(0.0, (1.0 - w).max(0.0));
+    let y = raw_y.clamp(0.0, (1.0 - h).max(0.0));
+
+    (round4(x), round4(y), round4(w), round4(h))
+}
+
+pub fn target_window_rect_with_dwm_insets(
+    rel: (f64, f64, f64, f64),
+    rc_work: RectI32,
+    win_rect: RectI32,
+    ext_rect: RectI32,
+) -> (i32, i32, i32, i32) {
+    let work_w = (rc_work.right - rc_work.left).max(1) as f64;
+    let work_h = (rc_work.bottom - rc_work.top).max(1) as f64;
+
+    let w_rel = rel.2.clamp(0.05, 1.0);
+    let h_rel = rel.3.clamp(0.05, 1.0);
+    let x_rel = rel.0.clamp(0.0, (1.0 - w_rel).max(0.0));
+    let y_rel = rel.1.clamp(0.0, (1.0 - h_rel).max(0.0));
+
+    // Round edges independently so adjacent splits (e.g. 0.5/0.5 or 0.7/0.3) meet with 0px gap.
+    let vis_left = rc_work.left + (x_rel * work_w).round() as i32;
+    let vis_top = rc_work.top + (y_rel * work_h).round() as i32;
+    let vis_right = rc_work.left + ((x_rel + w_rel) * work_w).round() as i32;
+    let vis_bottom = rc_work.top + ((y_rel + h_rel) * work_h).round() as i32;
+
+    let inset_left = (ext_rect.left - win_rect.left).clamp(-64, 64);
+    let inset_top = (ext_rect.top - win_rect.top).clamp(-64, 64);
+    let inset_right = (win_rect.right - ext_rect.right).clamp(-64, 64);
+    let inset_bottom = (win_rect.bottom - ext_rect.bottom).clamp(-64, 64);
+
+    let final_left = vis_left - inset_left;
+    let final_top = vis_top - inset_top;
+    let final_right = vis_right + inset_right;
+    let final_bottom = vis_bottom + inset_bottom;
+
+    let final_w = (final_right - final_left).max(120);
+    let final_h = (final_bottom - final_top).max(80);
+    (final_left, final_top, final_w, final_h)
+}
+
+pub fn resolve_work_monitor<'a>(
+    monitors: &'a [WorkMonitor],
+    monitor_id: Option<&str>,
+) -> Option<&'a WorkMonitor> {
+    if let Some(want) = monitor_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(found) = monitors
+            .iter()
+            .find(|m| m.device_id.eq_ignore_ascii_case(want))
+        {
+            return Some(found);
+        }
+    }
+    monitors.iter().find(|m| m.is_primary).or_else(|| monitors.first())
+}
+
+fn query_monitor_info(hmon: HMONITOR) -> Option<WorkMonitor> {
+    let mut info_ex = MONITORINFOEXW::default();
+    info_ex.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let ok = unsafe {
+        GetMonitorInfoW(
+            hmon,
+            (&mut info_ex as *mut MONITORINFOEXW).cast::<MONITORINFO>(),
+        )
+        .as_bool()
+    };
+    if !ok {
+        return None;
+    }
+    let device_id = wide_buf_to_string(&info_ex.szDevice);
+    let is_primary = (info_ex.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    Some(WorkMonitor {
+        hmonitor: hmon.0 as isize,
+        device_id,
+        rc_work: info_ex.monitorInfo.rcWork.into(),
+        is_primary,
+    })
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe extern "system" fn mon_enum_cb(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let out = &mut *(lparam.0 as *mut Vec<WorkMonitor>);
+    if let Some(m) = query_monitor_info(hmon) {
+        out.push(m);
+    }
+    BOOL(1)
+}
+
+fn collect_work_monitors() -> Vec<WorkMonitor> {
+    let mut out: Vec<WorkMonitor> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(mon_enum_cb),
+            LPARAM(&mut out as *mut Vec<WorkMonitor> as isize),
+        );
+    }
+    out
+}
+
+fn collect_explorer_folders() -> HashMap<isize, String> {
+    let mut map = HashMap::new();
+    let _com = StaComGuard::new();
+    unsafe {
+        let Ok(shell): Result<IShellWindows, _> =
+            CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)
+        else {
+            return map;
+        };
+        let Ok(count) = shell.Count() else {
+            return map;
+        };
+        for i in 0..count {
+            let Ok(disp) = shell.Item(&VARIANT::from(i)) else {
+                continue;
+            };
+            let Ok(app) = disp.cast::<IWebBrowserApp>() else {
+                continue;
+            };
+            let Ok(url) = app.LocationURL() else {
+                continue;
+            };
+            let Some(path) = file_url_to_path(&url.to_string()) else {
+                continue;
+            };
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(h) = app.HWND() {
+                map.insert(h.0 as isize, trimmed.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn get_window_class(hwnd: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+}
+
+fn get_window_title(hwnd: HWND) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return String::new();
+    }
+    let mut buf = vec![0u16; len as usize + 1];
+    let read = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if read <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..read as usize]).trim().to_string()
+    }
+}
+
+fn is_window_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    let res = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast::<c_void>(),
+            size_of::<u32>() as u32,
+        )
+    };
+    res.is_ok() && cloaked != 0
+}
+
+fn get_window_rects(hwnd: HWND) -> Option<(RectI32, RectI32)> {
+    let mut win_r = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut win_r) }.is_err() {
+        return None;
+    }
+    let mut ext_r = RECT::default();
+    let ext_ok = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut ext_r as *mut RECT).cast::<c_void>(),
+            size_of::<RECT>() as u32,
+        )
+        .is_ok()
+    };
+    let win_rect = RectI32::from(win_r);
+    let ext_rect = if ext_ok { RectI32::from(ext_r) } else { win_rect };
+    Some((win_rect, ext_rect))
+}
+
+fn get_process_exe_path(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()? };
+    let _guard = ProcessHandleGuard(handle);
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok()
+    };
+    if !ok || len == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+fn is_ignored_window_class(class: &str) -> bool {
+    matches!(
+        class,
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+    )
+}
+
+fn is_ignored_host_exe(exe_path: &str) -> bool {
+    let base = Path::new(exe_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "textinputhost.exe"
+            | "searchhost.exe"
+            | "shellexperiencehost.exe"
+            | "startmenuexperiencehost.exe"
+            | "lockapp.exe"
+    )
+}
+
+fn readable_app_name(exe_path: &str, title: &str, is_folder: bool) -> String {
+    if is_folder {
+        let name = Path::new(exe_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty());
+        return name.unwrap_or(if title.is_empty() { exe_path } else { title }).to_string();
+    }
+    let stem = Path::new(exe_path)
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty());
+    if !title.is_empty() {
+        title.to_string()
+    } else {
+        stem.unwrap_or(exe_path).to_string()
+    }
+}
+
+#[derive(Clone, Debug)]
+struct EnumeratedWindow {
+    hwnd: HWND,
+    title: String,
+    exe_path: String,
+    is_folder: bool,
+}
+
+struct EnumWinCtx {
+    own_pid: u32,
+    include_minimized: bool,
+    explorer_folders: HashMap<isize, String>,
+    items: Vec<EnumeratedWindow>,
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam.0 as *mut EnumWinCtx);
+    if !IsWindowVisible(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let iconic = IsIconic(hwnd).as_bool();
+    if !ctx.include_minimized && iconic {
+        return BOOL(1);
+    }
+    if GetWindow(hwnd, GW_OWNER)
+        .map(|h| !h.0.is_null())
+        .unwrap_or(false)
+    {
+        return BOOL(1);
+    }
+    let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex_style & WS_EX_TOOLWINDOW.0 as isize) != 0 {
+        return BOOL(1);
+    }
+    // Windows 11 may DWM-cloak minimized shell/UWP windows; never drop iconic candidates during apply.
+    if !iconic && is_window_cloaked(hwnd) {
+        return BOOL(1);
+    }
+    let class = get_window_class(hwnd);
+    if is_ignored_window_class(&class) {
+        return BOOL(1);
+    }
+    let title = get_window_title(hwnd);
+    if title.is_empty() {
+        return BOOL(1);
+    }
+    let mut pid = 0u32;
+    let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 || pid == ctx.own_pid {
+        return BOOL(1);
+    }
+    let Some(exe_path) = get_process_exe_path(pid) else {
+        return BOOL(1);
+    };
+    if is_ignored_host_exe(&exe_path) {
+        return BOOL(1);
+    }
+
+    let is_explorer = Path::new(&exe_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"));
+
+    if is_explorer {
+        if let Some(folder_path) = ctx.explorer_folders.get(&(hwnd.0 as isize)) {
+            ctx.items.push(EnumeratedWindow {
+                hwnd,
+                title: readable_app_name(folder_path, &title, true),
+                exe_path: folder_path.clone(),
+                is_folder: true,
+            });
+        }
+        return BOOL(1);
+    }
+
+    ctx.items.push(EnumeratedWindow {
+        hwnd,
+        title: readable_app_name(&exe_path, &title, false),
+        exe_path,
+        is_folder: false,
+    });
+    BOOL(1)
+}
+
+fn enumerate_candidate_windows(include_minimized: bool) -> Vec<EnumeratedWindow> {
+    let mut ctx = EnumWinCtx {
+        own_pid: unsafe { GetCurrentProcessId() },
+        include_minimized,
+        explorer_folders: collect_explorer_folders(),
+        items: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_windows_cb),
+            LPARAM(&mut ctx as *mut EnumWinCtx as isize),
+        );
+    }
+    if include_minimized {
+        let seen: HashSet<isize> = ctx.items.iter().map(|w| w.hwnd.0 as isize).collect();
+        for (hwnd_raw, folder_path) in &ctx.explorer_folders {
+            if seen.contains(hwnd_raw) {
+                continue;
+            }
+            let hwnd = HWND(*hwnd_raw as *mut c_void);
+            if unsafe { IsWindow(hwnd).as_bool() } {
+                let title = get_window_title(hwnd);
+                ctx.items.push(EnumeratedWindow {
+                    hwnd,
+                    title: readable_app_name(folder_path, &title, true),
+                    exe_path: folder_path.clone(),
+                    is_folder: true,
+                });
+            }
+        }
+    }
+    ctx.items
+}
+
+fn find_matching_hwnd(
+    candidates: &[EnumeratedWindow],
+    used: &HashSet<isize>,
+    slot: &WindowLayoutSlot,
+) -> Option<HWND> {
+    let want_raw = if slot.is_folder {
+        slot.exe_path.clone()
+    } else {
+        resolve_exe_target_path(&slot.exe_path)
+    };
+    let want = norm(&want_raw);
+    if want.is_empty() {
+        return None;
+    }
+
+    // Prefer exact path match (folder or exe) excluding windows already placed by earlier slots.
+    candidates
+        .iter()
+        .find(|w| {
+            !used.contains(&(w.hwnd.0 as isize))
+                && w.is_folder == slot.is_folder
+                && norm(&w.exe_path) == want
+        })
+        .map(|w| w.hwnd)
+}
+
+fn launch_slot_target(slot: &WindowLayoutSlot) -> Result<(), String> {
+    let trimmed = slot.exe_path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty path".to_string());
+    }
+    launch_new_instance(trimmed).or_else(|_| crate::system_app::launch_with_shell_execute(trimmed))
+}
+
+pub fn should_maximize_slot(slot: &WindowLayoutSlot) -> bool {
+    slot.maximized && slot.w >= 0.98 && slot.h >= 0.98
+}
+
+fn desired_visible_rect(rel: (f64, f64, f64, f64), rc_work: RectI32) -> RectI32 {
+    let work_w = (rc_work.right - rc_work.left).max(1) as f64;
+    let work_h = (rc_work.bottom - rc_work.top).max(1) as f64;
+
+    let w_rel = rel.2.clamp(0.05, 1.0);
+    let h_rel = rel.3.clamp(0.05, 1.0);
+    let x_rel = rel.0.clamp(0.0, (1.0 - w_rel).max(0.0));
+    let y_rel = rel.1.clamp(0.0, (1.0 - h_rel).max(0.0));
+
+    RectI32 {
+        left: rc_work.left + (x_rel * work_w).round() as i32,
+        top: rc_work.top + (y_rel * work_h).round() as i32,
+        right: rc_work.left + ((x_rel + w_rel) * work_w).round() as i32,
+        bottom: rc_work.top + ((y_rel + h_rel) * work_h).round() as i32,
+    }
+}
+
+fn is_valid_normal_window_rect(hwnd: HWND, win_r: RectI32) -> bool {
+    if unsafe { IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() } {
+        return false;
+    }
+    win_r.left > -10_000
+        && win_r.top > -10_000
+        && (win_r.right - win_r.left) > 0
+        && (win_r.bottom - win_r.top) > 0
+}
+
+fn clear_restore_to_maximized_flag(flags: u32) -> u32 {
+    flags & !WPF_RESTORETOMAXIMIZED.0
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn restore_window_for_layout(hwnd: HWND, should_maximize: bool) {
+    let was_iconic = IsIconic(hwnd).as_bool();
+    let was_zoomed = IsZoomed(hwnd).as_bool();
+    if !was_iconic && !was_zoomed {
+        return;
+    }
+
+    if !should_maximize {
+        let mut wp = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        if GetWindowPlacement(hwnd, &mut wp).is_ok() {
+            wp.flags = WINDOWPLACEMENT_FLAGS(clear_restore_to_maximized_flag(wp.flags.0));
+            wp.showCmd = SW_SHOWNORMAL.0 as u32;
+            let _ = SetWindowPlacement(hwnd, &wp);
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        std::thread::sleep(Duration::from_millis(if was_iconic { 80 } else { 60 }));
+
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    } else {
+        if was_iconic {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        if IsZoomed(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+}
+
+fn position_hwnd_on_monitor(
+    hwnd: HWND,
+    slot: &WindowLayoutSlot,
+    target_mon: &WorkMonitor,
+) -> Result<(), bool> {
+    let should_maximize = should_maximize_slot(slot);
+    let rel = (slot.x, slot.y, slot.w, slot.h);
+    let zero_r = RectI32 {
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 100,
+    };
+
+    unsafe {
+        restore_window_for_layout(hwnd, should_maximize);
+
+        let Some((win_r, ext_r)) = get_window_rects(hwnd) else {
+            return Err(false);
+        };
+        let mon_before = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+
+        let (pass1_win, pass1_ext) = if is_valid_normal_window_rect(hwnd, win_r) {
+            (win_r, ext_r)
+        } else {
+            (zero_r, zero_r)
+        };
+        let (tx, ty, tw, th) =
+            target_window_rect_with_dwm_insets(rel, target_mon.rc_work, pass1_win, pass1_ext);
+
+        if let Err(err) = SetWindowPos(hwnd, HWND_TOP, tx, ty, tw, th, SWP_NOACTIVATE) {
+            let denied = err.code() == ERROR_ACCESS_DENIED.to_hresult();
+            return Err(denied);
+        }
+
+        // Wait for per-monitor DPI scaling and Chromium/Electron frame layout to settle.
+        std::thread::sleep(Duration::from_millis(50));
+
+        if !should_maximize {
+            if IsZoomed(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            let mon_after = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mon_changed = (mon_before.0 as isize) != (mon_after.0 as isize)
+                || (mon_after.0 as isize) != target_mon.hmonitor;
+
+            if let Some((fresh_win, fresh_ext)) = get_window_rects(hwnd) {
+                let desired = desired_visible_rect(rel, target_mon.rc_work);
+                let max_err = (fresh_ext.left - desired.left)
+                    .abs()
+                    .max((fresh_ext.top - desired.top).abs())
+                    .max((fresh_ext.right - desired.right).abs())
+                    .max((fresh_ext.bottom - desired.bottom).abs());
+
+                if mon_changed || max_err > 3 {
+                    let (p2_win, p2_ext) = if is_valid_normal_window_rect(hwnd, fresh_win) {
+                        (fresh_win, fresh_ext)
+                    } else {
+                        (zero_r, zero_r)
+                    };
+                    let (fx, fy, fw, fh) =
+                        target_window_rect_with_dwm_insets(rel, target_mon.rc_work, p2_win, p2_ext);
+
+                    if let Err(err) = SetWindowPos(hwnd, HWND_TOP, fx, fy, fw, fh, SWP_NOACTIVATE) {
+                        let denied = err.code() == ERROR_ACCESS_DENIED.to_hresult();
+                        return Err(denied);
+                    }
+                }
+            }
+        } else {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+        }
+        Ok(())
+    }
+}
+
+fn bring_layout_windows_to_front(placed_hwnds: &[HWND]) {
+    if placed_hwnds.is_empty() {
+        return;
+    }
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        for &hwnd in placed_hwnds {
+            let was_topmost = (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            if !was_topmost {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            } else {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+        if let Some(&last_hwnd) = placed_hwnds.last() {
+            let _ = SetForegroundWindow(last_hwnd);
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn capture_open_windows_layout() -> Result<Vec<WindowLayoutSlot>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let windows = enumerate_candidate_windows(false);
+        let mut slots = Vec::with_capacity(windows.len());
+
+        for (idx, item) in windows.into_iter().enumerate() {
+            let Some((_win_rect, ext_rect)) = get_window_rects(item.hwnd) else {
+                continue;
+            };
+            let hmon = unsafe { MonitorFromWindow(item.hwnd, MONITOR_DEFAULTTONEAREST) };
+            let Some(mon) = query_monitor_info(hmon) else {
+                continue;
+            };
+            let (x, y, w, h) = rel_rect_from_work_area(ext_rect, mon.rc_work);
+            let maximized = unsafe { IsZoomed(item.hwnd).as_bool() };
+
+            slots.push(WindowLayoutSlot {
+                id: format!("slot-{}-{}", idx + 1, (item.hwnd.0 as isize).unsigned_abs()),
+                title: item.title,
+                exe_path: item.exe_path,
+                is_folder: item.is_folder,
+                monitor_id: (!mon.device_id.is_empty()).then_some(mon.device_id),
+                x,
+                y,
+                w,
+                h,
+                maximized,
+                launch_if_missing: true,
+            });
+        }
+
+        Ok(slots)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn apply_window_layout(
+    app: tauri::AppHandle,
+    slots: Vec<WindowLayoutSlot>,
+    hide_main_after: Option<bool>,
+) -> Result<ApplyLayoutReport, String> {
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        let monitors = collect_work_monitors();
+        if monitors.is_empty() {
+            return ApplyLayoutReport {
+                missing: slots.len(),
+                ..ApplyLayoutReport::default()
+            };
+        }
+
+        let mut report = ApplyLayoutReport::default();
+        let mut used_hwnds: HashSet<isize> = HashSet::new();
+        let mut placed_hwnds: Vec<HWND> = Vec::new();
+        let mut candidates = enumerate_candidate_windows(true);
+
+        for slot in &slots {
+            let Some(target_mon) = resolve_work_monitor(&monitors, slot.monitor_id.as_deref())
+            else {
+                report.missing += 1;
+                continue;
+            };
+
+            let mut was_launched = false;
+            let mut target_hwnd = find_matching_hwnd(&candidates, &used_hwnds, slot);
+
+            if target_hwnd.is_none() && slot.launch_if_missing {
+                if launch_slot_target(slot).is_ok() {
+                    let deadline = Instant::now() + Duration::from_millis(2500);
+                    while Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(120));
+                        candidates = enumerate_candidate_windows(true);
+                        if let Some(found) = find_matching_hwnd(&candidates, &used_hwnds, slot) {
+                            target_hwnd = Some(found);
+                            was_launched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            let Some(hwnd) = target_hwnd else {
+                report.missing += 1;
+                continue;
+            };
+
+            used_hwnds.insert(hwnd.0 as isize);
+            match position_hwnd_on_monitor(hwnd, slot, target_mon) {
+                Ok(()) => {
+                    placed_hwnds.push(hwnd);
+                    if was_launched {
+                        report.launched += 1;
+                    } else {
+                        report.placed += 1;
+                    }
+                }
+                Err(true) => {
+                    report.skipped_admin += 1;
+                }
+                Err(false) => {
+                    report.missing += 1;
+                }
+            }
+        }
+
+        // Raise the entire layout group ABOVE background apps BEFORE hiding Slate.
+        if !placed_hwnds.is_empty() {
+            bring_layout_windows_to_front(&placed_hwnds);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+
+        report
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if hide_main_after.unwrap_or(false) && (report.placed > 0 || report.launched > 0) {
+        crate::system_app::hide_main_window_to_tray(&app);
+    }
+
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        rel_rect_from_work_area, resolve_work_monitor, target_window_rect_with_dwm_insets, RectI32,
+        WorkMonitor,
+    };
+
+    #[test]
+    fn converts_pixels_to_clamped_work_area_fractions() {
+        let work = RectI32 {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let left_half = RectI32 {
+            left: 0,
+            top: 0,
+            right: 960,
+            bottom: 1032,
+        };
+        let (x, y, w, h) = rel_rect_from_work_area(left_half, work);
+        assert_eq!((x, y, w, h), (0.0, 0.0, 0.5, 1.0));
+
+        // Out-of-bounds window is clamped cleanly to 0.0..=1.0.
+        let overflow = RectI32 {
+            left: -200,
+            top: -50,
+            right: 2500,
+            bottom: 1200,
+        };
+        assert_eq!(rel_rect_from_work_area(overflow, work), (0.0, 0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn compensates_dwm_extended_frame_insets_without_gaps() {
+        let work = RectI32 {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        // Typical Windows 11 window with 7px invisible left/right/bottom drop shadow.
+        let win_rect = RectI32 {
+            left: 93,
+            top: 100,
+            right: 907,
+            bottom: 707,
+        };
+        let ext_rect = RectI32 {
+            left: 100,
+            top: 100,
+            right: 900,
+            bottom: 700,
+        };
+
+        let left = target_window_rect_with_dwm_insets((0.0, 0.0, 0.5, 1.0), work, win_rect, ext_rect);
+        let right = target_window_rect_with_dwm_insets((0.5, 0.0, 0.5, 1.0), work, win_rect, ext_rect);
+
+        assert_eq!(left, (-7, 0, 974, 1039));
+        assert_eq!(right, (953, 0, 974, 1039));
+        // Visible inner edge of left (left.0 + 7 + left.2 - 14) meets visible edge of right (right.0 + 7).
+        assert_eq!((left.0 + 7) + (left.2 - 14), right.0 + 7);
+    }
+
+    #[test]
+    fn handles_negative_coordinates_on_left_and_upper_monitors() {
+        let left_mon = RectI32 {
+            left: -1920,
+            top: -120,
+            right: 0,
+            bottom: 912,
+        };
+        let win = RectI32 {
+            left: -1927,
+            top: -120,
+            right: -953,
+            bottom: 919,
+        };
+        let ext = RectI32 {
+            left: -1920,
+            top: -120,
+            right: -960,
+            bottom: 912,
+        };
+        let rel = rel_rect_from_work_area(ext, left_mon);
+        assert_eq!(rel, (0.0, 0.0, 0.5, 1.0));
+
+        let placed = target_window_rect_with_dwm_insets(rel, left_mon, win, ext);
+        assert_eq!(placed, (-1927, -120, 974, 1039));
+    }
+
+    #[test]
+    fn resolves_saved_monitor_or_falls_back_to_primary() {
+        let monitors = vec![
+            WorkMonitor {
+                hmonitor: 1,
+                device_id: r"\\.\DISPLAY2".to_string(),
+                rc_work: RectI32 {
+                    left: -1920,
+                    top: 0,
+                    right: 0,
+                    bottom: 1080,
+                },
+                is_primary: false,
+            },
+            WorkMonitor {
+                hmonitor: 2,
+                device_id: r"\\.\DISPLAY1".to_string(),
+                rc_work: RectI32 {
+                    left: 0,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1032,
+                },
+                is_primary: true,
+            },
+        ];
+
+        assert_eq!(
+            resolve_work_monitor(&monitors, Some(r"\\.\display2"))
+                .unwrap()
+                .hmonitor,
+            1
+        );
+        // Disconnected monitor falls back gracefully to primary.
+        assert_eq!(
+            resolve_work_monitor(&monitors, Some(r"\\.\DISPLAY9"))
+                .unwrap()
+                .hmonitor,
+            2
+        );
+        assert_eq!(resolve_work_monitor(&monitors, None).unwrap().hmonitor, 2);
+    }
+
+    #[test]
+    fn should_maximize_requires_near_full_work_area() {
+        let base = super::WindowLayoutSlot {
+            id: "s1".to_string(),
+            title: "Opera".to_string(),
+            exe_path: r"C:\opera.exe".to_string(),
+            is_folder: false,
+            monitor_id: None,
+            x: 0.0,
+            y: 0.0,
+            w: 0.5,
+            h: 1.0,
+            maximized: true,
+            launch_if_missing: true,
+        };
+        assert!(!super::should_maximize_slot(&base));
+
+        let full = super::WindowLayoutSlot {
+            w: 1.0,
+            h: 1.0,
+            maximized: true,
+            ..base.clone()
+        };
+        assert!(super::should_maximize_slot(&full));
+
+        let non_max_full = super::WindowLayoutSlot {
+            w: 1.0,
+            h: 1.0,
+            maximized: false,
+            ..base
+        };
+        assert!(!super::should_maximize_slot(&non_max_full));
+    }
+
+    #[test]
+    fn clears_restore_to_maximized_placement_flag() {
+        use windows::Win32::UI::WindowsAndMessaging::WPF_RESTORETOMAXIMIZED;
+        assert_eq!(
+            super::clear_restore_to_maximized_flag(WPF_RESTORETOMAXIMIZED.0 | 0x0001),
+            0x0001
+        );
+        assert_eq!(
+            super::clear_restore_to_maximized_flag(WPF_RESTORETOMAXIMIZED.0),
+            0
+        );
+    }
+}

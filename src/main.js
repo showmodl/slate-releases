@@ -12,6 +12,7 @@ import {
 import {
   initWindowLayouts,
   openWindowLayoutsModal,
+  applyWindowLayoutById,
   WINDOW_LAYOUTS_KEY,
   HIDE_AFTER_LAYOUT_KEY,
 } from './window-layouts.js';
@@ -4546,6 +4547,25 @@ document.addEventListener('DOMContentLoaded', () => {
   // audio blacklist sync, and cross-window events continue working in tray.
   window.__TAURI__?.event?.listen?.('slate://main-sleep', () => setMainSleeping(true));
   window.__TAURI__?.event?.listen?.('slate://main-wake', () => setMainSleeping(false));
+  window.__TAURI__?.event?.listen?.('slate://palette-action', async (ev) => {
+    const actionType = ev?.payload?.type;
+    const actionId = ev?.payload?.id;
+    if (!actionType) return;
+    if (actionType === 'run-routine' && actionId) {
+      triggerSpaceRoutine(actionId);
+      return;
+    }
+    if (actionType === 'apply-layout' && actionId) {
+      await applyWindowLayoutById(actionId, { invoke: tauriInvoke });
+      return;
+    }
+    if (isMainSleeping) setMainSleeping(false);
+    if (actionType === 'toggle-ai') {
+      document.getElementById('btn-ai-drawer')?.click();
+    } else if (actionType === 'open-settings') {
+      openSettingsModal();
+    }
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {

@@ -3,6 +3,7 @@ mod clipboard;
 mod games;
 mod hotkeys;
 mod island;
+mod launcher;
 mod media_audio;
 mod mic_mute;
 mod note_media;
@@ -156,6 +157,7 @@ pub fn run() {
         .manage(system_app::AppTrayState::default())
         .manage(power_timer::PowerTimerState::default())
         .manage(clipboard::ClipboardState::default())
+        .manage(launcher::LauncherState::default())
         .setup(|app| {
             let initial_settings = settings::load_settings_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
@@ -370,6 +372,8 @@ pub fn run() {
             note_media::delete_note_image,
             note_media::pick_note_image_file,
             note_media::cleanup_orphaned_note_media,
+            launcher::get_installed_apps,
+            launcher::launch_installed_app,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

@@ -6,6 +6,39 @@ import {
   getBaseSpaceName,
 } from './i18n.js';
 import { createClipboardTabView } from './clipboard-history.js';
+import { createCommandPaletteView } from './command-palette.js';
+
+const DEFAULT_TAB_ORDER = ['palette', 'note', 'clipboard'];
+const TAB_ORDER_KEY = 'slate_capture_tab_order';
+
+function loadTabOrder() {
+  try {
+    const raw = localStorage.getItem(TAB_ORDER_KEY);
+    if (!raw) return [...DEFAULT_TAB_ORDER];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_TAB_ORDER];
+    const order = [];
+    for (const item of parsed) {
+      if (typeof item === 'string' && DEFAULT_TAB_ORDER.includes(item) && !order.includes(item)) {
+        order.push(item);
+      }
+    }
+    for (const fallback of DEFAULT_TAB_ORDER) {
+      if (!order.includes(fallback)) order.push(fallback);
+    }
+    return order;
+  } catch {
+    return [...DEFAULT_TAB_ORDER];
+  }
+}
+
+function saveTabOrder(order) {
+  try {
+    localStorage.setItem(TAB_ORDER_KEY, JSON.stringify(order));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const CAPTURE_PREFS_KEY = 'slate_capture_prefs';
@@ -43,10 +76,18 @@ function syncAccentFromStorage() {
 
 document.addEventListener('DOMContentLoaded', () => {
   const shell = document.querySelector('.capture-shell');
+  const tabsContainer = document.querySelector('.qp-tabs');
+  const tabPaletteBtn = document.getElementById('qp-tab-palette');
   const tabNoteBtn = document.getElementById('qp-tab-note');
   const tabClipBtn = document.getElementById('qp-tab-clipboard');
+  const tabButtons = {
+    palette: tabPaletteBtn,
+    note: tabNoteBtn,
+    clipboard: tabClipBtn,
+  };
   const clipCountBadge = document.getElementById('qp-clip-count');
   const closeBtn = document.getElementById('qp-close-btn');
+  const panelPalette = document.getElementById('qp-panel-palette');
   const panelNote = document.getElementById('qp-panel-note');
   const panelClip = document.getElementById('qp-panel-clipboard');
   const typeBtns = Array.from(document.querySelectorAll('.capture-type-btn'));
@@ -54,13 +95,31 @@ document.addEventListener('DOMContentLoaded', () => {
   const input = document.getElementById('capture-input');
   const saveBtn = document.getElementById('capture-save-btn');
 
+  let tabOrder = loadTabOrder();
   let currentType = 'note';
-  let activeTab = 'note';
+  let activeTab = tabOrder[0];
+  let suppressNextTabClick = false;
+  let suppressClickTimer = null;
+
+  const applyTabOrderDom = () => {
+    if (!tabsContainer) return;
+    for (const key of tabOrder) {
+      const btn = tabButtons[key];
+      if (btn) tabsContainer.appendChild(btn);
+    }
+  };
+  applyTabOrderDom();
 
   const invoke = (cmd, args = {}) => {
     const fn = window.__TAURI__?.core?.invoke;
     return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve();
   };
+  const emit = (event, payload) => {
+    const fn = window.__TAURI__?.event?.emit;
+    return typeof fn === 'function' ? fn(event, payload) : Promise.resolve();
+  };
+  const hidePanel = (restoreFocus = true) =>
+    invoke('hide_quick_capture', { restoreFocus });
 
   const loadPrefs = () => {
     try {
@@ -154,11 +213,18 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   };
 
+  const paletteView = createCommandPaletteView({
+    container: panelPalette,
+    invoke,
+    emit,
+    onClose: (restoreFocus) => hidePanel(restoreFocus),
+  });
+
   const clipView = createClipboardTabView({
     container: panelClip,
     invoke,
     onCopyDone: () => {
-      invoke('hide_quick_capture', { restoreFocus: true });
+      hidePanel(true);
     },
     onSendToNote: (text) => {
       input.value = String(text || '').trim();
@@ -173,23 +239,35 @@ document.addEventListener('DOMContentLoaded', () => {
     onCountChange: updateClipCount,
   });
 
+  const normalizeTab = (raw) => {
+    if (raw === 'palette' || raw === 'note' || raw === 'clipboard') return raw;
+    return tabOrder[0];
+  };
+
   const switchTab = (nextTab, { notifyRust = true, focus = true } = {}) => {
-    activeTab = nextTab === 'clipboard' ? 'clipboard' : 'note';
+    activeTab = normalizeTab(nextTab);
+    const isPal = activeTab === 'palette';
+    const isNote = activeTab === 'note';
     const isClip = activeTab === 'clipboard';
 
-    tabNoteBtn?.classList.toggle('is-active', !isClip);
-    tabNoteBtn?.setAttribute('aria-selected', !isClip ? 'true' : 'false');
+    tabPaletteBtn?.classList.toggle('is-active', isPal);
+    tabPaletteBtn?.setAttribute('aria-selected', isPal ? 'true' : 'false');
+    tabNoteBtn?.classList.toggle('is-active', isNote);
+    tabNoteBtn?.setAttribute('aria-selected', isNote ? 'true' : 'false');
     tabClipBtn?.classList.toggle('is-active', isClip);
     tabClipBtn?.setAttribute('aria-selected', isClip ? 'true' : 'false');
 
-    if (panelNote) panelNote.hidden = isClip;
+    if (panelPalette) panelPalette.hidden = !isPal;
+    if (panelNote) panelNote.hidden = !isNote;
     if (panelClip) panelClip.hidden = !isClip;
 
     if (notifyRust) {
       invoke('set_quick_capture_mode', { tab: activeTab }).catch(() => {});
     }
 
-    if (isClip) {
+    if (isPal) {
+      paletteView.prepareOpen();
+    } else if (isClip) {
       clipView.refresh();
       if (focus) clipView.focusSearch();
     } else if (focus) {
@@ -197,7 +275,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  const prepareForOpen = (tab = 'note', clearNoteText = false, replayAnim = false) => {
+  const prepareForOpen = (
+    tab = tabOrder[0],
+    clearNoteText = false,
+    replayAnim = false,
+    notifyRust = false,
+  ) => {
+    const resolved = normalizeTab(tab);
     document.body.classList.remove('slate-sleeping');
     syncAccentFromStorage();
     const prefs = loadPrefs();
@@ -210,8 +294,8 @@ document.addEventListener('DOMContentLoaded', () => {
       void shell.offsetWidth;
       shell.classList.add('is-entering');
     }
-    switchTab(tab, { notifyRust: false, focus: true });
-    if (tab !== 'clipboard') {
+    switchTab(resolved, { notifyRust, focus: true });
+    if (resolved !== 'clipboard') {
       clipView.refresh();
     }
   };
@@ -228,6 +312,7 @@ document.addEventListener('DOMContentLoaded', () => {
     applyTranslations(document);
     document.title = t('capture.title');
     populateSpaces();
+    paletteView.refreshLanguage();
     clipView.refreshLanguage();
   });
 
@@ -242,10 +327,79 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   closeBtn?.addEventListener('click', () => {
-    invoke('hide_quick_capture', { restoreFocus: true });
+    hidePanel(true);
   });
-  tabNoteBtn?.addEventListener('click', () => switchTab('note'));
-  tabClipBtn?.addEventListener('click', () => switchTab('clipboard'));
+
+  const bindTabButton = (tabKey, btn) => {
+    if (!btn) return;
+    btn.addEventListener('click', (e) => {
+      if (suppressNextTabClick) {
+        suppressNextTabClick = false;
+        e.preventDefault();
+        return;
+      }
+      switchTab(tabKey);
+    });
+
+    btn.addEventListener('pointerdown', (downEvent) => {
+      if (downEvent.button !== 0) return;
+      const startX = downEvent.clientX;
+      let dragging = false;
+
+      const onMove = (moveEvent) => {
+        if (!dragging) {
+          if (Math.abs(moveEvent.clientX - startX) <= 6) return;
+          dragging = true;
+          btn.classList.add('is-dragging');
+          document.body.classList.add('is-tab-reordering');
+        }
+        const curIdx = tabOrder.indexOf(tabKey);
+        if (curIdx < 0) return;
+        if (curIdx > 0) {
+          const leftBtn = tabButtons[tabOrder[curIdx - 1]];
+          const rect = leftBtn?.getBoundingClientRect();
+          if (rect && moveEvent.clientX < rect.left + rect.width / 2) {
+            [tabOrder[curIdx - 1], tabOrder[curIdx]] = [tabOrder[curIdx], tabOrder[curIdx - 1]];
+            applyTabOrderDom();
+            return;
+          }
+        }
+        if (curIdx < tabOrder.length - 1) {
+          const rightBtn = tabButtons[tabOrder[curIdx + 1]];
+          const rect = rightBtn?.getBoundingClientRect();
+          if (rect && moveEvent.clientX > rect.left + rect.width / 2) {
+            [tabOrder[curIdx], tabOrder[curIdx + 1]] = [tabOrder[curIdx + 1], tabOrder[curIdx]];
+            applyTabOrderDom();
+          }
+        }
+      };
+
+      const finishDrag = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', finishDrag);
+        window.removeEventListener('pointercancel', finishDrag);
+        btn.classList.remove('is-dragging');
+        document.body.classList.remove('is-tab-reordering');
+        if (dragging) {
+          saveTabOrder(tabOrder);
+          suppressNextTabClick = true;
+          if (suppressClickTimer !== null) clearTimeout(suppressClickTimer);
+          suppressClickTimer = setTimeout(() => {
+            suppressNextTabClick = false;
+            suppressClickTimer = null;
+          }, 120);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', finishDrag);
+      window.addEventListener('pointercancel', finishDrag);
+    });
+  };
+
+  bindTabButton('palette', tabPaletteBtn);
+  bindTabButton('note', tabNoteBtn);
+  bindTabButton('clipboard', tabClipBtn);
   saveBtn?.addEventListener('click', submitNote);
 
   for (const btn of typeBtns) {
@@ -273,25 +427,38 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      invoke('hide_quick_capture', { restoreFocus: true });
+      if (activeTab === 'palette' && paletteView.handleEscape()) {
+        return;
+      }
+      hidePanel(true);
       return;
     }
     if (e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();
-      switchTab(activeTab === 'note' ? 'clipboard' : 'note');
+      const idx = tabOrder.indexOf(activeTab);
+      const dir = e.shiftKey ? -1 : 1;
+      const next = tabOrder[(idx + dir + tabOrder.length) % tabOrder.length];
+      switchTab(next);
       return;
     }
     if (e.altKey && (e.code === 'Digit1' || e.key === '1')) {
       e.preventDefault();
-      switchTab('note');
+      switchTab(tabOrder[0]);
       return;
     }
     if (e.altKey && (e.code === 'Digit2' || e.key === '2')) {
       e.preventDefault();
-      switchTab('clipboard');
+      switchTab(tabOrder[1]);
       return;
     }
-    if (activeTab === 'clipboard') {
+    if (e.altKey && (e.code === 'Digit3' || e.key === '3')) {
+      e.preventDefault();
+      switchTab(tabOrder[2]);
+      return;
+    }
+    if (activeTab === 'palette') {
+      paletteView.handleKeyDown(e);
+    } else if (activeTab === 'clipboard') {
       clipView.handleKeyDown(e);
     }
   });
@@ -299,11 +466,15 @@ document.addEventListener('DOMContentLoaded', () => {
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen === 'function') {
     listen('slate:capture-open', (ev) => {
-      const requestedTab = ev?.payload?.tab === 'clipboard' ? 'clipboard' : 'note';
-      prepareForOpen(requestedTab, requestedTab === 'note', true);
+      const rawTab = ev?.payload?.tab;
+      const isExplicitSecondary = rawTab === 'clipboard' || rawTab === 'note';
+      const targetTab = isExplicitSecondary ? rawTab : tabOrder[0];
+      const needsRustResize = targetTab !== (rawTab || 'palette');
+      prepareForOpen(targetTab, targetTab === 'note', true, needsRustResize);
     });
     listen('slate://clipboard-updated', () => {
       clipView.refresh();
     });
   }
+  switchTab(tabOrder[0], { notifyRust: tabOrder[0] !== 'palette', focus: true });
 });

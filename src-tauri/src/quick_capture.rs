@@ -6,6 +6,8 @@ use tauri_plugin_global_shortcut::ShortcutState;
 
 const CAPTURE_LABEL: &str = "quick_capture";
 const FOCUS_GRACE_MS: u64 = 220;
+const PALETTE_WIDTH_LOGICAL: f64 = 560.0;
+const PALETTE_HEIGHT_LOGICAL: f64 = 432.0;
 const NOTE_WIDTH_LOGICAL: f64 = 540.0;
 const NOTE_HEIGHT_LOGICAL: f64 = 196.0;
 const CLIPBOARD_WIDTH_LOGICAL: f64 = 560.0;
@@ -37,16 +39,17 @@ fn now_ms() -> u64 {
 
 fn normalize_tab(raw: Option<&str>) -> &'static str {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("note") => "note",
         Some("clipboard") => "clipboard",
-        _ => "note",
+        _ => "palette",
     }
 }
 
 fn tab_size(tab: &str) -> (f64, f64) {
-    if tab == "clipboard" {
-        (CLIPBOARD_WIDTH_LOGICAL, CLIPBOARD_HEIGHT_LOGICAL)
-    } else {
-        (NOTE_WIDTH_LOGICAL, NOTE_HEIGHT_LOGICAL)
+    match tab {
+        "clipboard" => (CLIPBOARD_WIDTH_LOGICAL, CLIPBOARD_HEIGHT_LOGICAL),
+        "note" => (NOTE_WIDTH_LOGICAL, NOTE_HEIGHT_LOGICAL),
+        _ => (PALETTE_WIDTH_LOGICAL, PALETTE_HEIGHT_LOGICAL),
     }
 }
 
@@ -173,7 +176,7 @@ pub fn handle_global_shortcut(app: &tauri::AppHandle, state: ShortcutState) {
         return;
     }
 
-    let _ = open_quick_panel_internal(app, Some("note"));
+    let _ = open_quick_panel_internal(app, Some("palette"));
 }
 
 pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -183,7 +186,7 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
         tauri::WebviewUrl::App("capture.html".into()),
     )
     .title("Slate — Quick Panel")
-    .inner_size(NOTE_WIDTH_LOGICAL, NOTE_HEIGHT_LOGICAL)
+    .inner_size(PALETTE_WIDTH_LOGICAL, PALETTE_HEIGHT_LOGICAL)
     .decorations(false)
     .transparent(true)
     .resizable(false)

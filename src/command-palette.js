@@ -1,0 +1,1322 @@
+import { getLang, t, getBaseSpaceName } from './i18n.js';
+import { loadWindowLayouts, applyWindowLayoutById } from './window-layouts.js';
+import { evaluatePaletteQuery, refreshCurrencyRatesIfNeeded } from './palette-calc.js';
+import {
+  getSnippets,
+  saveSnippet,
+  deleteSnippet,
+  expandSnippetContent,
+} from './palette-snippets.js';
+
+export const PALETTE_USAGE_KEY = 'slate_palette_usage';
+export const PALETTE_PINNED_KEY = 'slate_palette_pinned';
+const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
+const ROUTINE_PREFIX = 'slate_routine_';
+const MAX_USAGE_ENTRIES = 100;
+const MAX_PINNED_COMMANDS = 24;
+const EMPTY_MAX_ITEMS = 11;
+const SEARCH_MAX_ITEMS = 30;
+
+// ASCII QWERTY <-> RU/UK mapping using Unicode escapes so source stays Cyrillic-free.
+const EN_TO_RU_ENTRIES = [
+  ['`', '\u0451'],
+  ['q', '\u0439'], ['w', '\u0446'], ['e', '\u0443'], ['r', '\u043a'], ['t', '\u0435'],
+  ['y', '\u043d'], ['u', '\u0433'], ['i', '\u0448'], ['o', '\u0449'], ['p', '\u0437'],
+  ['[', '\u0445'], [']', '\u044a'],
+  ['a', '\u0444'], ['s', '\u044b'], ['d', '\u0432'], ['f', '\u0430'], ['g', '\u043f'],
+  ['h', '\u0440'], ['j', '\u043e'], ['k', '\u043b'], ['l', '\u0434'], [';', '\u0436'],
+  ["'", '\u044d'],
+  ['z', '\u044f'], ['x', '\u0447'], ['c', '\u0441'], ['v', '\u043c'], ['b', '\u0438'],
+  ['n', '\u0442'], ['m', '\u044c'], [',', '\u0431'], ['.', '\u044e'], ['/', '.'],
+];
+
+const EN_TO_UK_OVERRIDES = [
+  ['`', "'"],
+  ['s', '\u0456'],
+  [']', '\u0457'],
+  ["'", '\u0454'],
+  ['\\', '\u0491'],
+];
+
+const EN_TO_RU = new Map();
+const EN_TO_UK = new Map();
+const CYR_TO_EN = new Map();
+
+for (const [en, ru] of EN_TO_RU_ENTRIES) {
+  EN_TO_RU.set(en, ru);
+  EN_TO_UK.set(en, ru);
+  if (ru !== '.' && !CYR_TO_EN.has(ru)) CYR_TO_EN.set(ru, en);
+}
+for (const [en, uk] of EN_TO_UK_OVERRIDES) {
+  EN_TO_UK.set(en, uk);
+  if (uk !== "'" && !CYR_TO_EN.has(uk)) CYR_TO_EN.set(uk, en);
+}
+
+const HAS_CYR_RE = /[\u0400-\u04FF]/;
+const HAS_LAT_RE = /[a-z]/i;
+
+function mapChars(input, table) {
+  let out = '';
+  for (const ch of String(input || '')) {
+    const lower = ch.toLowerCase();
+    const mapped = table.get(lower);
+    if (mapped !== undefined) {
+      out += ch !== lower ? mapped.toUpperCase() : mapped;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function flipKeyboardLayout(str) {
+  const raw = String(str || '');
+  if (!raw) return '';
+  if (HAS_CYR_RE.test(raw)) return mapChars(raw, CYR_TO_EN);
+  return mapChars(raw, EN_TO_RU);
+}
+
+function getFlippedVariants(str) {
+  const raw = String(str || '');
+  if (!raw) return [];
+  const variants = new Set();
+  if (HAS_CYR_RE.test(raw)) {
+    const en = mapChars(raw, CYR_TO_EN);
+    if (en && en !== raw) variants.add(en);
+  }
+  if (HAS_LAT_RE.test(raw)) {
+    const ru = mapChars(raw, EN_TO_RU);
+    const uk = mapChars(raw, EN_TO_UK);
+    if (ru && ru !== raw) variants.add(ru);
+    if (uk && uk !== raw) variants.add(uk);
+  }
+  return Array.from(variants);
+}
+
+export function getPinnedCommandIds() {
+  try {
+    const raw = localStorage.getItem(PALETTE_PINNED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const entry of parsed) {
+      if (typeof entry !== 'string') continue;
+      const clean = entry.trim();
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+      if (out.length >= MAX_PINNED_COMMANDS) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function isCommandPinned(id) {
+  const clean = String(id || '').trim();
+  return Boolean(clean && getPinnedCommandIds().includes(clean));
+}
+
+export function togglePinCommand(id) {
+  const clean = String(id || '').trim();
+  if (!clean) return false;
+  const list = getPinnedCommandIds();
+  const idx = list.indexOf(clean);
+  let nextPinned;
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    nextPinned = false;
+  } else {
+    list.push(clean);
+    if (list.length > MAX_PINNED_COMMANDS) {
+      list.splice(0, list.length - MAX_PINNED_COMMANDS);
+    }
+    nextPinned = true;
+  }
+  try {
+    localStorage.setItem(PALETTE_PINNED_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+  return nextPinned;
+}
+
+export function loadPaletteUsage() {
+  try {
+    const raw = localStorage.getItem(PALETTE_USAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordPaletteUsage(commandId) {
+  if (!commandId) return;
+  try {
+    const map = loadPaletteUsage();
+    const prev = map[commandId];
+    map[commandId] = {
+      count: (Number(prev?.count) || 0) + 1,
+      lastUsed: Date.now(),
+    };
+    const entries = Object.entries(map);
+    if (entries.length > MAX_USAGE_ENTRIES) {
+      entries.sort((a, b) => (Number(b[1]?.lastUsed) || 0) - (Number(a[1]?.lastUsed) || 0));
+      const trimmed = Object.fromEntries(entries.slice(0, MAX_USAGE_ENTRIES));
+      localStorage.setItem(PALETTE_USAGE_KEY, JSON.stringify(trimmed));
+      return;
+    }
+    localStorage.setItem(PALETTE_USAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function frecencyScore(entry) {
+  if (!entry) return 0;
+  const count = Number(entry.count) || 0;
+  if (count <= 0) return 0;
+  const ageHours = Math.max(0, (Date.now() - (Number(entry.lastUsed) || 0)) / 3600000);
+  const recencyBonus = ageHours < 1 ? 18 : ageHours < 24 ? 10 : ageHours < 168 ? 4 : 0;
+  return Math.min(80, Math.round(Math.log2(count + 1) * 22) + recencyBonus);
+}
+
+function scoreSingleQuery(titleLower, extraLower, q) {
+  if (!q) return 0;
+  if (titleLower === q) return 1000;
+  if (titleLower.startsWith(q)) return 850 - Math.min(40, titleLower.length - q.length);
+
+  const words = titleLower.split(/[\s\-_.:/()]+/).filter(Boolean);
+  if (words.some((w) => w.startsWith(q))) return 720;
+
+  if (q.length >= 2 && words.length >= q.length) {
+    const initials = words.map((w) => w[0]).join('');
+    if (initials.startsWith(q)) return 680;
+  }
+
+  const subIdx = titleLower.indexOf(q);
+  if (subIdx >= 0) return 560 - Math.min(40, subIdx);
+
+  if (extraLower && extraLower.includes(q)) return 400;
+
+  // Ordered fuzzy subsequence on title
+  let qi = 0;
+  let streak = 0;
+  let maxStreak = 0;
+  let gaps = 0;
+  let lastMatch = -1;
+  for (let i = 0; i < titleLower.length && qi < q.length; i += 1) {
+    if (titleLower[i] === q[qi]) {
+      if (lastMatch === i - 1) {
+        streak += 1;
+      } else {
+        streak = 1;
+        if (lastMatch >= 0) gaps += i - lastMatch - 1;
+      }
+      if (streak > maxStreak) maxStreak = streak;
+      lastMatch = i;
+      qi += 1;
+    }
+  }
+  if (qi === q.length) {
+    return Math.max(220, 260 + maxStreak * 20 - Math.min(40, gaps * 2));
+  }
+  return 0;
+}
+
+const DEFAULT_PINNED_IDS = [
+  'slate:open-main',
+  'slate:toggle-ai',
+  'slate:toggle-mic',
+  'slate:toggle-island',
+  'slate:open-settings',
+  'power:sleep-30m',
+  'slate:refresh-apps',
+];
+
+export function searchCommands(items, rawQuery, usageMap = {}, pinnedIds = null) {
+  const list = Array.isArray(items) ? items : [];
+  const query = String(rawQuery || '').trim().toLowerCase();
+  const pinnedList = Array.isArray(pinnedIds) ? pinnedIds : getPinnedCommandIds();
+  const pinnedSet = new Set(pinnedList);
+
+  if (!query) {
+    const byId = new Map(list.map((item) => [item.id, item]));
+    const picked = [];
+    const seen = new Set();
+    const pushItem = (item, limit = EMPTY_MAX_ITEMS) => {
+      if (!item || seen.has(item.id) || picked.length >= limit) return;
+      seen.add(item.id);
+      picked.push(item);
+    };
+
+    // 1) Active power timer cancel always surfaces first when running.
+    const cancelItem = byId.get('power:cancel');
+    if (cancelItem) pushItem(cancelItem, Number.POSITIVE_INFINITY);
+
+    // 2) All user-pinned commands in exact pin order (silently skipping missing IDs).
+    for (const id of pinnedList) {
+      pushItem(byId.get(id), Number.POSITIVE_INFINITY);
+    }
+
+    // Keep compact ~11 rows, or all pinned items plus a couple quick fallbacks if many are pinned.
+    const emptyCap = Math.max(EMPTY_MAX_ITEMS, picked.length);
+
+    // 3) Up to 4 most frequently used unpinned commands.
+    const usedItems = list
+      .filter(
+        (item) =>
+          item.id !== 'power:cancel' &&
+          !seen.has(item.id) &&
+          (Number(usageMap?.[item.id]?.count) || 0) > 0,
+      )
+      .sort((a, b) => frecencyScore(usageMap[b.id]) - frecencyScore(usageMap[a.id]))
+      .slice(0, 4);
+    for (const item of usedItems) pushItem(item, emptyCap);
+
+    // 4) Up to 2 routines / layouts.
+    const quickContexts = list.filter(
+      (it) => !seen.has(it.id) && (it.category === 'routine' || it.category === 'layout'),
+    );
+    for (const item of quickContexts.slice(0, 2)) pushItem(item, emptyCap);
+
+    // 5) Core Slate actions.
+    for (const id of DEFAULT_PINNED_IDS) {
+      pushItem(byId.get(id), emptyCap);
+    }
+    return picked;
+  }
+
+  const flipped = getFlippedVariants(query).map((v) => v.toLowerCase());
+  const scored = [];
+  const catOrder = { snippet: 0, power: 1, routine: 2, layout: 3, slate: 4, app: 5 };
+
+  const scoreTrigger = (triggerLower, q) => {
+    if (!triggerLower || !q) return 0;
+    if (triggerLower === q) return 1150;
+    if (triggerLower.startsWith(q)) return 960;
+    return 0;
+  };
+
+  for (const item of list) {
+    const titleLower = String(item.title || '').toLowerCase();
+    const triggerLower = String(item.trigger || '').toLowerCase();
+    const extraLower = `${item.subtitle || ''} ${item.keywords || ''}`.toLowerCase();
+
+    let best = Math.max(
+      scoreTrigger(triggerLower, query),
+      scoreSingleQuery(titleLower, extraLower, query),
+    );
+    for (const alt of flipped) {
+      const altScore = Math.max(
+        scoreTrigger(triggerLower, alt),
+        scoreSingleQuery(titleLower, extraLower, alt),
+      );
+      if (altScore > 0) {
+        const adjusted = altScore - 15;
+        if (adjusted > best) best = adjusted;
+      }
+    }
+
+    if (best > 0) {
+      const freq = frecencyScore(usageMap?.[item.id]);
+      const pinBonus = pinnedSet.has(item.id) ? 120 : 0;
+      scored.push({
+        item,
+        score: best + freq + pinBonus,
+        catRank: catOrder[item.category] ?? 9,
+      });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (a.catRank !== b.catRank) return a.catRank - b.catRank;
+    return String(a.item.title).localeCompare(String(b.item.title));
+  });
+
+  return scored.slice(0, SEARCH_MAX_ITEMS).map((s) => s.item);
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ICON_PATHS = {
+  search: ['<circle cx="11" cy="11" r="7"/>', '<path d="m20 20-3.5-3.5"/>'],
+  routine: ['<polygon points="6 4 20 12 6 20 6 4"/>'],
+  layout: [
+    '<rect x="3" y="3" width="18" height="18" rx="2.5"/>',
+    '<path d="M12 3v18"/>',
+    '<path d="M12 12h9"/>',
+  ],
+  power: ['<path d="M12 2v10"/>', '<path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'],
+  powerCancel: ['<circle cx="12" cy="12" r="9"/>', '<path d="m15 9-6 6"/>', '<path d="m9 9 6 6"/>'],
+  slate: [
+    '<rect x="3" y="3" width="7" height="18" rx="1.5"/>',
+    '<rect x="14" y="3" width="7" height="7" rx="1.5"/>',
+    '<rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  ],
+  ai: [
+    '<path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z"/>',
+  ],
+  mic: [
+    '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>',
+    '<path d="M19 10v2a7 7 0 0 1-14 0v-2"/>',
+    '<line x1="12" y1="19" x2="12" y2="22"/>',
+  ],
+  island: ['<rect x="3" y="8" width="18" height="8" rx="4"/>', '<circle cx="8" cy="12" r="1.2"/>'],
+  settings: [
+    '<circle cx="12" cy="12" r="3"/>',
+    '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
+  ],
+  refresh: [
+    '<path d="M21 12a9 9 0 1 1-2.64-6.36"/>',
+    '<path d="M21 3v6h-6"/>',
+  ],
+  app: [
+    '<rect x="4" y="4" width="6" height="6" rx="1.2"/>',
+    '<rect x="14" y="4" width="6" height="6" rx="1.2"/>',
+    '<rect x="4" y="14" width="6" height="6" rx="1.2"/>',
+    '<rect x="14" y="14" width="6" height="6" rx="1.2"/>',
+  ],
+  pin: [
+    '<path d="M12 17v5"/>',
+    '<path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  ],
+  pinFilled: [
+    '<path d="M12 17v5"/>',
+    '<path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" fill="currentColor" fill-opacity="0.28"/>',
+  ],
+  snippet: [
+    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>',
+    '<polyline points="14 2 14 8 20 8"/>',
+    '<line x1="9" y1="13" x2="15" y2="13"/>',
+    '<line x1="9" y1="17" x2="13" y2="17"/>',
+  ],
+  copy: [
+    '<rect x="9" y="9" width="13" height="13" rx="2"/>',
+    '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  ],
+  back: ['<path d="M19 12H5"/>', '<path d="m12 19-7-7 7-7"/>'],
+  plus: ['<path d="M12 5v14"/>', '<path d="M5 12h14"/>'],
+  edit: [
+    '<path d="M12 20h9"/>',
+    '<path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  ],
+  close: ['<path d="M18 6 6 18"/>', '<path d="m6 6 12 12"/>'],
+};
+
+function makeIcon(name, size = 15) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = (ICON_PATHS[name] || ICON_PATHS.app).join('');
+  return svg;
+}
+
+function formatRemaining(secs) {
+  const totalMins = Math.max(1, Math.ceil((Number(secs) || 0) / 60));
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  if (h > 0) return t('palette.timeHoursMins', { h, m });
+  return t('palette.timeMins', { m });
+}
+
+function loadAvailableSpaces() {
+  const custom = [];
+  try {
+    const raw = localStorage.getItem(CUSTOM_SPACES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const s of parsed) {
+          if (s && typeof s.id === 'string' && typeof s.name === 'string' && s.id && s.name) {
+            custom.push({ id: s.id, name: s.name });
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [
+    { id: 'study', name: getBaseSpaceName('study') },
+    { id: 'work', name: getBaseSpaceName('work') },
+    ...custom,
+  ];
+}
+
+function countRoutineActions(cfg, layoutIds) {
+  if (!cfg || typeof cfg !== 'object') return 0;
+  let count = 0;
+  if (Array.isArray(cfg.targets) && cfg.targets.length > 0) count += 1;
+  if (typeof cfg.audioOutputId === 'string' && cfg.audioOutputId.trim()) count += 1;
+  if (Array.isArray(cfg.muteApps) && cfg.muteApps.length > 0) count += 1;
+  if (cfg.layoutId && layoutIds.has(cfg.layoutId)) count += 1;
+  if (cfg.startPomodoro) count += 1;
+  if (cfg.closeOtherWebPanels) count += 1;
+  return count;
+}
+
+function categoryLabel(cat) {
+  switch (cat) {
+    case 'snippet': return t('palette.catSnippet');
+    case 'routine': return t('palette.catRoutine');
+    case 'layout': return t('palette.catLayout');
+    case 'power': return t('palette.catPower');
+    case 'slate': return t('palette.catSlate');
+    default: return t('palette.catApp');
+  }
+}
+
+function calcKindLabel(kind) {
+  if (kind === 'unit') return t('palette.calc.kindUnit');
+  if (kind === 'currency') return t('palette.calc.kindCurrency');
+  return t('palette.calc.kindMath');
+}
+
+async function copyTextToClipboard(text) {
+  const value = String(text ?? '');
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // fallback to execCommand below
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createCommandPaletteView({ container, invoke, emit, onClose }) {
+  const searchViewEl = document.createElement('div');
+  searchViewEl.className = 'pal-search-view';
+
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'pal-search-bar';
+  const searchIcon = makeIcon('search', 16);
+  searchIcon.classList.add('pal-search-icon');
+
+  const searchInput = document.createElement('input');
+  searchInput.type = 'text';
+  searchInput.className = 'pal-search-input';
+  searchInput.autocomplete = 'off';
+  searchInput.spellcheck = false;
+  searchInput.setAttribute('role', 'combobox');
+  searchInput.setAttribute('aria-expanded', 'true');
+  searchInput.setAttribute('aria-autocomplete', 'list');
+
+  const statusEl = document.createElement('span');
+  statusEl.className = 'pal-inline-status';
+  statusEl.setAttribute('aria-live', 'polite');
+
+  searchWrap.append(searchIcon, searchInput, statusEl);
+
+  const listEl = document.createElement('div');
+  listEl.className = 'pal-list';
+  listEl.setAttribute('role', 'listbox');
+
+  searchViewEl.append(searchWrap, listEl);
+
+  // Embedded Snippets Manager view (inside Commands tab)
+  const snippetsMgrEl = document.createElement('div');
+  snippetsMgrEl.className = 'snip-manager';
+  snippetsMgrEl.hidden = true;
+
+  const snipHead = document.createElement('div');
+  snipHead.className = 'snip-mgr-head';
+  const snipHeadLeft = document.createElement('div');
+  snipHeadLeft.className = 'snip-mgr-head-left';
+  const snipBackBtn = document.createElement('button');
+  snipBackBtn.type = 'button';
+  snipBackBtn.className = 'snip-icon-btn';
+  snipBackBtn.appendChild(makeIcon('back', 14));
+  const snipHeadTitle = document.createElement('span');
+  snipHeadTitle.className = 'snip-mgr-title';
+  snipHeadLeft.append(snipBackBtn, snipHeadTitle);
+
+  const snipNewBtn = document.createElement('button');
+  snipNewBtn.type = 'button';
+  snipNewBtn.className = 'snip-new-btn';
+  const snipNewLabel = document.createElement('span');
+  snipNewBtn.append(makeIcon('plus', 13), snipNewLabel);
+  snipHead.append(snipHeadLeft, snipNewBtn);
+
+  const snipListEl = document.createElement('div');
+  snipListEl.className = 'snip-mgr-list';
+
+  const snipForm = document.createElement('form');
+  snipForm.className = 'snip-form';
+  snipForm.hidden = true;
+  const snipTopRow = document.createElement('div');
+  snipTopRow.className = 'snip-form-row';
+  const snipTitleInput = document.createElement('input');
+  snipTitleInput.type = 'text';
+  snipTitleInput.className = 'snip-input';
+  snipTitleInput.required = true;
+  snipTitleInput.maxLength = 80;
+  snipTitleInput.autocomplete = 'off';
+  const snipTriggerInput = document.createElement('input');
+  snipTriggerInput.type = 'text';
+  snipTriggerInput.className = 'snip-input is-trigger';
+  snipTriggerInput.maxLength = 32;
+  snipTriggerInput.autocomplete = 'off';
+  snipTopRow.append(snipTitleInput, snipTriggerInput);
+
+  const snipContentInput = document.createElement('textarea');
+  snipContentInput.className = 'snip-textarea';
+  snipContentInput.rows = 5;
+  snipContentInput.required = true;
+
+  const snipFormFoot = document.createElement('div');
+  snipFormFoot.className = 'snip-form-foot';
+  const snipVarsHint = document.createElement('span');
+  snipVarsHint.className = 'snip-vars-hint';
+  const snipFormBtns = document.createElement('div');
+  snipFormBtns.className = 'snip-form-btns';
+  const snipCancelBtn = document.createElement('button');
+  snipCancelBtn.type = 'button';
+  snipCancelBtn.className = 'snip-btn';
+  const snipSaveBtn = document.createElement('button');
+  snipSaveBtn.type = 'submit';
+  snipSaveBtn.className = 'snip-btn is-primary';
+  snipFormBtns.append(snipCancelBtn, snipSaveBtn);
+  snipFormFoot.append(snipVarsHint, snipFormBtns);
+  snipForm.append(snipTopRow, snipContentInput, snipFormFoot);
+
+  snippetsMgrEl.append(snipHead, snipListEl, snipForm);
+  container.replaceChildren(searchViewEl, snippetsMgrEl);
+
+  let installedApps = [];
+  let appsLoaded = false;
+  let powerStatus = { active: false, remainingSecs: 0, action: null };
+  let micStatus = null;
+  let allItems = [];
+  let visibleItems = [];
+  let selectedIdx = 0;
+  let statusTimer = null;
+  let isExecuting = false;
+  let isSnippetsView = false;
+  let editingSnippetId = null;
+
+  const setStatus = (text, clearAfterMs = 0) => {
+    if (statusTimer !== null) {
+      clearTimeout(statusTimer);
+      statusTimer = null;
+    }
+    statusEl.textContent = text || '';
+    if (text && clearAfterMs > 0) {
+      statusTimer = setTimeout(() => {
+        statusTimer = null;
+        statusEl.textContent = '';
+      }, clearAfterMs);
+    }
+  };
+
+  const applyTranslationsLocal = () => {
+    searchInput.placeholder = t('palette.searchPlaceholder');
+    searchInput.setAttribute('aria-label', t('palette.searchPlaceholder'));
+    snipHeadTitle.textContent = t('palette.snippets.managerTitle');
+    snipBackBtn.title = t('palette.snippets.backTitle');
+    snipBackBtn.setAttribute('aria-label', t('palette.snippets.backTitle'));
+    snipNewLabel.textContent = t('palette.snippets.newBtn');
+    snipTitleInput.placeholder = t('palette.snippets.titlePlaceholder');
+    snipTriggerInput.placeholder = t('palette.snippets.triggerPlaceholder');
+    snipContentInput.placeholder = t('palette.snippets.contentPlaceholder');
+    snipVarsHint.textContent = t('palette.snippets.varsHint');
+    snipCancelBtn.textContent = t('common.cancel');
+    snipSaveBtn.textContent = t('common.save');
+  };
+
+  const buildItems = () => {
+    const items = [];
+    const layouts = loadWindowLayouts();
+    const layoutIds = new Set(layouts.map((l) => l.id));
+
+    // 1) Power timer cancel (if active)
+    if (powerStatus?.active) {
+      items.push({
+        id: 'power:cancel',
+        category: 'power',
+        icon: 'powerCancel',
+        title: t('palette.powerCancelActive'),
+        subtitle: t('palette.powerRemainingMeta', { time: formatRemaining(powerStatus.remainingSecs) }),
+        keywords: 'power timer cancel stop off',
+        kind: 'power-cancel',
+      });
+    }
+
+    // 2) Context Routines
+    for (const space of loadAvailableSpaces()) {
+      try {
+        const raw = localStorage.getItem(ROUTINE_PREFIX + space.id);
+        if (!raw) continue;
+        const cfg = JSON.parse(raw);
+        const steps = countRoutineActions(cfg, layoutIds);
+        if (steps <= 0) continue;
+        items.push({
+          id: `routine:${space.id}`,
+          category: 'routine',
+          icon: 'routine',
+          title: t('palette.routineItemTitle', { name: space.name }),
+          subtitle: t('palette.routineStepsMeta', { count: steps }),
+          keywords: `routine session context ${space.name}`,
+          kind: 'routine',
+          spaceId: space.id,
+        });
+      } catch {
+        // ignore invalid routine JSON
+      }
+    }
+
+    // 3) Window Layouts
+    for (const layout of layouts) {
+      const winCount = Array.isArray(layout.slots)
+        ? layout.slots.filter((s) => s && s.enabled !== false).length
+        : 0;
+      items.push({
+        id: `layout:${layout.id}`,
+        category: 'layout',
+        icon: 'layout',
+        title: String(layout.name || layout.id),
+        subtitle: t('palette.layoutWindowsMeta', { count: winCount }),
+        keywords: 'layout snap windows grid',
+        kind: 'layout',
+        layoutId: layout.id,
+      });
+    }
+
+    // 4) PC Power timer presets
+    items.push(
+      {
+        id: 'power:sleep-30m',
+        category: 'power',
+        icon: 'power',
+        title: t('palette.powerSleep30m'),
+        subtitle: '',
+        keywords: 'sleep pc timer 30',
+        kind: 'power-start',
+        powerAction: 'sleep',
+        durationSecs: 1800,
+      },
+      {
+        id: 'power:shutdown-1h',
+        category: 'power',
+        icon: 'power',
+        title: t('palette.powerShutdown1h'),
+        subtitle: '',
+        keywords: 'shutdown off power timer 1h 60',
+        kind: 'power-start',
+        powerAction: 'shutdown',
+        durationSecs: 3600,
+      },
+      {
+        id: 'power:shutdown-2h',
+        category: 'power',
+        icon: 'power',
+        title: t('palette.powerShutdown2h'),
+        subtitle: '',
+        keywords: 'shutdown off power timer 2h 120',
+        kind: 'power-start',
+        powerAction: 'shutdown',
+        durationSecs: 7200,
+      },
+    );
+
+    // 5) Core Slate actions
+    const micMeta = micStatus?.available
+      ? (micStatus.muted ? t('palette.micMutedMeta') : t('palette.micLiveMeta'))
+      : '';
+    items.push(
+      {
+        id: 'slate:open-main',
+        category: 'slate',
+        icon: 'slate',
+        title: t('palette.actionOpenSlate'),
+        subtitle: '',
+        keywords: 'slate open show main window home',
+        kind: 'main-action',
+        actionType: 'open-slate',
+      },
+      {
+        id: 'slate:toggle-ai',
+        category: 'slate',
+        icon: 'ai',
+        title: t('palette.actionToggleAi'),
+        subtitle: '',
+        keywords: 'ai gemini chatgpt claude drawer panel',
+        kind: 'main-action',
+        actionType: 'toggle-ai',
+      },
+      {
+        id: 'slate:toggle-mic',
+        category: 'slate',
+        icon: 'mic',
+        title: t('palette.actionToggleMic'),
+        subtitle: micMeta,
+        keywords: 'mic microphone mute unmute voice alt g',
+        kind: 'toggle-mic',
+      },
+      {
+        id: 'slate:toggle-island',
+        category: 'slate',
+        icon: 'island',
+        title: t('palette.actionToggleIsland'),
+        subtitle: '',
+        keywords: 'dynamic island media mixer alt m',
+        kind: 'toggle-island',
+      },
+      {
+        id: 'slate:open-settings',
+        category: 'slate',
+        icon: 'settings',
+        title: t('palette.actionOpenSettings'),
+        subtitle: '',
+        keywords: 'settings preferences hotkeys backup language',
+        kind: 'main-action',
+        actionType: 'open-settings',
+      },
+      {
+        id: 'slate:manage-snippets',
+        category: 'slate',
+        icon: 'snippet',
+        title: t('palette.actionManageSnippets'),
+        subtitle: '',
+        keywords: 'snippet snippets template templates macro text \u0441\u043d\u0438\u043f\u043f\u0435\u0442 \u0448\u0430\u0431\u043b\u043e\u043d \u0441\u043d\u0456\u043f\u0435\u0442',
+        kind: 'manage-snippets',
+      },
+      {
+        id: 'slate:refresh-apps',
+        category: 'slate',
+        icon: 'refresh',
+        title: t('palette.actionRefreshApps'),
+        subtitle: '',
+        keywords: 'refresh reload scan apps programs index',
+        kind: 'refresh-apps',
+      },
+    );
+
+    // 5b) Saved text snippets
+    for (const snip of getSnippets()) {
+      const preview = snip.content.replace(/\s+/g, ' ').trim().slice(0, 70);
+      items.push({
+        id: `snippet:${snip.id}`,
+        category: 'snippet',
+        icon: 'snippet',
+        title: snip.title,
+        trigger: snip.trigger || '',
+        subtitle: snip.trigger ? `${snip.trigger} \u00b7 ${preview}` : preview,
+        keywords: `${snip.trigger || ''} ${snip.content.slice(0, 120)}`,
+        kind: 'snippet',
+        snippetId: snip.id,
+        snippetContent: snip.content,
+      });
+    }
+
+    // 6) Installed Windows apps
+    for (const app of installedApps) {
+      if (!app || !app.path || !app.name) continue;
+      items.push({
+        id: app.id || `app:${app.name.toLowerCase()}`,
+        category: 'app',
+        icon: 'app',
+        title: app.name,
+        subtitle: '',
+        keywords: '',
+        kind: 'app',
+        path: app.path,
+      });
+    }
+
+    allItems = items;
+  };
+
+  const renderSnippetsManagerList = () => {
+    const snippets = getSnippets();
+    if (snippets.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'pal-empty';
+      empty.textContent = t('palette.snippets.empty');
+      snipListEl.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const snip of snippets) {
+      const row = document.createElement('div');
+      row.className = 'snip-row';
+
+      const info = document.createElement('div');
+      info.className = 'snip-row-info';
+      const head = document.createElement('div');
+      head.className = 'snip-row-head';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'snip-row-title';
+      titleEl.textContent = snip.title;
+      head.appendChild(titleEl);
+      if (snip.trigger) {
+        const trig = document.createElement('span');
+        trig.className = 'snip-trigger-pill';
+        trig.textContent = snip.trigger;
+        head.appendChild(trig);
+      }
+      const prev = document.createElement('div');
+      prev.className = 'snip-row-preview';
+      prev.textContent = snip.content.replace(/\s+/g, ' ').trim();
+      info.append(head, prev);
+
+      const actions = document.createElement('div');
+      actions.className = 'snip-row-actions';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'snip-icon-btn';
+      editBtn.title = t('palette.snippets.editTitle');
+      editBtn.setAttribute('aria-label', t('palette.snippets.editTitle'));
+      editBtn.appendChild(makeIcon('edit', 13));
+      editBtn.addEventListener('click', () => openSnippetForm(snip));
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'snip-icon-btn is-danger';
+      delBtn.title = t('palette.snippets.deleteTitle');
+      delBtn.setAttribute('aria-label', t('palette.snippets.deleteTitle'));
+      delBtn.appendChild(makeIcon('close', 13));
+      delBtn.addEventListener('click', () => {
+        deleteSnippet(snip.id);
+        buildItems();
+        renderSnippetsManagerList();
+      });
+
+      actions.append(editBtn, delBtn);
+      row.append(info, actions);
+      frag.appendChild(row);
+    }
+    snipListEl.replaceChildren(frag);
+  };
+
+  const openSnippetForm = (snip = null) => {
+    editingSnippetId = snip?.id || null;
+    snipTitleInput.value = snip?.title || '';
+    snipTriggerInput.value = snip?.trigger || '';
+    snipContentInput.value = snip?.content || '';
+    snipListEl.hidden = true;
+    snipForm.hidden = false;
+    snipNewBtn.hidden = true;
+    requestAnimationFrame(() => snipTitleInput.focus());
+  };
+
+  const closeSnippetForm = () => {
+    editingSnippetId = null;
+    snipForm.hidden = true;
+    snipListEl.hidden = false;
+    snipNewBtn.hidden = false;
+    renderSnippetsManagerList();
+  };
+
+  const openSnippetsManager = () => {
+    isSnippetsView = true;
+    searchViewEl.hidden = true;
+    snippetsMgrEl.hidden = false;
+    closeSnippetForm();
+  };
+
+  const closeSnippetsManager = () => {
+    isSnippetsView = false;
+    editingSnippetId = null;
+    snipForm.hidden = true;
+    snipListEl.hidden = false;
+    snipNewBtn.hidden = false;
+    snippetsMgrEl.hidden = true;
+    searchViewEl.hidden = false;
+    buildItems();
+    renderList();
+    focusSearch();
+  };
+
+  snipBackBtn.addEventListener('click', () => {
+    if (!snipForm.hidden) {
+      closeSnippetForm();
+    } else {
+      closeSnippetsManager();
+    }
+  });
+  snipNewBtn.addEventListener('click', () => openSnippetForm(null));
+  snipCancelBtn.addEventListener('click', closeSnippetForm);
+  snipForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const titleVal = snipTitleInput.value.trim();
+    const contentVal = snipContentInput.value;
+    if (!titleVal || !contentVal.trim()) return;
+    saveSnippet({
+      id: editingSnippetId || undefined,
+      title: titleVal,
+      trigger: snipTriggerInput.value.trim(),
+      content: contentVal,
+    });
+    buildItems();
+    closeSnippetForm();
+  });
+
+  const renderList = (preferredId = null) => {
+    const usage = loadPaletteUsage();
+    const pinnedIds = getPinnedCommandIds();
+    const pinnedSet = new Set(pinnedIds);
+    const matched = searchCommands(allItems, searchInput.value, usage, pinnedIds);
+    const calcResult = evaluatePaletteQuery(searchInput.value, getLang());
+
+    if (calcResult?.needsFxRefresh) {
+      refreshCurrencyRatesIfNeeded().then((updated) => {
+        if (updated && !isSnippetsView) renderList();
+      });
+    }
+
+    visibleItems = calcResult
+      ? [{ id: '__calc_answer__', kind: 'calc-answer', calcResult }, ...matched]
+      : matched;
+
+    if (visibleItems.length === 0) {
+      selectedIdx = 0;
+      const empty = document.createElement('div');
+      empty.className = 'pal-empty';
+      empty.textContent = t('palette.emptySearch');
+      listEl.replaceChildren(empty);
+      return;
+    }
+    if (preferredId) {
+      const keptIdx = visibleItems.findIndex((it) => it.id === preferredId);
+      if (keptIdx >= 0) selectedIdx = keptIdx;
+    }
+    if (selectedIdx >= visibleItems.length) selectedIdx = 0;
+    if (selectedIdx < 0) selectedIdx = visibleItems.length - 1;
+
+    const frag = document.createDocumentFragment();
+    visibleItems.forEach((item, idx) => {
+      if (item.kind === 'calc-answer') {
+        const res = item.calcResult;
+        const card = document.createElement('div');
+        card.className = `palette-answer-card${idx === selectedIdx ? ' is-selected' : ''}`;
+        card.setAttribute('role', 'option');
+        card.setAttribute('tabindex', '-1');
+        card.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
+
+        const left = document.createElement('div');
+        left.className = 'pal-ans-left';
+        const exprEl = document.createElement('div');
+        exprEl.className = 'pal-ans-expr';
+        exprEl.textContent = res.expression;
+        const metaEl = document.createElement('div');
+        metaEl.className = 'pal-ans-meta';
+        metaEl.textContent = res.isOfflineRate
+          ? `${calcKindLabel(res.kind)} \u00b7 ${t('palette.calc.offlineHint')}`
+          : calcKindLabel(res.kind);
+        left.append(exprEl, metaEl);
+
+        const right = document.createElement('div');
+        right.className = 'pal-ans-right';
+        const valEl = document.createElement('span');
+        valEl.className = 'pal-ans-value';
+        valEl.textContent = res.displayValue;
+        const copyIcon = document.createElement('span');
+        copyIcon.className = 'pal-ans-copy';
+        copyIcon.appendChild(makeIcon('copy', 14));
+        right.append(valEl, copyIcon);
+
+        card.append(left, right);
+        card.addEventListener('mouseenter', () => {
+          if (selectedIdx !== idx) {
+            selectedIdx = idx;
+            updateSelectionVisual();
+          }
+        });
+        card.addEventListener('click', () => {
+          selectedIdx = idx;
+          executePaletteItem(item);
+        });
+        frag.appendChild(card);
+        return;
+      }
+
+      const pinned = pinnedSet.has(item.id);
+      const row = document.createElement('div');
+      row.className = `pal-item${idx === selectedIdx ? ' is-selected' : ''}${item.id === 'power:cancel' ? ' is-danger' : ''}`;
+      row.setAttribute('role', 'option');
+      row.setAttribute('tabindex', '-1');
+      row.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
+      row.dataset.index = String(idx);
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'pal-item-icon';
+      iconWrap.appendChild(makeIcon(item.icon, 15));
+
+      const main = document.createElement('span');
+      main.className = 'pal-item-main';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'pal-item-title';
+      titleEl.textContent = item.title;
+      main.appendChild(titleEl);
+      if (item.subtitle) {
+        const subEl = document.createElement('span');
+        subEl.className = 'pal-item-sub';
+        subEl.textContent = item.subtitle;
+        main.appendChild(subEl);
+      }
+
+      const catEl = document.createElement('span');
+      catEl.className = 'pal-item-cat';
+      catEl.textContent = categoryLabel(item.category);
+
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = `palette-pin-btn${pinned ? ' is-pinned' : ''}`;
+      const pinLabel = pinned ? t('palette.unpinCommand') : t('palette.pinCommand');
+      pinBtn.title = pinLabel;
+      pinBtn.setAttribute('aria-label', pinLabel);
+      pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+      pinBtn.appendChild(makeIcon(pinned ? 'pinFilled' : 'pin', 13));
+      pinBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePinCommand(item.id);
+        renderList(item.id);
+        searchInput.focus();
+      });
+
+      row.append(iconWrap, main, catEl, pinBtn);
+      row.addEventListener('mouseenter', () => {
+        if (selectedIdx !== idx) {
+          selectedIdx = idx;
+          updateSelectionVisual();
+        }
+      });
+      row.addEventListener('click', () => {
+        selectedIdx = idx;
+        executePaletteItem(item);
+      });
+      frag.appendChild(row);
+    });
+    listEl.replaceChildren(frag);
+  };
+
+  const updateSelectionVisual = () => {
+    const rows = listEl.querySelectorAll('[role="option"]');
+    rows.forEach((row, idx) => {
+      const active = idx === selectedIdx;
+      row.classList.toggle('is-selected', active);
+      row.setAttribute('aria-selected', active ? 'true' : 'false');
+      if (active) row.scrollIntoView({ block: 'nearest' });
+    });
+  };
+
+  const refreshDynamicData = async (forceAppsRefresh = false) => {
+    const tasks = [
+      invoke('get_power_timer_status').catch(() => null),
+      invoke('get_mic_mute_status').catch(() => null),
+    ];
+    if (!appsLoaded || forceAppsRefresh) {
+      tasks.push(invoke('get_installed_apps', { refresh: forceAppsRefresh }).catch(() => null));
+    }
+    const [nextPower, nextMic, nextApps] = await Promise.all(tasks);
+    if (nextPower && typeof nextPower === 'object') powerStatus = nextPower;
+    if (nextMic && typeof nextMic === 'object') micStatus = nextMic;
+    if (Array.isArray(nextApps)) {
+      installedApps = nextApps;
+      appsLoaded = true;
+    }
+    buildItems();
+    renderList();
+  };
+
+  const executePaletteItem = async (item) => {
+    if (!item || isExecuting) return;
+    isExecuting = true;
+    try {
+      if (item.kind === 'calc-answer') {
+        await copyTextToClipboard(item.calcResult.copyValue);
+        setStatus(t('palette.calc.copied'), 1200);
+        await new Promise((r) => setTimeout(r, 140));
+        await onClose(true);
+        return;
+      }
+
+      if (item.kind === 'manage-snippets') {
+        openSnippetsManager();
+        return;
+      }
+
+      if (item.kind === 'refresh-apps') {
+        setStatus(t('palette.appsRefreshing'));
+        await refreshDynamicData(true);
+        setStatus(t('palette.appsRefreshed', { count: installedApps.length }), 2600);
+        requestAnimationFrame(() => searchInput.focus());
+        return;
+      }
+
+      recordPaletteUsage(item.id);
+
+      if (item.kind === 'snippet') {
+        const expanded = expandSnippetContent(item.snippetContent, getLang());
+        await copyTextToClipboard(expanded);
+        setStatus(t('palette.calc.copied'), 1200);
+        await new Promise((r) => setTimeout(r, 140));
+        await onClose(true);
+      } else if (item.kind === 'app') {
+        await onClose(false);
+        await invoke('launch_installed_app', { path: item.path });
+      } else if (item.kind === 'toggle-mic') {
+        await invoke('toggle_mic_mute', { showToast: true });
+        await onClose(true);
+      } else if (item.kind === 'toggle-island') {
+        await onClose(true);
+        await invoke('toggle_dynamic_island');
+      } else if (item.kind === 'power-cancel') {
+        await invoke('cancel_power_timer');
+        await onClose(true);
+      } else if (item.kind === 'power-start') {
+        await invoke('start_power_timer', {
+          action: item.powerAction,
+          durationSecs: item.durationSecs,
+        });
+        await onClose(true);
+      } else if (item.kind === 'layout') {
+        await onClose(false);
+        await applyWindowLayoutById(item.layoutId, { invoke });
+      } else if (item.kind === 'routine') {
+        await onClose(false);
+        await emit('slate://palette-action', { type: 'run-routine', id: item.spaceId });
+      } else if (item.kind === 'main-action') {
+        await onClose(false);
+        await invoke('focus_main_from_toast');
+        await emit('slate://palette-action', { type: item.actionType });
+      }
+    } catch {
+      // ignore transient action error
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  searchInput.addEventListener('input', () => {
+    selectedIdx = 0;
+    renderList();
+  });
+
+  const handleKeyDown = (e) => {
+    if (isSnippetsView) return;
+    if (e.key === 'ArrowDown') {
+      if (visibleItems.length === 0) return;
+      e.preventDefault();
+      selectedIdx = (selectedIdx + 1) % visibleItems.length;
+      updateSelectionVisual();
+    } else if (e.key === 'ArrowUp') {
+      if (visibleItems.length === 0) return;
+      e.preventDefault();
+      selectedIdx = (selectedIdx - 1 + visibleItems.length) % visibleItems.length;
+      updateSelectionVisual();
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.code === 'KeyP' || e.key.toLowerCase() === 'p')
+    ) {
+      e.preventDefault();
+      const target = visibleItems[selectedIdx];
+      if (!target || target.kind === 'calc-answer') return;
+      togglePinCommand(target.id);
+      renderList(target.id);
+      searchInput.focus();
+    } else if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const target = visibleItems[selectedIdx];
+      if (!target) return;
+      e.preventDefault();
+      executePaletteItem(target);
+    }
+  };
+
+  const handleEscape = () => {
+    if (isSnippetsView) {
+      if (!snipForm.hidden) {
+        closeSnippetForm();
+      } else {
+        closeSnippetsManager();
+      }
+      return true;
+    }
+    if (!searchInput.value) return false;
+    searchInput.value = '';
+    selectedIdx = 0;
+    renderList();
+    searchInput.focus();
+    return true;
+  };
+
+  const focusSearch = () => {
+    requestAnimationFrame(() => searchInput.focus());
+  };
+
+  const prepareOpen = () => {
+    if (isSnippetsView) {
+      isSnippetsView = false;
+      editingSnippetId = null;
+      snipForm.hidden = true;
+      snipListEl.hidden = false;
+      snipNewBtn.hidden = false;
+      snippetsMgrEl.hidden = true;
+      searchViewEl.hidden = false;
+    }
+    searchInput.value = '';
+    selectedIdx = 0;
+    setStatus('');
+    applyTranslationsLocal();
+    buildItems();
+    renderList();
+    refreshDynamicData(false);
+    focusSearch();
+  };
+
+  const refreshLanguage = () => {
+    applyTranslationsLocal();
+    buildItems();
+    if (isSnippetsView && snipForm.hidden) {
+      renderSnippetsManagerList();
+    } else {
+      renderList();
+    }
+  };
+
+  applyTranslationsLocal();
+  buildItems();
+  renderList();
+
+  return {
+    prepareOpen,
+    focusSearch,
+    handleEscape,
+    clearQueryIfNonEmpty: handleEscape,
+    handleKeyDown,
+    refreshLanguage,
+  };
+}

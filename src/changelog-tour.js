@@ -1,7 +1,16 @@
 import { t, onLanguageChange } from './i18n.js';
 
-// Ordered newest -> oldest. Add future releases (e.g. '2.1.0') at index 0.
+// Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
+  {
+    version: '2.1.0',
+    slides: [
+      { id: 'v210-island', keyPrefix: 'changelog.v210_s1' },
+      { id: 'v210-files', keyPrefix: 'changelog.v210_s2' },
+      { id: 'v210-widgets', keyPrefix: 'changelog.v210_s3' },
+      { id: 'v210-polish', keyPrefix: 'changelog.v210_s4' },
+    ],
+  },
   {
     version: '2.0.0',
     slides: [
@@ -81,6 +90,35 @@ function el(tag, className, text) {
   return node;
 }
 
+function makeMiniIcon(kind) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const wrap = el('span', 'tour-card-icon');
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '17');
+  svg.setAttribute('height', '17');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const path = document.createElementNS(ns, 'path');
+  if (kind === 'folder') {
+    path.setAttribute('d', 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z');
+  } else if (kind === 'layers') {
+    path.setAttribute('d', 'm12 3 9 5-9 5-9-5 9-5Zm0 10 9 5-9 5-9-5 9-5Z');
+  } else if (kind === 'sparkles') {
+    path.setAttribute('d', 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z');
+  } else {
+    path.setAttribute('d', 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0');
+  }
+  svg.appendChild(path);
+  wrap.appendChild(svg);
+  return wrap;
+}
+
 export function hasChangelogTour(version) {
   const clean = String(version || '').trim();
   return Boolean(clean && Object.prototype.hasOwnProperty.call(CHANGELOG_TOURS, clean));
@@ -92,7 +130,46 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v200-palette') {
+  if (cardId === 'v210-island') {
+    const cap = el('div', 'tour-mini-island');
+    const eq = el('div', 'tour-eq');
+    eq.append(el('span'), el('span'), el('span'));
+    cap.append(eq, el('span', '', 'Telegram · Windows'));
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Scroll > 3'),
+      el('span', 'tour-mini-chip', 'Win + N · DND'),
+    );
+    box.append(cap, chips);
+  } else if (cardId === 'v210-files') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('folder'),
+      el('span', 'tour-mini-chip', 'C: · D: · G:'),
+      el('span', 'tour-mini-chip', 'Ctrl + Enter'),
+      el('span', 'tour-mini-chip', 'Drag & Drop'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v210-widgets') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Web Block 2.0 (6)'),
+      el('span', 'tour-mini-chip', 'Deadlines 2.0'),
+      el('span', 'tour-mini-chip', 'Dynamic Island'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v210-polish') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Mic Mute'),
+      el('span', 'tour-mini-chip', 'Pomodoro'),
+      el('span', 'tour-mini-chip', 'Slate Guide'),
+      el('span', 'tour-mini-chip', 'Dark Scroll'),
+    );
+    box.appendChild(chips);
+  } else if (cardId === 'v200-palette') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       el('span', 'tour-mini-chip', 'Alt + Space'),
@@ -292,7 +369,7 @@ export function openChangelogTour({ version = '', isReplay = false, showHistory 
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
 
-  const card = el('div', 'slate-tour-card');
+  const card = el('div', 'slate-tour-card is-changelog');
   const head = el('div', 'slate-tour-head');
   const headLeft = el('div', 'slate-tour-head-left');
   const badge = el('span', 'slate-tour-badge');
@@ -300,9 +377,12 @@ export function openChangelogTour({ version = '', isReplay = false, showHistory 
   historyBtn.type = 'button';
   headLeft.append(badge, historyBtn);
 
+  const headingEl = el('div', 'slate-tour-changelog-heading');
+  const subEl = el('div', 'slate-tour-changelog-sub');
+
   const closeBtn = el('button', 'slate-tour-close-x', '×');
   closeBtn.type = 'button';
-  head.append(headLeft, closeBtn);
+  head.append(headLeft, headingEl, subEl, closeBtn);
 
   const verStrip = el('div', 'slate-tour-ver-strip');
   verStrip.setAttribute('role', 'tablist');
@@ -311,11 +391,12 @@ export function openChangelogTour({ version = '', isReplay = false, showHistory 
   const foot = el('div', 'slate-tour-foot');
   const dotsWrap = el('div', 'slate-tour-dots');
   const nav = el('div', 'slate-tour-nav');
+  const stepMeta = el('span', 'slate-tour-step-meta');
   const backBtn = el('button', 'slate-btn slate-btn-sm');
   backBtn.type = 'button';
   const nextBtn = el('button', 'slate-btn slate-btn-sm slate-btn-primary');
   nextBtn.type = 'button';
-  nav.append(backBtn, nextBtn);
+  nav.append(stepMeta, backBtn, nextBtn);
   foot.append(dotsWrap, nav);
 
   card.append(head, verStrip, body, foot);
@@ -387,7 +468,12 @@ export function openChangelogTour({ version = '', isReplay = false, showHistory 
     badge.textContent = historyVisible
       ? `${t('changelog.historyBadge')} · v${activeVer}`
       : t('changelog.badge', { version: activeVer });
+    headingEl.textContent = historyVisible
+      ? t('changelog.historyHeading', { version: activeVer })
+      : t('changelog.title');
+    subEl.textContent = t('changelog.subtitle');
     closeBtn.title = t('changelog.closeTitle');
+    stepMeta.textContent = `${step + 1} / ${slides.length}`;
     backBtn.textContent = t('changelog.backBtn');
     backBtn.hidden = step === 0;
     nextBtn.textContent = step === slides.length - 1 ? t('changelog.gotItBtn') : t('changelog.nextBtn');

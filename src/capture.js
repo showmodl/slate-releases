@@ -343,6 +343,13 @@ document.addEventListener('DOMContentLoaded', () => {
   window.__TAURI__?.event?.listen?.('slate://theme-accent-changed', () => {
     syncAccentFromStorage();
   });
+  window.__TAURI__?.event?.listen?.('slate://file-index-ready', () => {
+    if (document.visibilityState === 'hidden' || activeTab !== 'palette') return;
+    const palInput = panelPalette?.querySelector('.pal-search-input');
+    if (palInput && palInput.value.trim().length >= 2) {
+      palInput.dispatchEvent(new Event('input'));
+    }
+  });
 
   closeBtn?.addEventListener('click', () => {
     hidePanel(true);

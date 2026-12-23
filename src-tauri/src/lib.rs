@@ -198,6 +198,7 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(|| {
                 let _ = games::scan_games();
             });
+            file_search::warmup_index_async(app.handle().clone());
 
             if let Some(main_win) = app.get_window("main") {
                 settings::install_display_change_hook(app.handle(), &main_win);

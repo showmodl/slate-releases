@@ -222,6 +222,8 @@ export default {
     islandNotificationsDesc: 'Intercept desktop toast notifications with scrolling text and media previews.',
     islandSuppressNative: 'Hide standard Windows notification banners',
     islandSuppressNativeDesc: 'Softly hides duplicate Windows banners after Slate captures them.',
+    islandDndActive: 'Standard Windows banners are hidden (Do Not Disturb is active)',
+    islandDndInactiveHint: 'To hide duplicate banners at the bottom right, enable Do Not Disturb in Windows: Win + N → bell icon',
     islandTelegramHint: 'For Telegram, enable in its settings: Notifications and Sounds → Use Windows notifications.',
     openWindowsNotifSettings: 'Windows Settings',
     notificationSourcesLabel: 'Notification source filter',

@@ -222,6 +222,8 @@ export default {
     islandNotificationsDesc: 'Перехватывает системные тосты со скроллом текста и превью медиа.',
     islandSuppressNative: 'Скрывать стандартные баннеры Windows',
     islandSuppressNativeDesc: 'Мягко скрывает дублирующие баннеры Windows после захвата в Slate.',
+    islandDndActive: 'Стандартные баннеры Windows скрыты (включён режим «Не беспокоить»)',
+    islandDndInactiveHint: 'Чтобы убрать дубли справа внизу, включите «Не беспокоить» в Windows: Win + N → колокольчик',
     islandTelegramHint: 'Для Telegram включите в его настройках: Уведомления и звуки → Использовать уведомления Windows.',
     openWindowsNotifSettings: 'Параметры Windows',
     notificationSourcesLabel: 'Фильтр источников уведомлений',

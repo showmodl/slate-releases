@@ -61,12 +61,6 @@ pub struct ParsedToastXml {
     pub media_src: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct DndRestoreState {
-    managed: bool,
-    original_profile: u32,
-}
-
 #[derive(Default)]
 pub struct NotificationDeduper {
     recent: HashMap<u64, Instant>,
@@ -220,20 +214,6 @@ fn dnd_restore_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(DND_RESTORE_FILE_NAME))
 }
 
-fn load_dnd_restore_state(path: &Path) -> Option<DndRestoreState> {
-    let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str::<DndRestoreState>(&raw).ok()
-}
-
-fn save_dnd_restore_state(path: &Path, state: &DndRestoreState) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(bytes) = serde_json::to_vec(state) {
-        let _ = fs::write(path, bytes);
-    }
-}
-
 fn clear_dnd_restore_state(path: &Path) {
     let _ = fs::remove_file(path);
 }
@@ -255,6 +235,10 @@ mod wnf_dnd {
         data: [0xA3BF1C75, 0x0D83063E],
     };
 
+    const WNF_SHEL_NOTIFICATIONS: WnfStateName = WnfStateName {
+        data: [0xA3BC1035, 0x0D83063E],
+    };
+
     type WnfUserCallback = unsafe extern "system" fn(
         WnfStateName,
         u32,
@@ -272,28 +256,40 @@ mod wnf_dnd {
         *const c_void,
     ) -> i32;
 
-    type FnRtlPublishWnfStateData =
-        unsafe extern "system" fn(WnfStateName, *const c_void, *const c_void, u32, *const c_void) -> i32;
+    type FnRtlSubscribeWnfStateChangeNotification = unsafe extern "system" fn(
+        *mut *mut c_void,
+        WnfStateName,
+        u32,
+        WnfUserCallback,
+        *mut c_void,
+        *const c_void,
+        u32,
+        u32,
+    ) -> i32;
 
     struct WnfApi {
         query: FnRtlQueryWnfStateData,
-        publish: FnRtlPublishWnfStateData,
+        subscribe: Option<FnRtlSubscribeWnfStateChangeNotification>,
     }
 
     unsafe impl Send for WnfApi {}
     unsafe impl Sync for WnfApi {}
 
     static WNF_API: OnceLock<Option<WnfApi>> = OnceLock::new();
+    static NOTIF_CALLBACK: OnceLock<fn()> = OnceLock::new();
+    static NOTIF_SUBSCRIPTION: OnceLock<usize> = OnceLock::new();
 
     fn api() -> Option<&'static WnfApi> {
         WNF_API
             .get_or_init(|| unsafe {
                 let module = LoadLibraryW(w!("ntdll.dll")).ok()?;
                 let q_sym = GetProcAddress(module, s!("RtlQueryWnfStateData"))?;
-                let p_sym = GetProcAddress(module, s!("RtlPublishWnfStateData"))?;
+                let sub_sym = GetProcAddress(module, s!("RtlSubscribeWnfStateChangeNotification"));
                 Some(WnfApi {
                     query: std::mem::transmute::<_, FnRtlQueryWnfStateData>(q_sym),
-                    publish: std::mem::transmute::<_, FnRtlPublishWnfStateData>(p_sym),
+                    subscribe: sub_sym.map(|sym| {
+                        std::mem::transmute::<_, FnRtlSubscribeWnfStateChangeNotification>(sym)
+                    }),
                 })
             })
             .as_ref()
@@ -313,6 +309,20 @@ mod wnf_dnd {
                 std::ptr::copy_nonoverlapping(buffer as *const u8, raw.as_mut_ptr(), 4);
                 *(context as *mut u32) = u32::from_le_bytes(raw);
             }
+        }
+        0
+    }
+
+    unsafe extern "system" fn notif_change_callback(
+        _state_name: WnfStateName,
+        _change_stamp: u32,
+        _type_id: *const c_void,
+        _context: *mut c_void,
+        _buffer: *const c_void,
+        _length: u32,
+    ) -> i32 {
+        if let Some(cb) = NOTIF_CALLBACK.get() {
+            cb();
         }
         0
     }
@@ -337,77 +347,42 @@ mod wnf_dnd {
         }
     }
 
-    pub fn publish_profile(profile: u32) -> bool {
-        let Some(wnf) = api() else {
+    pub fn subscribe_notifications(on_change: fn()) -> bool {
+        if NOTIF_SUBSCRIPTION.get().is_some() {
+            return true;
+        }
+        let Some(sub_fn) = api().and_then(|a| a.subscribe) else {
             return false;
         };
-        let bytes = profile.to_le_bytes();
+        let _ = NOTIF_CALLBACK.set(on_change);
+        let mut subscription: *mut c_void = std::ptr::null_mut();
         let status = unsafe {
-            (wnf.publish)(
-                WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED,
+            (sub_fn)(
+                &mut subscription,
+                WNF_SHEL_NOTIFICATIONS,
+                0,
+                notif_change_callback,
+                std::ptr::null_mut(),
                 std::ptr::null(),
-                bytes.as_ptr() as *const c_void,
-                bytes.len() as u32,
-                std::ptr::null(),
+                0,
+                0,
             )
         };
-        status >= 0
+        if status >= 0 {
+            let _ = NOTIF_SUBSCRIPTION.set(subscription as usize);
+            true
+        } else {
+            false
+        }
     }
 }
 
-pub fn sync_windows_dnd_for_settings(app: &tauri::AppHandle, settings: &AppSettings) {
+pub fn sync_windows_dnd_for_settings(app: &tauri::AppHandle, _settings: &AppSettings) {
     let Ok(_guard) = DND_LOCK.lock() else {
         return;
     };
-    let Ok(restore_path) = dnd_restore_file_path(app) else {
-        return;
-    };
-    let should_suppress = settings.island_notifications_enabled && settings.island_suppress_native_toasts;
-
-    #[cfg(windows)]
-    {
-        let existing = load_dnd_restore_state(&restore_path);
-        if should_suppress {
-            if let Some(st) = existing {
-                if st.managed {
-                    let _ = wnf_dnd::publish_profile(2);
-                }
-                return;
-            }
-            if let Some(current) = wnf_dnd::query_profile() {
-                if current == 0 {
-                    save_dnd_restore_state(
-                        &restore_path,
-                        &DndRestoreState {
-                            managed: true,
-                            original_profile: 0,
-                        },
-                    );
-                    if !wnf_dnd::publish_profile(2) {
-                        clear_dnd_restore_state(&restore_path);
-                    }
-                } else {
-                    // User already had Do Not Disturb active manually; never override on exit.
-                    save_dnd_restore_state(
-                        &restore_path,
-                        &DndRestoreState {
-                            managed: false,
-                            original_profile: current,
-                        },
-                    );
-                }
-            }
-        } else if let Some(st) = existing {
-            if st.managed {
-                let _ = wnf_dnd::publish_profile(st.original_profile);
-            }
-            clear_dnd_restore_state(&restore_path);
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = (restore_path, should_suppress);
+    if let Ok(restore_path) = dnd_restore_file_path(app) {
+        clear_dnd_restore_state(&restore_path);
     }
 }
 
@@ -415,16 +390,7 @@ pub fn restore_windows_dnd_on_exit(app: &tauri::AppHandle) {
     let Ok(_guard) = DND_LOCK.lock() else {
         return;
     };
-    let Ok(restore_path) = dnd_restore_file_path(app) else {
-        return;
-    };
-    if let Some(st) = load_dnd_restore_state(&restore_path) {
-        #[cfg(windows)]
-        if st.managed {
-            let _ = wnf_dnd::publish_profile(st.original_profile);
-        }
-        #[cfg(not(windows))]
-        let _ = st;
+    if let Ok(restore_path) = dnd_restore_file_path(app) {
         clear_dnd_restore_state(&restore_path);
     }
 }
@@ -1335,15 +1301,17 @@ mod win_watcher {
     use super::{
         detect_media_kind, is_notification_source_blocked, is_self_slate_handler,
         load_local_image_data_url, now_epoch_ms, parse_toast_xml, resolve_source_display_name,
-        winsqlite, wpn_database_path, wpn_notifications_dir, NotificationHistoryState,
+        winsqlite, wnf_dnd, wpn_database_path, wpn_notifications_dir, NotificationHistoryState,
         StoredNotificationTarget, SystemNotificationPayload, CAPTURE_ENABLED, LAST_SEEN_TOAST_ID,
         MAX_ICON_IMAGE_BYTES, MAX_TOAST_IMAGE_BYTES, SYS_NOTIF_SEQ,
     };
     use crate::settings::{normalize_notification_source_key, SettingsState};
     use std::ffi::c_void;
+    use std::io::Read;
     use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::Ordering;
-    use std::sync::OnceLock;
+    use std::sync::{Condvar, Mutex, OnceLock};
     use std::time::Duration;
     use tauri::{Emitter, Manager};
     use windows::core::PCWSTR;
@@ -1356,6 +1324,108 @@ mod win_watcher {
     };
 
     static WATCHER_STARTED: OnceLock<()> = OnceLock::new();
+    static WAKE_SIGNAL: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+    fn wake_signal() -> &'static (Mutex<bool>, Condvar) {
+        WAKE_SIGNAL.get_or_init(|| (Mutex::new(false), Condvar::new()))
+    }
+
+    fn trigger_wake() {
+        let (lock, cvar) = wake_signal();
+        if let Ok(mut pending) = lock.lock() {
+            *pending = true;
+            cvar.notify_one();
+        }
+    }
+
+    pub(super) fn read_db_fingerprint(db_path: &Path) -> ([u8; 48], u64) {
+        let mut shm_os = db_path.as_os_str().to_os_string();
+        shm_os.push("-shm");
+        let shm_path = PathBuf::from(shm_os);
+
+        let mut wal_os = db_path.as_os_str().to_os_string();
+        wal_os.push("-wal");
+        let wal_path = PathBuf::from(wal_os);
+
+        let mut header = [0u8; 48];
+        if let Ok(mut file) = std::fs::File::open(&shm_path) {
+            let mut total = 0usize;
+            while total < header.len() {
+                match file.read(&mut header[total..]) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => total += n,
+                }
+            }
+        }
+        let wal_len = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        (header, wal_len)
+    }
+
+    fn spawn_dir_watcher(dir: PathBuf) {
+        std::thread::Builder::new()
+            .name("slate-wpn-dir-watcher".to_string())
+            .spawn(move || {
+                let dir_w: Vec<u16> = dir
+                    .as_os_str()
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let handle = unsafe {
+                    CreateFileW(
+                        PCWSTR(dir_w.as_ptr()),
+                        FILE_LIST_DIRECTORY.0,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        None,
+                        OPEN_EXISTING,
+                        FILE_FLAG_BACKUP_SEMANTICS,
+                        None,
+                    )
+                };
+                let Ok(dir_handle) = handle else {
+                    return;
+                };
+
+                let mut aligned_buf = [0u32; 1024];
+                let byte_buf_len = (aligned_buf.len() * std::mem::size_of::<u32>()) as u32;
+                let filter = FILE_NOTIFY_CHANGE_LAST_WRITE
+                    | FILE_NOTIFY_CHANGE_SIZE
+                    | FILE_NOTIFY_CHANGE_FILE_NAME;
+
+                loop {
+                    let mut bytes_returned = 0u32;
+                    let ok = unsafe {
+                        ReadDirectoryChangesW(
+                            dir_handle,
+                            aligned_buf.as_mut_ptr() as *mut c_void,
+                            byte_buf_len,
+                            false,
+                            filter,
+                            Some(&mut bytes_returned),
+                            None,
+                            None,
+                        )
+                        .is_ok()
+                    };
+                    if !ok {
+                        break;
+                    }
+                    let raw_bytes = unsafe {
+                        std::slice::from_raw_parts(
+                            aligned_buf.as_ptr() as *const u8,
+                            byte_buf_len as usize,
+                        )
+                    };
+                    if notify_buffer_mentions_wpndb(raw_bytes, bytes_returned) {
+                        trigger_wake();
+                    }
+                }
+
+                unsafe {
+                    let _ = CloseHandle(dir_handle);
+                }
+            })
+            .ok();
+    }
 
     fn notify_buffer_mentions_wpndb(buf: &[u8], bytes_returned: u32) -> bool {
         if bytes_returned == 0 {
@@ -1510,69 +1580,48 @@ mod win_watcher {
                     }
                 }
 
-                let dir_w: Vec<u16> = dir
-                    .as_os_str()
-                    .encode_wide()
-                    .chain(std::iter::once(0))
-                    .collect();
-                let handle = unsafe {
-                    CreateFileW(
-                        PCWSTR(dir_w.as_ptr()),
-                        FILE_LIST_DIRECTORY.0,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        None,
-                        OPEN_EXISTING,
-                        FILE_FLAG_BACKUP_SEMANTICS,
-                        None,
-                    )
-                };
-                let Ok(dir_handle) = handle else {
-                    return;
-                };
+                let _ = wnf_dnd::subscribe_notifications(trigger_wake);
+                spawn_dir_watcher(dir);
 
-                let mut aligned_buf = [0u32; 1024];
-                let byte_buf_len = (aligned_buf.len() * std::mem::size_of::<u32>()) as u32;
-                let filter = FILE_NOTIFY_CHANGE_LAST_WRITE
-                    | FILE_NOTIFY_CHANGE_SIZE
-                    | FILE_NOTIFY_CHANGE_FILE_NAME;
-
+                let mut last_fp = read_db_fingerprint(&db_path);
                 loop {
-                    let mut bytes_returned = 0u32;
-                    let ok = unsafe {
-                        ReadDirectoryChangesW(
-                            dir_handle,
-                            aligned_buf.as_mut_ptr() as *mut c_void,
-                            byte_buf_len,
-                            false,
-                            filter,
-                            Some(&mut bytes_returned),
-                            None,
-                            None,
-                        )
-                        .is_ok()
+                    let woken_by_event = {
+                        let (lock, cvar) = wake_signal();
+                        let Ok(mut pending) = lock.lock() else {
+                            break;
+                        };
+                        if *pending {
+                            *pending = false;
+                            true
+                        } else {
+                            match cvar.wait_timeout(pending, Duration::from_millis(500)) {
+                                Ok((mut guard, _)) => {
+                                    let was_signaled = *guard;
+                                    *guard = false;
+                                    was_signaled
+                                }
+                                Err(_) => break,
+                            }
+                        }
                     };
-                    if !ok {
-                        break;
-                    }
-                    let raw_bytes = unsafe {
-                        std::slice::from_raw_parts(
-                            aligned_buf.as_ptr() as *const u8,
-                            byte_buf_len as usize,
-                        )
-                    };
-                    if !notify_buffer_mentions_wpndb(raw_bytes, bytes_returned) {
-                        continue;
-                    }
+
                     if !CAPTURE_ENABLED.load(Ordering::Relaxed) {
                         continue;
                     }
-                    // Brief debounce so Windows finishes flushing the WAL commit before our read-only open.
-                    std::thread::sleep(Duration::from_millis(45));
-                    handle_new_rows(&app_handle, &db_path);
-                }
 
-                unsafe {
-                    let _ = CloseHandle(dir_handle);
+                    if woken_by_event {
+                        // Brief debounce so Windows finishes flushing the WAL commit before our read-only open.
+                        std::thread::sleep(Duration::from_millis(45));
+                        last_fp = read_db_fingerprint(&db_path);
+                        handle_new_rows(&app_handle, &db_path);
+                    } else {
+                        let cur_fp = read_db_fingerprint(&db_path);
+                        if cur_fp != last_fp {
+                            last_fp = cur_fp;
+                            std::thread::sleep(Duration::from_millis(25));
+                            handle_new_rows(&app_handle, &db_path);
+                        }
+                    }
                 }
             })
             .ok();
@@ -1886,6 +1935,18 @@ pub fn open_windows_notification_settings() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_windows_dnd_active() -> bool {
+    #[cfg(windows)]
+    {
+        wnf_dnd::query_profile().unwrap_or(0) > 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
 pub fn get_seen_notification_sources(
     history: tauri::State<'_, NotificationHistoryState>,
     settings: tauri::State<'_, SettingsState>,
@@ -2171,5 +2232,43 @@ mod tests {
             "Hello",
             t0 + Duration::from_millis(2600)
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn db_fingerprint_tracks_shm_header_and_wal_len() {
+        use super::{fs, now_epoch_ms, win_watcher, PathBuf};
+        let base = std::env::temp_dir().join(format!(
+            "slate_wpn_fp_test_{}.db",
+            now_epoch_ms()
+        ));
+        let shm = PathBuf::from(format!("{}-shm", base.display()));
+        let wal = PathBuf::from(format!("{}-wal", base.display()));
+
+        let _ = fs::remove_file(&shm);
+        let _ = fs::remove_file(&wal);
+        let fp0 = win_watcher::read_db_fingerprint(&base);
+        assert_eq!(fp0, ([0u8; 48], 0));
+
+        let mut hdr1 = vec![0u8; 64];
+        hdr1[0] = 7;
+        fs::write(&shm, &hdr1).unwrap();
+        let fp1 = win_watcher::read_db_fingerprint(&base);
+        assert_ne!(fp1, fp0);
+        assert_eq!(fp1.0[0], 7);
+
+        // Changing bytes past offset 48 should not affect the 48-byte header slice.
+        hdr1[60] = 99;
+        fs::write(&shm, &hdr1).unwrap();
+        assert_eq!(win_watcher::read_db_fingerprint(&base), fp1);
+
+        // WAL length change updates the fingerprint even when SHM stays identical.
+        fs::write(&wal, [1u8; 128]).unwrap();
+        let fp2 = win_watcher::read_db_fingerprint(&base);
+        assert_ne!(fp2, fp1);
+        assert_eq!(fp2.1, 128);
+
+        let _ = fs::remove_file(&shm);
+        let _ = fs::remove_file(&wal);
     }
 }

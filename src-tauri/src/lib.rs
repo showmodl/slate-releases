@@ -350,6 +350,7 @@ pub fn run() {
             notifications::push_test_island_notification,
             notifications::activate_notification,
             notifications::open_windows_notification_settings,
+            notifications::get_windows_dnd_active,
             notify_sound::play_notification_sound,
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,

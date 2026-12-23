@@ -2807,10 +2807,46 @@ document.addEventListener('DOMContentLoaded', () => {
           t('settings.islandNotificationsDesc'),
         );
 
-        const suppressNativeToggle = createToggleRow(
-          t('settings.islandSuppressNative'),
-          t('settings.islandSuppressNativeDesc'),
-        );
+        const dndStatusRow = document.createElement('div');
+        dndStatusRow.className = 'slate-notif-hint-row';
+        dndStatusRow.style.justifyContent = 'flex-start';
+        dndStatusRow.style.gap = '8px';
+        const dndStatusDot = document.createElement('span');
+        dndStatusDot.style.width = '8px';
+        dndStatusDot.style.height = '8px';
+        dndStatusDot.style.borderRadius = '999px';
+        dndStatusDot.style.flexShrink = '0';
+        const dndStatusText = document.createElement('span');
+        dndStatusText.className = 'slate-notif-hint-text';
+        dndStatusRow.append(dndStatusDot, dndStatusText);
+
+        let windowsDndActive = false;
+        const renderWindowsDndStatus = () => {
+          if (windowsDndActive) {
+            dndStatusRow.style.borderColor = 'rgba(34, 197, 94, 0.35)';
+            dndStatusRow.style.background = 'rgba(34, 197, 94, 0.08)';
+            dndStatusDot.style.background = '#22c55e';
+            dndStatusDot.style.boxShadow = '0 0 6px rgba(34, 197, 94, 0.65)';
+            dndStatusText.style.color = '#bbf7d0';
+            dndStatusText.textContent = t('settings.islandDndActive');
+          } else {
+            dndStatusRow.style.borderColor = '';
+            dndStatusRow.style.background = '';
+            dndStatusDot.style.background = 'rgba(156, 163, 175, 0.55)';
+            dndStatusDot.style.boxShadow = 'none';
+            dndStatusText.style.color = '';
+            dndStatusText.textContent = t('settings.islandDndInactiveHint');
+          }
+        };
+        renderWindowsDndStatus();
+
+        const refreshWindowsDndStatus = async () => {
+          if (!sec.isConnected) return;
+          const active = await tauriInvoke('get_windows_dnd_active').catch(() => false);
+          if (!sec.isConnected) return;
+          windowsDndActive = Boolean(active);
+          renderWindowsDndStatus();
+        };
 
         const telegramHintRow = document.createElement('div');
         telegramHintRow.className = 'slate-notif-hint-row';
@@ -2915,7 +2951,7 @@ document.addEventListener('DOMContentLoaded', () => {
           monitorField,
           notifTitle,
           islandNotifToggle.item,
-          suppressNativeToggle.item,
+          dndStatusRow,
           telegramHintRow,
           sourcesBox,
           testNotifRow,
@@ -3662,9 +3698,6 @@ document.addEventListener('DOMContentLoaded', () => {
               : true;
           const islandNotifOn = Boolean(currentCfg.island_notifications_enabled);
           islandNotifToggle.input.checked = islandNotifOn;
-          suppressNativeToggle.input.checked = Boolean(currentCfg.island_suppress_native_toasts);
-          suppressNativeToggle.input.disabled = !islandNotifOn;
-          suppressNativeToggle.item.classList.toggle('is-disabled', !islandNotifOn);
           renderNotificationSourceChips();
           gameGuardToggle.input.checked = Boolean(currentCfg.disable_hotkeys_in_fullscreen_games);
           renderHotkeysUI();
@@ -3734,10 +3767,7 @@ document.addEventListener('DOMContentLoaded', () => {
           if (islandNotifToggle.descEl) {
             islandNotifToggle.descEl.textContent = t('settings.islandNotificationsDesc');
           }
-          suppressNativeToggle.titleEl.textContent = t('settings.islandSuppressNative');
-          if (suppressNativeToggle.descEl) {
-            suppressNativeToggle.descEl.textContent = t('settings.islandSuppressNativeDesc');
-          }
+          renderWindowsDndStatus();
           telegramHintText.textContent = t('settings.islandTelegramHint');
           winNotifSettingsBtn.textContent = t('settings.openWindowsNotifSettings');
           sourcesLbl.textContent = t('settings.notificationSourcesLabel');
@@ -3889,14 +3919,6 @@ document.addEventListener('DOMContentLoaded', () => {
           );
         });
 
-        suppressNativeToggle.input.addEventListener('change', () => {
-          const enabled = suppressNativeToggle.input.checked;
-          persistCfg(
-            { island_suppress_native_toasts: enabled },
-            enabled ? 'settings.statusSuppressNativeOn' : 'settings.statusSuppressNativeOff',
-          );
-        });
-
         const addBlockedSourceManually = async () => {
           const raw = addSourceInput.value.trim();
           if (!raw) return;
@@ -3948,8 +3970,14 @@ document.addEventListener('DOMContentLoaded', () => {
             })
             .catch(() => {});
         }
+        refreshWindowsDndStatus();
+        const onWindowFocusDnd = () => {
+          refreshWindowsDndStatus();
+        };
+        window.addEventListener('focus', onWindowFocusDnd);
         const prevOnCloseModal = modalRefs.onClose;
         modalRefs.setOnClose?.(() => {
+          window.removeEventListener('focus', onWindowFocusDnd);
           if (typeof unlistenSources === 'function') {
             unlistenSources();
             unlistenSources = null;

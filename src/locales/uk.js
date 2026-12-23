@@ -222,6 +222,8 @@ export default {
     islandNotificationsDesc: 'Перехоплює системні тости з прокручуванням тексту та прев’ю медіа.',
     islandSuppressNative: 'Приховувати стандартні банери Windows',
     islandSuppressNativeDesc: 'М’яко ховає дубльовані банери Windows після захоплення у Slate.',
+    islandTelegramHint: 'Для Telegram увімкніть у його налаштуваннях: Сповіщення та звуки → Використовувати сповіщення Windows.',
+    openWindowsNotifSettings: 'Параметри Windows',
     notificationSourcesLabel: 'Фільтр джерел сповіщень',
     notificationSourcesHint: 'Натисніть на програму для блокування або додайте назву вручну.',
     blockSourcePlaceholder: 'Заблокувати джерело (напр. Opera)…',
@@ -348,6 +350,7 @@ export default {
     mediaVideo: 'Відео',
     mediaAudio: 'Аудіо',
     mediaFile: 'Файл',
+    clickToOpenTooltip: 'Натисніть, щоб відкрити програму',
   },
   toast: {
     now: 'зараз',

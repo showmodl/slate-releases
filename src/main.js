@@ -2812,6 +2812,20 @@ document.addEventListener('DOMContentLoaded', () => {
           t('settings.islandSuppressNativeDesc'),
         );
 
+        const telegramHintRow = document.createElement('div');
+        telegramHintRow.className = 'slate-notif-hint-row';
+        const telegramHintText = document.createElement('span');
+        telegramHintText.className = 'slate-notif-hint-text';
+        telegramHintText.textContent = t('settings.islandTelegramHint');
+        const winNotifSettingsBtn = document.createElement('button');
+        winNotifSettingsBtn.type = 'button';
+        winNotifSettingsBtn.className = 'slate-btn slate-btn-sm';
+        winNotifSettingsBtn.textContent = t('settings.openWindowsNotifSettings');
+        winNotifSettingsBtn.addEventListener('click', () => {
+          tauriInvoke('open_windows_notification_settings').catch(() => {});
+        });
+        telegramHintRow.append(telegramHintText, winNotifSettingsBtn);
+
         const sourcesBox = document.createElement('div');
         sourcesBox.className = 'slate-notif-sources-box';
         const sourcesLbl = document.createElement('div');
@@ -2902,6 +2916,7 @@ document.addEventListener('DOMContentLoaded', () => {
           notifTitle,
           islandNotifToggle.item,
           suppressNativeToggle.item,
+          telegramHintRow,
           sourcesBox,
           testNotifRow,
           soundField,
@@ -3723,6 +3738,8 @@ document.addEventListener('DOMContentLoaded', () => {
           if (suppressNativeToggle.descEl) {
             suppressNativeToggle.descEl.textContent = t('settings.islandSuppressNativeDesc');
           }
+          telegramHintText.textContent = t('settings.islandTelegramHint');
+          winNotifSettingsBtn.textContent = t('settings.openWindowsNotifSettings');
           sourcesLbl.textContent = t('settings.notificationSourcesLabel');
           sourcesHint.textContent = t('settings.notificationSourcesHint');
           addSourceInput.placeholder = t('settings.blockSourcePlaceholder');

@@ -1027,6 +1027,7 @@ document.addEventListener('DOMContentLoaded', () => {
       sysMediaBadgeEl.hidden = !badgeText;
     }
     updateSysQueueBadge();
+    if (sysViewEl) sysViewEl.title = t('island.clickToOpenTooltip');
     if (sysBlockBtn) sysBlockBtn.title = t('island.blockSourceTooltip');
     if (sysCloseBtn) sysCloseBtn.title = t('island.dismissTooltip');
     if (sysTitleEl) {
@@ -1181,6 +1182,15 @@ document.addEventListener('DOMContentLoaded', () => {
   sysCloseBtn?.addEventListener('click', (ev) => {
     ev.stopPropagation();
     completeSystemNotification({ restoreFocus: true });
+  });
+  sysViewEl?.addEventListener('click', (ev) => {
+    if (ev.target instanceof Element && ev.target.closest('button')) return;
+    const sel = window.getSelection?.();
+    if (sel && sel.toString().trim().length > 0) return;
+    const id = activeSysNotif?.id;
+    if (!id) return;
+    invoke('activate_notification', { id }).catch(() => {});
+    completeSystemNotification({ restoreFocus: false });
   });
   sysBlockBtn?.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -2578,6 +2588,7 @@ document.addEventListener('DOMContentLoaded', () => {
           sysMediaBadgeEl.textContent = badgeText;
           sysMediaBadgeEl.hidden = !badgeText;
         }
+        if (sysViewEl) sysViewEl.title = t('island.clickToOpenTooltip');
         if (sysBlockBtn) sysBlockBtn.title = t('island.blockSourceTooltip');
         if (sysCloseBtn) sysCloseBtn.title = t('island.dismissTooltip');
       } else if (activeLayer === 'media') {

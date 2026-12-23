@@ -222,6 +222,8 @@ export default {
     islandNotificationsDesc: 'Перехватывает системные тосты со скроллом текста и превью медиа.',
     islandSuppressNative: 'Скрывать стандартные баннеры Windows',
     islandSuppressNativeDesc: 'Мягко скрывает дублирующие баннеры Windows после захвата в Slate.',
+    islandTelegramHint: 'Для Telegram включите в его настройках: Уведомления и звуки → Использовать уведомления Windows.',
+    openWindowsNotifSettings: 'Параметры Windows',
     notificationSourcesLabel: 'Фильтр источников уведомлений',
     notificationSourcesHint: 'Нажмите на приложение для блокировки или добавьте имя вручную.',
     blockSourcePlaceholder: 'Заблокировать источник (напр. Opera)…',
@@ -348,6 +350,7 @@ export default {
     mediaVideo: 'Видео',
     mediaAudio: 'Аудио',
     mediaFile: 'Файл',
+    clickToOpenTooltip: 'Нажмите, чтобы открыть приложение',
   },
   toast: {
     now: 'сейчас',

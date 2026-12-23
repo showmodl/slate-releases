@@ -1166,6 +1166,7 @@ pub fn update_app_settings(
         .minimize_to_tray
         .store(full.close_to_tray, Ordering::SeqCst);
     crate::notifications::set_capture_enabled_flag(full.island_notifications_enabled);
+    crate::notifications::sync_windows_dnd_for_settings(&app, &full);
 
     let blacklist_changed = prev_hidden != full.hidden_audio_apps;
     let monitor_changed = prev_monitor != full.target_monitor;

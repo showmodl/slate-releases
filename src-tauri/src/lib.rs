@@ -348,6 +348,8 @@ pub fn run() {
             notifications::block_notification_source,
             notifications::unblock_notification_source,
             notifications::push_test_island_notification,
+            notifications::activate_notification,
+            notifications::open_windows_notification_settings,
             notify_sound::play_notification_sound,
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,
@@ -424,6 +426,7 @@ pub fn run() {
                     }
                 }
                 tauri::RunEvent::Exit => {
+                    notifications::restore_windows_dnd_on_exit(app_handle);
                     clipboard::stop_clipboard_listener();
                     system_app::cleanup_tray(app_handle);
                 }

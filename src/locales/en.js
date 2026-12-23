@@ -222,6 +222,8 @@ export default {
     islandNotificationsDesc: 'Intercept desktop toast notifications with scrolling text and media previews.',
     islandSuppressNative: 'Hide standard Windows notification banners',
     islandSuppressNativeDesc: 'Softly hides duplicate Windows banners after Slate captures them.',
+    islandTelegramHint: 'For Telegram, enable in its settings: Notifications and Sounds → Use Windows notifications.',
+    openWindowsNotifSettings: 'Windows Settings',
     notificationSourcesLabel: 'Notification source filter',
     notificationSourcesHint: 'Click an app to block or allow it, or add a name manually.',
     blockSourcePlaceholder: 'Block source by name (e.g. Opera)…',
@@ -348,6 +350,7 @@ export default {
     mediaVideo: 'Video',
     mediaAudio: 'Audio',
     mediaFile: 'File',
+    clickToOpenTooltip: 'Click to open app',
   },
   toast: {
     now: 'now',

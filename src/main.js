@@ -1,7 +1,11 @@
 import { ensureGamesInitialized } from './games.js';
 import { initAiDrawer } from './ai-drawer.js';
 import { initWidgetsDrawer } from './widgets-drawer.js';
-import { formatDeadlineCountdown } from './widgets-extra.js';
+import {
+  formatDeadlineCountdown,
+  evaluateDeadlineScheduleItem,
+  loadDeadlineNotifyDefaults,
+} from './widgets-extra.js';
 import { openOnboarding, isTourOverlayOpen } from './onboarding.js';
 import {
   openChangelogTour,
@@ -4340,9 +4344,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // --- Глобальный фоновый проверщик дедлайнов (работает и в трее) --------
-  const checkAllWorkspaceDeadlines = () => {
+  // --- Точный планировщик дедлайнов 2.0 (один setTimeout, 0% CPU без задач) ---
+  let deadlineScheduleTimerId = null;
+  const DEADLINE_MAX_TIMEOUT_MS = 600_000;
+  const DEADLINE_MIN_TIMEOUT_MS = 1_000;
+
+  const scheduleNextDeadlineCheck = () => {
+    if (deadlineScheduleTimerId !== null) {
+      clearTimeout(deadlineScheduleTimerId);
+      deadlineScheduleTimerId = null;
+    }
+
     const now = Date.now();
+    let nearestNextAt = null;
+
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
       if (!key || !key.startsWith('slate_workspace_')) continue;
@@ -4357,37 +4372,43 @@ document.addEventListener('DOMContentLoaded', () => {
       let storageDirty = false;
       for (const w of widgets) {
         if (!w || w.type !== 'deadlines' || !Array.isArray(w.data?.items)) continue;
+        const deadlineDefaults = loadDeadlineNotifyDefaults(w.data);
         for (const item of w.data.items) {
-          if (!item || item.done || item.notifyEnabled === false) continue;
-          const targetMs = Date.parse(item.targetIso || '');
-          if (!Number.isFinite(targetMs)) continue;
-          const msLeft = targetMs - now;
-          if (msLeft <= 0) continue;
+          if (!item || item.done) continue;
+          const res = evaluateDeadlineScheduleItem(item, now, deadlineDefaults);
 
-          const minsLeft = msLeft / 60000;
-          const thresholds = Array.isArray(item.thresholds) ? item.thresholds : [];
-          const firedSet = new Set(Array.isArray(item.fired) ? item.fired : []);
-          const crossed = thresholds.filter((t) => minsLeft <= t && !firedSet.has(t));
-          if (crossed.length === 0) continue;
+          if (res.action === 'expired') {
+            item.expiredNotified = true;
+            storageDirty = true;
+            window.dispatchEvent(
+              new CustomEvent('slate:deadlines-fired', {
+                detail: { widgetId: w.id, itemId: item.id, expiredNotified: true },
+              }),
+            );
+            tauriInvoke('push_deadline_toast', {
+              kind: 'deadline_expired',
+              title: t('deadlines.expiredToastTitle'),
+              subtitle: item.title,
+            }).catch(() => {});
+          } else if (res.action === 'remind') {
+            item.lastRemindedAt = now;
+            storageDirty = true;
+            window.dispatchEvent(
+              new CustomEvent('slate:deadlines-fired', {
+                detail: { widgetId: w.id, itemId: item.id, lastRemindedAt: now },
+              }),
+            );
+            tauriInvoke('push_deadline_toast', {
+              kind: 'deadline_reminder',
+              title: item.title,
+              subtitle: t('toast.deadlineRemaining', { time: formatDeadlineCountdown(res.msLeft) }),
+            }).catch(() => {});
+          }
 
-          const smallestCrossed = Math.min(...crossed);
-          thresholds.forEach((t) => {
-            if (t >= smallestCrossed) firedSet.add(t);
-          });
-          item.fired = Array.from(firedSet);
-          storageDirty = true;
-
-          const urgency = minsLeft <= 720 ? 'critical' : minsLeft < 4320 ? 'warn' : 'calm';
-          window.dispatchEvent(
-            new CustomEvent('slate:deadlines-fired', {
-              detail: { widgetId: w.id, itemId: item.id, fired: item.fired },
-            }),
-          );
-          tauriInvoke('show_deadline_toast', {
-            title: item.title,
-            subtitle: t('toast.deadlineRemaining', { time: formatDeadlineCountdown(msLeft) }),
-            urgency,
-          }).catch(() => {});
+          if (res.nextCheckAt !== null && Number.isFinite(res.nextCheckAt)) {
+            nearestNextAt =
+              nearestNextAt === null ? res.nextCheckAt : Math.min(nearestNextAt, res.nextCheckAt);
+          }
         }
       }
 
@@ -4399,10 +4420,25 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
     }
+
+    if (nearestNextAt !== null) {
+      const waitMs = Math.max(
+        DEADLINE_MIN_TIMEOUT_MS,
+        Math.min(DEADLINE_MAX_TIMEOUT_MS, nearestNextAt - Date.now()),
+      );
+      deadlineScheduleTimerId = setTimeout(scheduleNextDeadlineCheck, waitMs);
+    }
   };
 
-  setTimeout(checkAllWorkspaceDeadlines, 3500);
-  setInterval(checkAllWorkspaceDeadlines, 20000);
+  window.addEventListener('slate:deadlines-changed', scheduleNextDeadlineCheck);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') scheduleNextDeadlineCheck();
+  });
+  window.addEventListener('slate:sleep-changed', (e) => {
+    if (!e.detail?.sleeping) scheduleNextDeadlineCheck();
+  });
+
+  setTimeout(scheduleNextDeadlineCheck, 2500);
   setTimeout(() => {
     if (!isMainSleeping) runUpdateCheck({ silent: true });
   }, 5000);

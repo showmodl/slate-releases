@@ -429,6 +429,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'island-toast-ocr-ok',
         'island-toast-ocr-empty',
         'island-toast-pomodoro',
+        'island-toast-deadline-reminder',
+        'island-toast-deadline-expired',
       );
     }
   };
@@ -491,6 +493,36 @@ document.addEventListener('DOMContentLoaded', () => {
           ['line', { x1: '6', x2: '6', y1: '2', y2: '4' }],
           ['line', { x1: '10', x2: '10', y1: '2', y2: '4' }],
           ['line', { x1: '14', x2: '14', y1: '2', y2: '4' }],
+        ];
+    for (const [tag, attrs] of nodes) {
+      const node = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      svg.appendChild(node);
+    }
+    return svg;
+  };
+
+  const makeDeadlineToastSvg = (isExpired) => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const nodes = isExpired
+      ? [
+          ['circle', { cx: '12', cy: '12', r: '9' }],
+          ['line', { x1: '12', x2: '12', y1: '8', y2: '12' }],
+          ['line', { x1: '12', x2: '12.01', y1: '16', y2: '16' }],
+        ]
+      : [
+          ['circle', { cx: '12', cy: '12', r: '9' }],
+          ['polyline', { points: '12 7 12 12 15.5 14' }],
         ];
     for (const [tag, attrs] of nodes) {
       const node = document.createElementNS(ns, tag);
@@ -629,6 +661,8 @@ document.addEventListener('DOMContentLoaded', () => {
       'island-toast-ocr-ok',
       'island-toast-ocr-empty',
       'island-toast-pomodoro',
+      'island-toast-deadline-reminder',
+      'island-toast-deadline-expired',
     );
     capsule.classList.add(`toast-urgency-${urgency}`);
 
@@ -640,6 +674,8 @@ document.addEventListener('DOMContentLoaded', () => {
       kind === 'pomodoro_short' ||
       kind === 'pomodoro_long' ||
       kind === 'pomodoro';
+    const isDeadlineReminder = kind === 'deadline_reminder';
+    const isDeadlineExpired = kind === 'deadline_expired';
     const isInteractive = Boolean(item.interactive || (Array.isArray(item.actions) && item.actions.length > 0));
 
     let badge = t('toast.infoBadge');
@@ -661,6 +697,12 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (isPomodoroToast) {
       capsule.classList.add('island-toast-pomodoro');
       badge = 'POMODORO';
+    } else if (isDeadlineReminder) {
+      capsule.classList.add('island-toast-deadline-reminder');
+      badge = t('deadlines.islandBadgeReminder');
+    } else if (isDeadlineExpired) {
+      capsule.classList.add('island-toast-deadline-expired');
+      badge = t('deadlines.islandBadgeExpired');
     } else if (kind === 'greeting') {
       badge = 'SLATE';
       icon = '✦';
@@ -719,6 +761,8 @@ document.addEventListener('DOMContentLoaded', () => {
         toastIconEl.textContent = kind === 'ocr_ok' ? '✓' : '○';
       } else if (isPomodoroToast) {
         toastIconEl.replaceChildren(makePomodoroToastSvg(kind === 'pomodoro_focus'));
+      } else if (isDeadlineReminder || isDeadlineExpired) {
+        toastIconEl.replaceChildren(makeDeadlineToastSvg(isDeadlineExpired));
       } else {
         toastIconEl.textContent = icon;
       }
@@ -936,9 +980,9 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    if (item.id === 'pomodoro-event') {
+    if (item.id === 'pomodoro-event' || item.id === 'deadline-event') {
       for (let i = notificationQueue.length - 1; i >= 0; i -= 1) {
-        if (notificationQueue[i]?.id === 'pomodoro-event') {
+        if (notificationQueue[i]?.id === item.id) {
           notificationQueue.splice(i, 1);
         }
       }
@@ -949,7 +993,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showToastItem(item);
         return;
       }
-      if (activeLayer === 'toast' && activeToast && !toastClosing && activeToast.id === 'pomodoro-event') {
+      if (activeLayer === 'toast' && activeToast && !toastClosing && activeToast.id === item.id) {
         showToastItem(item);
         return;
       }

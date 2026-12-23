@@ -55,6 +55,196 @@ export const DEADLINE_THRESHOLD_DEFS = [
 const VALID_DEADLINE_THRESHOLDS = new Set(DEADLINE_THRESHOLD_DEFS.map((d) => d.min));
 const DEFAULT_DEADLINE_THRESHOLDS = DEADLINE_THRESHOLD_DEFS.map((d) => d.min);
 
+export const DEADLINE_REMIND_BEFORE_OPTIONS = [
+  { value: 0, labelKey: 'deadlines.remindOff' },
+  { value: 15, labelKey: 'deadlines.remind15m' },
+  { value: 60, labelKey: 'deadlines.remind1h' },
+  { value: 180, labelKey: 'deadlines.remind3h' },
+  { value: 1440, labelKey: 'deadlines.remind1d' },
+  { value: 4320, labelKey: 'deadlines.remind3d' },
+  { value: 10080, labelKey: 'deadlines.remind7d' }
+];
+const VALID_REMIND_BEFORE = new Set(DEADLINE_REMIND_BEFORE_OPTIONS.map((o) => o.value));
+
+export const DEADLINE_REMIND_EVERY_OPTIONS = [
+  { value: 0, labelKey: 'deadlines.everyOnce' },
+  { value: 30, labelKey: 'deadlines.every30m' },
+  { value: 60, labelKey: 'deadlines.every1h' },
+  { value: 180, labelKey: 'deadlines.every3h' },
+  { value: 1440, labelKey: 'deadlines.every1d' }
+];
+const VALID_REMIND_EVERY = new Set(DEADLINE_REMIND_EVERY_OPTIONS.map((o) => o.value));
+
+export const DEADLINE_DEFAULTS_STORAGE_KEY = 'slate_deadline_notify_defaults';
+
+export function normalizeDeadlineNotifyDefaults(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const enabled = src.enabled !== undefined ? Boolean(src.enabled) : true;
+  const rawBefore = Number(src.remindBeforeMinutes);
+  const remindBeforeMinutes = VALID_REMIND_BEFORE.has(rawBefore) ? rawBefore : 1440;
+  const rawEvery = Number(src.remindEveryMinutes);
+  const remindEveryMinutes = VALID_REMIND_EVERY.has(rawEvery) ? rawEvery : 0;
+  const notifyOnExpire = src.notifyOnExpire !== undefined ? Boolean(src.notifyOnExpire) : true;
+  return { enabled, remindBeforeMinutes, remindEveryMinutes, notifyOnExpire };
+}
+
+export function loadDeadlineNotifyDefaults(fallbackWidgetData = null) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(DEADLINE_DEFAULTS_STORAGE_KEY);
+      if (saved) return normalizeDeadlineNotifyDefaults(JSON.parse(saved));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (fallbackWidgetData && typeof fallbackWidgetData === 'object') {
+    return normalizeDeadlineNotifyDefaults({
+      enabled:
+        fallbackWidgetData.defaultNotify !== undefined
+          ? Boolean(fallbackWidgetData.defaultNotify)
+          : true,
+      remindBeforeMinutes: fallbackWidgetData.defaultRemindBeforeMinutes,
+      remindEveryMinutes: fallbackWidgetData.defaultRemindEveryMinutes,
+      notifyOnExpire: fallbackWidgetData.defaultNotifyOnExpire
+    });
+  }
+  return normalizeDeadlineNotifyDefaults(null);
+}
+
+export function saveDeadlineNotifyDefaults(next) {
+  const normalized = normalizeDeadlineNotifyDefaults(next);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DEADLINE_DEFAULTS_STORAGE_KEY, JSON.stringify(normalized));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return normalized;
+}
+
+function isLegacyCustomDeadlineItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.notifyEnabled === false || item.notifyOnExpire === false) return true;
+  if (item.remindBeforeMinutes !== undefined && Number(item.remindBeforeMinutes) !== 1440) {
+    return true;
+  }
+  if (item.remindEveryMinutes !== undefined && Number(item.remindEveryMinutes) !== 0) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveEffectiveDeadlineNotify(item, globalDefaults = null) {
+  const defaults = normalizeDeadlineNotifyDefaults(globalDefaults);
+  const isCustom =
+    item?.customNotify === true
+      ? true
+      : item?.customNotify === false
+        ? false
+        : isLegacyCustomDeadlineItem(item);
+
+  if (isCustom) {
+    const rawBefore = Number(item.remindBeforeMinutes);
+    const rawEvery = Number(item.remindEveryMinutes);
+    return {
+      remindBeforeMinutes: VALID_REMIND_BEFORE.has(rawBefore) ? rawBefore : 0,
+      remindEveryMinutes: VALID_REMIND_EVERY.has(rawEvery) ? rawEvery : 0,
+      notifyOnExpire: item.notifyOnExpire !== false
+    };
+  }
+  if (!defaults.enabled) {
+    return { remindBeforeMinutes: 0, remindEveryMinutes: 0, notifyOnExpire: false };
+  }
+  return {
+    remindBeforeMinutes: defaults.remindBeforeMinutes,
+    remindEveryMinutes: defaults.remindEveryMinutes,
+    notifyOnExpire: defaults.notifyOnExpire
+  };
+}
+
+function formatLocalDatePart(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function formatLocalTimePart(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function normalizeDueTime(raw, fallback = '23:59') {
+  const s = String(raw ?? '').trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!m) return fallback;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return fallback;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function getDeadlineTimestamp(item) {
+  if (!item || typeof item !== 'object') return NaN;
+  if (typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)) {
+    const [y, mo, d] = item.date.split('-').map(Number);
+    const timeStr = normalizeDueTime(item.dueTime, '23:59');
+    const [hh, mm] = timeStr.split(':').map(Number);
+    return new Date(y, mo - 1, d, hh, mm, 0, 0).getTime();
+  }
+  return Date.parse(item.targetIso || '');
+}
+
+export function evaluateDeadlineScheduleItem(item, nowMs, globalDefaults = null) {
+  if (!item || item.done) {
+    return { action: null, nextCheckAt: null, msLeft: NaN };
+  }
+  const dueTs = getDeadlineTimestamp(item);
+  if (!Number.isFinite(dueTs)) {
+    return { action: null, nextCheckAt: null, msLeft: NaN };
+  }
+  const msLeft = dueTs - nowMs;
+  const eff = resolveEffectiveDeadlineNotify(item, globalDefaults ?? loadDeadlineNotifyDefaults());
+
+  if (nowMs >= dueTs) {
+    if (eff.notifyOnExpire && !item.expiredNotified) {
+      return { action: 'expired', nextCheckAt: null, msLeft };
+    }
+    return { action: null, nextCheckAt: null, msLeft };
+  }
+
+  let nextAt = eff.notifyOnExpire && !item.expiredNotified ? dueTs : null;
+  const beforeMin = eff.remindBeforeMinutes;
+  const everyMin = eff.remindEveryMinutes;
+  const lastReminded = Number.isFinite(Number(item.lastRemindedAt)) ? Number(item.lastRemindedAt) : null;
+
+  if (beforeMin > 0) {
+    const windowStart = dueTs - beforeMin * 60_000;
+    if (nowMs >= windowStart) {
+      const dueNow =
+        everyMin === 0
+          ? !lastReminded || lastReminded < windowStart
+          : !lastReminded || nowMs - lastReminded >= everyMin * 60_000;
+      if (dueNow) {
+        const afterNext =
+          everyMin > 0 ? Math.min(dueTs, nowMs + everyMin * 60_000) : nextAt;
+        return { action: 'remind', nextCheckAt: afterNext, msLeft };
+      }
+      if (everyMin > 0 && lastReminded) {
+        const nextRepeat = lastReminded + everyMin * 60_000;
+        if (nextRepeat < dueTs) {
+          nextAt = nextAt === null ? nextRepeat : Math.min(nextAt, nextRepeat);
+        }
+      }
+    } else {
+      nextAt = nextAt === null ? windowStart : Math.min(nextAt, windowStart);
+    }
+  }
+
+  return { action: null, nextCheckAt: nextAt, msLeft };
+}
+
 function formatCategoryName(cat) {
   if (cat?.id === 'cat-default' && getAllTranslations('shelf.defaultCategory').includes(cat.name)) {
     return t('shelf.defaultCategory');
@@ -117,20 +307,65 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
     return {};
   }
   if (type === 'deadlines') {
-    const defaultNotify = rawData?.defaultNotify !== undefined ? Boolean(rawData.defaultNotify) : true;
+    const defaults = loadDeadlineNotifyDefaults(rawData);
+    const defaultNotify = defaults.enabled;
     const rawThresholds = Array.isArray(rawData?.defaultThresholds)
       ? rawData.defaultThresholds.map((n) => Number(n)).filter((n) => VALID_DEADLINE_THRESHOLDS.has(n))
       : null;
     const defaultThresholds =
       rawThresholds !== null ? Array.from(new Set(rawThresholds)) : [...DEFAULT_DEADLINE_THRESHOLDS];
 
+    const now = Date.now();
     const items = Array.isArray(rawData?.items)
       ? rawData.items
           .map((item) => {
             if (!item || typeof item !== 'object') return null;
             const title = String(item.title ?? '').trim();
-            const targetMs = Date.parse(item.targetIso || '');
+            const parsedLegacyMs = Date.parse(item.targetIso || '');
+            const hasExplicitDate =
+              typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date);
+            const date = hasExplicitDate
+              ? item.date
+              : Number.isFinite(parsedLegacyMs)
+                ? formatLocalDatePart(parsedLegacyMs)
+                : '';
+            const dueTime = item.dueTime
+              ? normalizeDueTime(item.dueTime, '23:59')
+              : Number.isFinite(parsedLegacyMs)
+                ? formatLocalTimePart(parsedLegacyMs)
+                : '23:59';
+            const targetMs = hasExplicitDate
+              ? getDeadlineTimestamp({ date, dueTime })
+              : parsedLegacyMs;
             if (!title || !Number.isFinite(targetMs)) return null;
+
+            const legacyNotify =
+              item.notifyEnabled !== undefined ? Boolean(item.notifyEnabled) : defaultNotify;
+            const rawBefore = Number(item.remindBeforeMinutes);
+            const remindBeforeMinutes = VALID_REMIND_BEFORE.has(rawBefore)
+              ? rawBefore
+              : legacyNotify
+                ? 1440
+                : 0;
+            const rawEvery = Number(item.remindEveryMinutes);
+            const remindEveryMinutes = VALID_REMIND_EVERY.has(rawEvery) ? rawEvery : 0;
+            const notifyOnExpire =
+              item.notifyOnExpire !== undefined ? Boolean(item.notifyOnExpire) : true;
+            const customNotify =
+              item.customNotify !== undefined
+                ? Boolean(item.customNotify)
+                : isLegacyCustomDeadlineItem(item);
+            const lastRemindedAt =
+              item.lastRemindedAt !== null &&
+              item.lastRemindedAt !== undefined &&
+              Number.isFinite(Number(item.lastRemindedAt))
+                ? Number(item.lastRemindedAt)
+                : null;
+            const expiredNotified =
+              item.expiredNotified !== undefined
+                ? Boolean(item.expiredNotified)
+                : targetMs <= now;
+
             const thresholds = Array.isArray(item.thresholds)
               ? Array.from(
                   new Set(item.thresholds.map((n) => Number(n)).filter((n) => VALID_DEADLINE_THRESHOLDS.has(n)))
@@ -141,12 +376,21 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
                   new Set(item.fired.map((n) => Number(n)).filter((n) => VALID_DEADLINE_THRESHOLDS.has(n)))
                 )
               : [];
+
             return {
               id: typeof item.id === 'string' && item.id ? item.id : generateId(),
               title,
+              date,
+              dueTime,
               targetIso: new Date(targetMs).toISOString(),
               done: Boolean(item.done),
-              notifyEnabled: item.notifyEnabled !== undefined ? Boolean(item.notifyEnabled) : defaultNotify,
+              customNotify,
+              notifyEnabled: remindBeforeMinutes > 0 || notifyOnExpire,
+              remindBeforeMinutes,
+              remindEveryMinutes,
+              notifyOnExpire,
+              lastRemindedAt,
+              expiredNotified,
               thresholds,
               fired
             };
@@ -154,7 +398,14 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
           .filter(Boolean)
       : [];
 
-    return { defaultNotify, defaultThresholds, items };
+    return {
+      defaultNotify: defaults.enabled,
+      defaultRemindBeforeMinutes: defaults.remindBeforeMinutes,
+      defaultRemindEveryMinutes: defaults.remindEveryMinutes,
+      defaultNotifyOnExpire: defaults.notifyOnExpire,
+      defaultThresholds,
+      items
+    };
   }
   if (type === 'shelf') {
     const rawCats = Array.isArray(rawData?.categories)
@@ -2000,7 +2251,7 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
  * ========================================================================== */
 
 export function formatDeadlineCountdown(msLeft) {
-  if (!Number.isFinite(msLeft) || msLeft <= 0) return t('deadlines.expired');
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return t('deadlines.timeUpBadge');
   const totalSec = Math.floor(msLeft / 1000);
   const days = Math.floor(totalSec / 86400);
   const hours = Math.floor((totalSec % 86400) / 3600);
@@ -2015,11 +2266,15 @@ export function formatDeadlineCountdown(msLeft) {
 
 function getDeadlineUrgency(item, nowMs) {
   if (item.done) return 'done';
-  const msLeft = Date.parse(item.targetIso) - nowMs;
+  const msLeft = getDeadlineTimestamp(item) - nowMs;
   if (!Number.isFinite(msLeft) || msLeft <= 0) return 'expired';
   if (msLeft < 24 * 3600_000) return 'critical';
   if (msLeft < 72 * 3600_000) return 'warn';
   return 'calm';
+}
+
+function notifyDeadlinesChanged() {
+  window.dispatchEvent(new CustomEvent('slate:deadlines-changed'));
 }
 
 function toDatetimeLocalValue(isoOrMs) {
@@ -2069,7 +2324,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
 
   toolbar.append(addToggleBtn, notifBtn);
 
-  // Collapsible notification settings
+  // Collapsible unified notification defaults
   const notifPanel = document.createElement('div');
   notifPanel.className = 'deadlines-settings-panel';
   notifPanel.hidden = true;
@@ -2078,73 +2333,107 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   masterLabel.className = 'deadlines-check-label';
   const masterCheck = document.createElement('input');
   masterCheck.type = 'checkbox';
-  masterCheck.checked = Boolean(widget.data.defaultNotify);
   const masterSpan = document.createElement('span');
-  masterSpan.textContent = t('deadlines.sideNotifMaster');
+  masterSpan.textContent = t('deadlines.notifyMasterLabel');
   masterLabel.append(masterCheck, masterSpan);
 
-  const pillsGrid = document.createElement('div');
-  pillsGrid.className = 'deadlines-threshold-grid';
+  const defRemindRow = document.createElement('div');
+  defRemindRow.className = 'deadlines-form-row';
 
-  const pillMap = new Map();
+  const defBeforeWrap = document.createElement('label');
+  defBeforeWrap.className = 'deadlines-field';
+  const defBeforeLbl = document.createElement('span');
+  defBeforeLbl.className = 'deadlines-field-label';
+  const defBeforeSelect = document.createElement('select');
+  defBeforeSelect.className = 'deadlines-select';
+  for (const optDef of DEADLINE_REMIND_BEFORE_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = String(optDef.value);
+    opt.textContent = t(optDef.labelKey);
+    defBeforeSelect.appendChild(opt);
+  }
+  defBeforeWrap.append(defBeforeLbl, defBeforeSelect);
+
+  const defEveryWrap = document.createElement('label');
+  defEveryWrap.className = 'deadlines-field';
+  const defEveryLbl = document.createElement('span');
+  defEveryLbl.className = 'deadlines-field-label';
+  const defEverySelect = document.createElement('select');
+  defEverySelect.className = 'deadlines-select';
+  for (const optDef of DEADLINE_REMIND_EVERY_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = String(optDef.value);
+    opt.textContent = t(optDef.labelKey);
+    defEverySelect.appendChild(opt);
+  }
+  defEveryWrap.append(defEveryLbl, defEverySelect);
+  defRemindRow.append(defBeforeWrap, defEveryWrap);
+
+  const defExpireLabel = document.createElement('label');
+  defExpireLabel.className = 'deadlines-check-label';
+  const defExpireCheck = document.createElement('input');
+  defExpireCheck.type = 'checkbox';
+  const defExpireText = document.createElement('span');
+  defExpireLabel.append(defExpireCheck, defExpireText);
+
   const syncNotifUi = () => {
     notifBtn.classList.toggle('is-active', !notifPanel.hidden);
-    const activeSet = new Set(widget.data.defaultThresholds || []);
-    pillMap.forEach((btn, min) => {
-      btn.classList.toggle('is-selected', activeSet.has(min));
-    });
+    const defaults = loadDeadlineNotifyDefaults(widget.data);
+    masterCheck.checked = defaults.enabled;
+    defBeforeSelect.value = String(defaults.remindBeforeMinutes);
+    defEverySelect.value = String(defaults.remindEveryMinutes);
+    defExpireCheck.checked = defaults.notifyOnExpire;
+
+    const disabledAll = !defaults.enabled;
+    defRemindRow.classList.toggle('is-disabled', disabledAll);
+    defExpireLabel.classList.toggle('is-disabled', disabledAll);
+    defBeforeSelect.disabled = disabledAll;
+    defExpireCheck.disabled = disabledAll;
+    const everyOff = disabledAll || defaults.remindBeforeMinutes === 0;
+    defEverySelect.disabled = everyOff;
+    defEveryWrap.classList.toggle('is-disabled', !disabledAll && defaults.remindBeforeMinutes === 0);
   };
 
-  DEADLINE_THRESHOLD_DEFS.forEach((def) => {
-    const pill = document.createElement('button');
-    pill.type = 'button';
-    pill.className = 'deadline-threshold-pill';
-    pill.textContent = t(def.labelKey);
-    pill.addEventListener('click', () => {
-      const set = new Set(widget.data.defaultThresholds || []);
-      if (set.has(def.min)) set.delete(def.min);
-      else set.add(def.min);
-      const next = DEADLINE_THRESHOLD_DEFS.map((d) => d.min).filter((m) => set.has(m));
-      widget.data.defaultThresholds = next;
-
-      for (const item of widget.data.items) {
-        item.thresholds = [...next];
-        const targetMs = Date.parse(item.targetIso);
-        const passed = premarkPassedThresholds(targetMs, next);
-        const firedSet = new Set(item.fired || []);
-        passed.forEach((p) => firedSet.add(p));
-        item.fired = Array.from(firedSet);
-      }
-
-      syncNotifUi();
-      helpers.save();
+  const persistGlobalDefaults = () => {
+    const saved = saveDeadlineNotifyDefaults({
+      enabled: masterCheck.checked,
+      remindBeforeMinutes: Number(defBeforeSelect.value),
+      remindEveryMinutes: Number(defEverySelect.value),
+      notifyOnExpire: defExpireCheck.checked
     });
-    pillMap.set(def.min, pill);
-    pillsGrid.appendChild(pill);
-  });
+    widget.data.defaultNotify = saved.enabled;
+    widget.data.defaultRemindBeforeMinutes = saved.remindBeforeMinutes;
+    widget.data.defaultRemindEveryMinutes = saved.remindEveryMinutes;
+    widget.data.defaultNotifyOnExpire = saved.notifyOnExpire;
+    syncNotifUi();
+    helpers.save();
+    updateSpoilerText();
+    renderList();
+    notifyDeadlinesChanged();
+  };
+
+  masterCheck.addEventListener('change', persistGlobalDefaults);
+  defBeforeSelect.addEventListener('change', persistGlobalDefaults);
+  defEverySelect.addEventListener('change', persistGlobalDefaults);
+  defExpireCheck.addEventListener('change', persistGlobalDefaults);
 
   const testToastBtn = document.createElement('button');
   testToastBtn.type = 'button';
-  testToastBtn.className = 'shelf-action-btn';
+  testToastBtn.className = 'shelf-action-btn deadlines-test-btn';
   testToastBtn.textContent = t('deadlines.testToastBtn');
   testToastBtn.addEventListener('click', () => {
     helpers
-      .invoke('show_deadline_toast', {
+      .invoke('push_deadline_toast', {
+        kind: 'deadline_reminder',
         title: t('deadlines.testToastTitle'),
-        subtitle: t('deadlines.testToastSubtitle'),
-        urgency: 'warn'
+        subtitle: t('deadlines.testToastSubtitle')
       })
       .catch(() => {});
   });
 
-  masterCheck.addEventListener('change', () => {
-    widget.data.defaultNotify = masterCheck.checked;
-    helpers.save();
-  });
+  notifPanel.append(masterLabel, defRemindRow, defExpireLabel, testToastBtn);
 
-  notifPanel.append(masterLabel, pillsGrid, testToastBtn);
-
-  // Collapsible Add/Edit form
+  // Collapsible Add/Edit form (Deadlines 2.0)
   const formEl = document.createElement('form');
   formEl.className = 'deadlines-form';
   formEl.hidden = true;
@@ -2158,19 +2447,145 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const dtRow = document.createElement('div');
   dtRow.className = 'deadlines-form-row';
 
+  const dateWrap = document.createElement('label');
+  dateWrap.className = 'deadlines-field';
+  const dateLbl = document.createElement('span');
+  dateLbl.className = 'deadlines-field-label';
   const dateInput = document.createElement('input');
-  dateInput.type = 'datetime-local';
+  dateInput.type = 'date';
   dateInput.className = 'deadlines-dt-input';
+  dateWrap.append(dateLbl, dateInput);
 
-  const itemNotifyLabel = document.createElement('label');
-  itemNotifyLabel.className = 'deadlines-check-label';
-  const itemNotifyCheck = document.createElement('input');
-  itemNotifyCheck.type = 'checkbox';
-  const itemNotifyText = document.createElement('span');
-  itemNotifyText.textContent = t('deadlines.remindCheck');
-  itemNotifyLabel.append(itemNotifyCheck, itemNotifyText);
+  const timeWrap = document.createElement('label');
+  timeWrap.className = 'deadlines-field deadlines-field-time';
+  const timeLbl = document.createElement('span');
+  timeLbl.className = 'deadlines-field-label';
+  const timeInput = document.createElement('input');
+  timeInput.type = 'time';
+  timeInput.className = 'deadlines-dt-input';
+  timeWrap.append(timeLbl, timeInput);
 
-  dtRow.append(dateInput, itemNotifyLabel);
+  dtRow.append(dateWrap, timeWrap);
+
+  const spoilerBtn = document.createElement('button');
+  spoilerBtn.type = 'button';
+  spoilerBtn.className = 'deadlines-spoiler-btn';
+  const spoilerLabel = document.createElement('span');
+  spoilerLabel.className = 'deadlines-spoiler-label';
+  const spoilerCaret = document.createElement('span');
+  spoilerCaret.className = 'deadlines-spoiler-caret';
+  spoilerBtn.append(spoilerLabel, spoilerCaret);
+
+  const customBox = document.createElement('div');
+  customBox.className = 'deadlines-custom-box';
+  customBox.hidden = true;
+
+  const remindRow = document.createElement('div');
+  remindRow.className = 'deadlines-form-row';
+
+  const beforeWrap = document.createElement('label');
+  beforeWrap.className = 'deadlines-field';
+  const beforeLbl = document.createElement('span');
+  beforeLbl.className = 'deadlines-field-label';
+  const beforeSelect = document.createElement('select');
+  beforeSelect.className = 'deadlines-select';
+  for (const optDef of DEADLINE_REMIND_BEFORE_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = String(optDef.value);
+    opt.textContent = t(optDef.labelKey);
+    beforeSelect.appendChild(opt);
+  }
+  beforeWrap.append(beforeLbl, beforeSelect);
+
+  const everyWrap = document.createElement('label');
+  everyWrap.className = 'deadlines-field';
+  const everyLbl = document.createElement('span');
+  everyLbl.className = 'deadlines-field-label';
+  const everySelect = document.createElement('select');
+  everySelect.className = 'deadlines-select';
+  for (const optDef of DEADLINE_REMIND_EVERY_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = String(optDef.value);
+    opt.textContent = t(optDef.labelKey);
+    everySelect.appendChild(opt);
+  }
+  everyWrap.append(everyLbl, everySelect);
+
+  remindRow.append(beforeWrap, everyWrap);
+
+  let formCustomNotify = false;
+
+  const syncEveryDisabled = () => {
+    const off = Number(beforeSelect.value) === 0;
+    everySelect.disabled = off;
+    everyWrap.classList.toggle('is-disabled', off);
+  };
+
+  const expireLabel = document.createElement('label');
+  expireLabel.className = 'deadlines-check-label';
+  const expireCheck = document.createElement('input');
+  expireCheck.type = 'checkbox';
+  const expireText = document.createElement('span');
+  expireLabel.append(expireCheck, expireText);
+
+  const useDefaultBtn = document.createElement('button');
+  useDefaultBtn.type = 'button';
+  useDefaultBtn.className = 'deadlines-reset-default-btn';
+  useDefaultBtn.hidden = true;
+
+  const updateSpoilerText = () => {
+    spoilerCaret.textContent = customBox.hidden ? '▾' : '▴';
+    spoilerBtn.classList.toggle('is-custom', formCustomNotify);
+    useDefaultBtn.hidden = !formCustomNotify;
+    if (!formCustomNotify) {
+      spoilerLabel.textContent = t('deadlines.spoilerDefault');
+      return;
+    }
+    const beforeVal = Number(beforeSelect.value);
+    const everyVal = Number(everySelect.value);
+    if (beforeVal === 0 && !expireCheck.checked) {
+      spoilerLabel.textContent = t('deadlines.spoilerOff');
+      return;
+    }
+    const parts = [];
+    if (beforeVal > 0) {
+      const bDef = DEADLINE_REMIND_BEFORE_OPTIONS.find((o) => o.value === beforeVal);
+      if (bDef) parts.push(t(bDef.labelKey));
+      if (everyVal > 0) {
+        const eDef = DEADLINE_REMIND_EVERY_OPTIONS.find((o) => o.value === everyVal);
+        if (eDef) parts.push(t(eDef.labelKey));
+      }
+    } else if (expireCheck.checked) {
+      parts.push(t('deadlines.notifyOnExpireCheck'));
+    }
+    spoilerLabel.textContent = t('deadlines.spoilerCustom', { summary: parts.join(' · ') });
+  };
+
+  const onFormCustomChange = () => {
+    formCustomNotify = true;
+    syncEveryDisabled();
+    updateSpoilerText();
+  };
+  beforeSelect.addEventListener('change', onFormCustomChange);
+  everySelect.addEventListener('change', onFormCustomChange);
+  expireCheck.addEventListener('change', onFormCustomChange);
+
+  spoilerBtn.addEventListener('click', () => {
+    customBox.hidden = !customBox.hidden;
+    updateSpoilerText();
+  });
+
+  useDefaultBtn.addEventListener('click', () => {
+    formCustomNotify = false;
+    const defaults = loadDeadlineNotifyDefaults(widget.data);
+    beforeSelect.value = String(defaults.remindBeforeMinutes);
+    everySelect.value = String(defaults.remindEveryMinutes);
+    expireCheck.checked = defaults.notifyOnExpire;
+    syncEveryDisabled();
+    updateSpoilerText();
+  });
+
+  customBox.append(remindRow, expireLabel, useDefaultBtn);
 
   const formBtns = document.createElement('div');
   formBtns.className = 'deadlines-form-row';
@@ -2185,7 +2600,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   cancelBtn.textContent = t('common.cancel');
 
   formBtns.append(saveBtn, cancelBtn);
-  formEl.append(titleInput, dtRow, formBtns);
+  formEl.append(titleInput, dtRow, spoilerBtn, customBox, formBtns);
 
   const listEl = document.createElement('div');
   listEl.className = 'deadlines-list';
@@ -2199,10 +2614,36 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const openFormFor = (item = null) => {
     notifPanel.hidden = true;
     syncNotifUi();
+    customBox.hidden = true;
+    const defaults = loadDeadlineNotifyDefaults(widget.data);
     editingId = item ? item.id : null;
     titleInput.value = item ? item.title : '';
-    dateInput.value = item ? toDatetimeLocalValue(item.targetIso) : defaultTomorrowDatetimeValue();
-    itemNotifyCheck.checked = item ? Boolean(item.notifyEnabled) : Boolean(widget.data.defaultNotify);
+    if (item) {
+      const ts = getDeadlineTimestamp(item);
+      dateInput.value = item.date || (Number.isFinite(ts) ? formatLocalDatePart(ts) : '');
+      timeInput.value = normalizeDueTime(
+        item.dueTime,
+        Number.isFinite(ts) ? formatLocalTimePart(ts) : '23:59'
+      );
+      formCustomNotify =
+        item.customNotify !== undefined ? Boolean(item.customNotify) : isLegacyCustomDeadlineItem(item);
+      const eff = formCustomNotify ? resolveEffectiveDeadlineNotify(item, defaults) : defaults;
+      beforeSelect.value = String(eff.remindBeforeMinutes);
+      everySelect.value = String(eff.remindEveryMinutes);
+      expireCheck.checked = eff.notifyOnExpire;
+    } else {
+      const defMs = Date.now() + 24 * 3600_000;
+      const d = new Date(defMs);
+      d.setHours(18, 0, 0, 0);
+      dateInput.value = formatLocalDatePart(d.getTime());
+      timeInput.value = '18:00';
+      formCustomNotify = false;
+      beforeSelect.value = String(defaults.remindBeforeMinutes);
+      everySelect.value = String(defaults.remindEveryMinutes);
+      expireCheck.checked = defaults.notifyOnExpire;
+    }
+    syncEveryDisabled();
+    updateSpoilerText();
     formEl.hidden = false;
     titleInput.focus();
   };
@@ -2231,12 +2672,30 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     rowRefs.forEach((ref, itemId) => {
       const item = widget.data.items.find((it) => it.id === itemId);
       if (!item) return;
-      const msLeft = Date.parse(item.targetIso) - now;
+      const msLeft = getDeadlineTimestamp(item) - now;
       const urgency = getDeadlineUrgency(item, now);
       ref.row.classList.remove('is-calm', 'is-warn', 'is-critical', 'is-expired', 'is-done');
       ref.row.classList.add(`is-${urgency}`);
       ref.countdown.textContent = item.done ? t('deadlines.doneStatus') : formatDeadlineCountdown(msLeft);
     });
+  };
+
+  let intervalId = null;
+  const stopTick = () => {
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+  };
+  const startTick = () => {
+    if (
+      intervalId !== null ||
+      document.body.classList.contains('slate-sleeping') ||
+      !widget.data.items.some((it) => !it.done)
+    ) {
+      return;
+    }
+    intervalId = setInterval(updateTick, 1000);
   };
 
   const renderList = () => {
@@ -2245,10 +2704,11 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
 
     const sorted = [...widget.data.items].sort((a, b) => {
       if (Boolean(a.done) !== Boolean(b.done)) return a.done ? 1 : -1;
-      return Date.parse(a.targetIso) - Date.parse(b.targetIso);
+      return getDeadlineTimestamp(a) - getDeadlineTimestamp(b);
     });
 
     if (sorted.length === 0) {
+      stopTick();
       const empty = document.createElement('div');
       empty.className = 'shelf-empty';
       empty.textContent = t('deadlines.emptyList');
@@ -2257,7 +2717,10 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     }
 
     const now = Date.now();
+    const defaults = loadDeadlineNotifyDefaults(widget.data);
     for (const item of sorted) {
+      const dueTs = getDeadlineTimestamp(item);
+      const eff = resolveEffectiveDeadlineNotify(item, defaults);
       const row = document.createElement('div');
       row.className = `deadline-item is-${getDeadlineUrgency(item, now)}`;
 
@@ -2270,6 +2733,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
         item.done = doneCheck.checked;
         helpers.save();
         renderList();
+        notifyDeadlinesChanged();
       });
 
       const main = document.createElement('div');
@@ -2281,14 +2745,17 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
 
       const metaEl = document.createElement('div');
       metaEl.className = 'deadline-meta';
-      const dt = new Date(item.targetIso);
+      const dt = new Date(dueTs);
       const localeTag = getLang() === 'uk' ? 'uk-UA' : getLang() === 'ru' ? 'ru-RU' : 'en-US';
-      metaEl.textContent = dt.toLocaleString(localeTag, {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
+      const dateStr = dt.toLocaleDateString(localeTag, { day: 'numeric', month: 'short' });
+      const timeStr = normalizeDueTime(item.dueTime, formatLocalTimePart(dueTs));
+      const beforeDef = DEADLINE_REMIND_BEFORE_OPTIONS.find(
+        (o) => o.value === eff.remindBeforeMinutes
+      );
+      metaEl.textContent =
+        beforeDef && beforeDef.value > 0
+          ? `${dateStr}, ${timeStr} · ${t(beforeDef.labelKey)}`
+          : `${dateStr}, ${timeStr}`;
 
       main.append(nameEl, metaEl);
 
@@ -2296,20 +2763,46 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       countdown.className = 'deadline-countdown';
       countdown.textContent = item.done
         ? t('deadlines.doneStatus')
-        : formatDeadlineCountdown(Date.parse(item.targetIso) - now);
+        : formatDeadlineCountdown(dueTs - now);
 
       const actions = document.createElement('div');
       actions.className = 'deadline-actions';
 
+      const hasNotif = eff.remindBeforeMinutes > 0 || eff.notifyOnExpire;
       const bellBtn = document.createElement('button');
       bellBtn.type = 'button';
       bellBtn.className = 'shelf-row-btn';
-      bellBtn.textContent = item.notifyEnabled ? '🔔' : '🔕';
-      bellBtn.title = item.notifyEnabled ? t('deadlines.notifOnTitle') : t('deadlines.notifOffTitle');
+      bellBtn.textContent = hasNotif ? '🔔' : '🔕';
+      bellBtn.title = hasNotif ? t('deadlines.notifOnTitle') : t('deadlines.notifOffTitle');
       bellBtn.addEventListener('click', () => {
-        item.notifyEnabled = !item.notifyEnabled;
+        const curDefaults = loadDeadlineNotifyDefaults(widget.data);
+        if (hasNotif) {
+          item.customNotify = true;
+          item.remindBeforeMinutes = 0;
+          item.remindEveryMinutes = 0;
+          item.notifyOnExpire = false;
+          item.notifyEnabled = false;
+        } else if (
+          curDefaults.enabled &&
+          (curDefaults.remindBeforeMinutes > 0 || curDefaults.notifyOnExpire)
+        ) {
+          item.customNotify = false;
+          item.remindBeforeMinutes = curDefaults.remindBeforeMinutes;
+          item.remindEveryMinutes = curDefaults.remindEveryMinutes;
+          item.notifyOnExpire = curDefaults.notifyOnExpire;
+          item.notifyEnabled = true;
+          item.lastRemindedAt = null;
+        } else {
+          item.customNotify = true;
+          item.remindBeforeMinutes = 1440;
+          item.remindEveryMinutes = 0;
+          item.notifyOnExpire = true;
+          item.notifyEnabled = true;
+          item.lastRemindedAt = null;
+        }
         helpers.save();
         renderList();
+        notifyDeadlinesChanged();
       });
 
       const editBtn = document.createElement('button');
@@ -2328,6 +2821,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
         widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
         helpers.save();
         renderList();
+        notifyDeadlinesChanged();
       });
 
       actions.append(bellBtn, editBtn, delBtn);
@@ -2335,14 +2829,37 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       listEl.appendChild(row);
       rowRefs.set(item.id, { row, countdown });
     }
+
+    if (widget.data.items.some((it) => !it.done)) {
+      startTick();
+    } else {
+      stopTick();
+    }
   };
 
   formEl.addEventListener('submit', (e) => {
     e.preventDefault();
     const title = titleInput.value.trim();
-    const targetMs = new Date(dateInput.value).getTime();
+    const dateVal = dateInput.value.trim();
+    const timeVal = normalizeDueTime(timeInput.value, '18:00');
+    const targetMs = getDeadlineTimestamp({ date: dateVal, dueTime: timeVal });
     if (!title || !Number.isFinite(targetMs)) return;
 
+    const defaults = loadDeadlineNotifyDefaults(widget.data);
+    const remindBeforeMinutes = formCustomNotify
+      ? VALID_REMIND_BEFORE.has(Number(beforeSelect.value))
+        ? Number(beforeSelect.value)
+        : 1440
+      : defaults.remindBeforeMinutes;
+    const remindEveryMinutes = formCustomNotify
+      ? VALID_REMIND_EVERY.has(Number(everySelect.value))
+        ? Number(everySelect.value)
+        : 0
+      : defaults.remindEveryMinutes;
+    const notifyOnExpire = formCustomNotify
+      ? Boolean(expireCheck.checked)
+      : defaults.notifyOnExpire;
+    const isFuture = targetMs > Date.now();
     const existingIds = new Set(widget.data.items.map((x) => x.id));
     const thresholds = [...(widget.data.defaultThresholds || DEFAULT_DEADLINE_THRESHOLDS)];
     const preFired = premarkPassedThresholds(targetMs, thresholds);
@@ -2350,19 +2867,38 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     if (editingId) {
       const target = widget.data.items.find((x) => x.id === editingId);
       if (target) {
+        const deadlineChanged = target.date !== dateVal || target.dueTime !== timeVal;
         target.title = title;
+        target.date = dateVal;
+        target.dueTime = timeVal;
         target.targetIso = new Date(targetMs).toISOString();
-        target.notifyEnabled = itemNotifyCheck.checked;
+        target.customNotify = formCustomNotify;
+        target.remindBeforeMinutes = remindBeforeMinutes;
+        target.remindEveryMinutes = remindEveryMinutes;
+        target.notifyOnExpire = notifyOnExpire;
+        target.notifyEnabled = remindBeforeMinutes > 0 || notifyOnExpire;
         target.thresholds = thresholds;
         target.fired = preFired;
+        if (deadlineChanged && isFuture) {
+          target.expiredNotified = false;
+          target.lastRemindedAt = null;
+        }
       }
     } else {
       widget.data.items.push({
         id: helpers.generateId(existingIds),
         title,
+        date: dateVal,
+        dueTime: timeVal,
         targetIso: new Date(targetMs).toISOString(),
         done: false,
-        notifyEnabled: itemNotifyCheck.checked,
+        customNotify: formCustomNotify,
+        remindBeforeMinutes,
+        remindEveryMinutes,
+        notifyOnExpire,
+        notifyEnabled: remindBeforeMinutes > 0 || notifyOnExpire,
+        lastRemindedAt: null,
+        expiredNotified: !isFuture,
         thresholds,
         fired: preFired
       });
@@ -2372,28 +2908,22 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     editingId = null;
     helpers.save();
     renderList();
+    notifyDeadlinesChanged();
   });
 
   const onFired = (e) => {
     if (e.detail?.widgetId !== widget.id) return;
     const item = widget.data.items.find((x) => x.id === e.detail.itemId);
-    if (item && Array.isArray(e.detail.fired)) {
-      item.fired = [...e.detail.fired];
+    if (!item) return;
+    if (Array.isArray(e.detail.fired)) item.fired = [...e.detail.fired];
+    if (e.detail.lastRemindedAt !== undefined) item.lastRemindedAt = e.detail.lastRemindedAt;
+    if (e.detail.expiredNotified !== undefined) {
+      item.expiredNotified = Boolean(e.detail.expiredNotified);
+      updateTick();
     }
   };
 
   window.addEventListener('slate:deadlines-fired', onFired);
-  let intervalId = null;
-  const startTick = () => {
-    if (intervalId !== null || document.body.classList.contains('slate-sleeping')) return;
-    intervalId = setInterval(updateTick, 1000);
-  };
-  const stopTick = () => {
-    if (intervalId !== null) {
-      clearInterval(intervalId);
-      intervalId = null;
-    }
-  };
   const onSleepChanged = (e) => {
     if (e.detail?.sleeping) {
       stopTick();
@@ -2406,22 +2936,43 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     addToggleBtn.textContent = t('deadlines.addBtn');
     notifBtn.textContent = t('deadlines.notificationsBtn');
     notifBtn.title = t('deadlines.notificationsTitle');
-    masterSpan.textContent = t('deadlines.sideNotifMaster');
-    DEADLINE_THRESHOLD_DEFS.forEach((def) => {
-      const pill = pillMap.get(def.min);
-      if (pill) pill.textContent = t(def.labelKey);
+    masterSpan.textContent = t('deadlines.notifyMasterLabel');
+    defBeforeLbl.textContent = t('deadlines.remindBeforeLabel');
+    defEveryLbl.textContent = t('deadlines.remindEveryLabel');
+    Array.from(defBeforeSelect.options).forEach((opt) => {
+      const def = DEADLINE_REMIND_BEFORE_OPTIONS.find((o) => String(o.value) === opt.value);
+      if (def) opt.textContent = t(def.labelKey);
     });
+    Array.from(defEverySelect.options).forEach((opt) => {
+      const def = DEADLINE_REMIND_EVERY_OPTIONS.find((o) => String(o.value) === opt.value);
+      if (def) opt.textContent = t(def.labelKey);
+    });
+    defExpireText.textContent = t('deadlines.notifyOnExpireCheck');
     testToastBtn.textContent = t('deadlines.testToastBtn');
     titleInput.placeholder = t('deadlines.eventTitlePlaceholder');
-    itemNotifyText.textContent = t('deadlines.remindCheck');
+    dateLbl.textContent = t('deadlines.dateLabel');
+    timeLbl.textContent = t('deadlines.timeLabel');
+    beforeLbl.textContent = t('deadlines.remindBeforeLabel');
+    everyLbl.textContent = t('deadlines.remindEveryLabel');
+    Array.from(beforeSelect.options).forEach((opt) => {
+      const def = DEADLINE_REMIND_BEFORE_OPTIONS.find((o) => String(o.value) === opt.value);
+      if (def) opt.textContent = t(def.labelKey);
+    });
+    Array.from(everySelect.options).forEach((opt) => {
+      const def = DEADLINE_REMIND_EVERY_OPTIONS.find((o) => String(o.value) === opt.value);
+      if (def) opt.textContent = t(def.labelKey);
+    });
+    expireText.textContent = t('deadlines.notifyOnExpireCheck');
+    useDefaultBtn.textContent = t('deadlines.useDefaultBtn');
     saveBtn.textContent = t('common.save');
     cancelBtn.textContent = t('common.cancel');
+    updateSpoilerText();
     renderList();
   };
 
   window.addEventListener('slate:sleep-changed', onSleepChanged);
-  startTick();
   deadlineControllers.set(widget.id, { stopTick, onFired, onSleepChanged, refreshLang });
+  refreshLang();
 
   syncNotifUi();
   renderList();

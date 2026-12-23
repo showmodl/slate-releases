@@ -1010,6 +1010,329 @@ body.slate-resizing {
   border-color: rgba(99, 102, 241, 0.6);
 }
 
+/* ---------- Веб-блок 2.0 (вкладки, пресеты, мини-инструменты) ---------- */
+.webclip-topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+  padding-bottom: 2px;
+}
+
+.webclip-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.webclip-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.webclip-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 120px;
+  height: 24px;
+  padding: 0 5px 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+  color: #cbd5e1;
+  flex-shrink: 0;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.webclip-tab.is-active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.22);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.58);
+  color: #ffffff;
+}
+
+.webclip-tab-label {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  padding: 0;
+  cursor: pointer;
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.webclip-tab-close {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.webclip-tab-close:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.webclip-tab-add {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background: transparent;
+  color: #9ca3af;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.webclip-tab-add:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.55);
+  color: #ffffff;
+}
+
+.webclip-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.webclip-tool-btn,
+.webclip-zoom-btn {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.webclip-tool-btn:hover:not(:disabled),
+.webclip-zoom-btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.webclip-tool-btn.active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.25);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.65);
+  color: #ffffff;
+}
+
+.webclip-tool-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.webclip-refresh-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.webclip-refresh-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #34d399;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.8);
+}
+
+.webclip-refresh-dot.is-active {
+  opacity: 1;
+}
+
+.webclip-topbar .webclip-interval-select {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  border-radius: 6px;
+}
+
+.webclip-setup {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: 0;
+  gap: 9px;
+  padding: 16px;
+  overflow-y: auto;
+  background: rgba(14, 17, 25, 0.94);
+}
+
+.webclip-setup > * {
+  flex-shrink: 0;
+}
+
+.webclip-setup[hidden] {
+  display: none !important;
+}
+
+.webclip-setup-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.webclip-setup-desc {
+  font-size: 11.5px;
+  color: #9ca3af;
+  line-height: 1.35;
+}
+
+.webclip-setup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.webclip-title-input {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f3f4f6;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+}
+
+.webclip-title-input:focus {
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.6);
+}
+
+.webclip-setup-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.webclip-open-btn,
+.webclip-cancel-btn {
+  height: 29px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--accent-rgb, 99, 102, 241), 0.55);
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.25);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.webclip-open-btn:hover {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.42);
+}
+
+.webclip-cancel-btn {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d1d5db;
+}
+
+.webclip-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.webclip-preset-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  color: #e5e7eb;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.webclip-preset-chip:hover {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.22);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.55);
+  color: #ffffff;
+}
+
+.webclip-setup-extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.webclip-extra-btn {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d1d5db;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.webclip-extra-btn.active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.24);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.6);
+  color: #ffffff;
+}
+
+.webclip-troubleshoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.webclip-troubleshoot-btn {
+  border: none;
+  background: transparent;
+  color: #93c5fd;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.webclip-troubleshoot-btn:hover {
+  text-decoration: underline;
+}
+
 /* ---------- Полка (файлы, папки и ссылки) ---------- */
 .shelf-toolbar {
   display: flex;
@@ -2261,9 +2584,9 @@ body.slate-resizing {
 }
 
 .deadlines-dt-input {
-  flex: 1;
-  min-width: 155px;
-  height: 30px;
+  width: 100%;
+  box-sizing: border-box;
+  height: 29px;
   padding: 0 8px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.11);
@@ -2274,10 +2597,138 @@ body.slate-resizing {
   outline: none;
 }
 
+.deadlines-field {
+  flex: 1;
+  min-width: 115px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.deadlines-field-time {
+  flex: 0 0 100px;
+  min-width: 92px;
+}
+
+.deadlines-field.is-disabled {
+  opacity: 0.48;
+}
+
+.deadlines-field-label {
+  font-size: 10.5px;
+  color: #9ca3af;
+}
+
+.deadlines-select {
+  width: 100%;
+  box-sizing: border-box;
+  height: 29px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: #161922;
+  color: #f3f4f6;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.deadlines-select:focus,
+.deadlines-dt-input:focus {
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.6);
+}
+
 .deadlines-save-btn {
   background: rgba(var(--accent-rgb, 99, 102, 241), 0.25);
   border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.55);
   color: #ffffff;
+}
+
+.deadlines-test-btn {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+}
+
+.deadlines-settings-panel .deadlines-form-row.is-disabled,
+.deadlines-settings-panel .deadlines-check-label.is-disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.deadlines-spoiler-btn {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.deadlines-spoiler-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.deadlines-spoiler-btn.is-custom {
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.45);
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.12);
+  color: #e0e7ff;
+}
+
+.deadlines-spoiler-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deadlines-spoiler-caret {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+.deadlines-custom-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.deadlines-custom-box[hidden] {
+  display: none !important;
+}
+
+.deadlines-reset-default-btn {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  color: #93c5fd;
+  font-size: 11px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.deadlines-reset-default-btn:hover {
+  text-decoration: underline;
+}
+
+.deadlines-reset-default-btn[hidden] {
+  display: none !important;
 }
 
 .deadlines-list {
@@ -2372,6 +2823,12 @@ body.slate-resizing {
 @keyframes deadlineCriticalPulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
   50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+}
+
+.deadline-item.is-expired .deadline-countdown {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.35);
 }
 
 .deadline-item.is-critical .deadline-countdown {

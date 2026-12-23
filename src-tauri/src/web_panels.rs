@@ -171,6 +171,12 @@ const ADBLOCK_SCRIPT: &str = r#"
 })();
 "#;
 
+fn sanitize_zoom(zoom: Option<f64>) -> f64 {
+    zoom.filter(|z| z.is_finite())
+        .map(|z| z.clamp(0.5, 2.0))
+        .unwrap_or(1.0)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelEntry {
     pub url: String,
@@ -179,6 +185,7 @@ pub struct PanelEntry {
     pub dark_mode: bool,
     pub adblock: bool,
     pub locked: bool,
+    pub zoom: f64,
     pub is_ai: bool,
     pub bounds: PanelBounds,
 }
@@ -1142,6 +1149,7 @@ fn create_child_panel(
     dark_mode: bool,
     adblock: bool,
     locked: bool,
+    zoom: f64,
     is_ai: bool,
     bounds: PanelBounds,
 ) -> Result<(), String> {
@@ -1196,9 +1204,12 @@ fn create_child_panel(
         builder = builder.data_directory(data_dir);
     }
 
-    window
+    let wv = window
         .add_child(builder, bounds.position(), bounds.size())
         .map_err(|e| e.to_string())?;
+    if !is_ai && (zoom - 1.0).abs() > 0.001 {
+        let _ = wv.set_zoom(zoom);
+    }
 
     entries.insert(
         id,
@@ -1209,6 +1220,7 @@ fn create_child_panel(
             dark_mode,
             adblock,
             locked,
+            zoom,
             is_ai,
             bounds,
         },
@@ -1229,6 +1241,7 @@ fn update_existing_panel(
     dark_mode: bool,
     adblock: bool,
     locked: bool,
+    zoom: f64,
     is_ai: bool,
     bounds: PanelBounds,
 ) -> Result<(), String> {
@@ -1253,6 +1266,7 @@ fn update_existing_panel(
             dark_mode,
             adblock,
             locked,
+            zoom,
             is_ai,
             bounds,
         );
@@ -1263,6 +1277,10 @@ fn update_existing_panel(
         let parsed_url = parse_panel_url(&url)?;
         wv.navigate(parsed_url).map_err(|e| e.to_string())?;
     }
+
+    let zoom_changed = entries
+        .get(&id)
+        .is_some_and(|current| (current.zoom - zoom).abs() > 0.001);
 
     if !is_ai {
         let dark_changed = entries
@@ -1295,6 +1313,7 @@ fn update_existing_panel(
             dark_mode,
             adblock,
             locked,
+            zoom,
             is_ai,
             bounds,
         },
@@ -1307,6 +1326,9 @@ fn update_existing_panel(
     wv.set_size(bounds.size()).map_err(|e| e.to_string())?;
 
     if !is_ai {
+        if zoom_changed || (zoom - 1.0).abs() > 0.001 {
+            let _ = wv.set_zoom(zoom);
+        }
         let viewport_js = format!(
             "if (typeof window.__slateSyncViewport === 'function') {{ window.__slateSyncViewport({}, {}); }}",
             bounds.full_height.max(0.0).round() as i64,
@@ -1340,6 +1362,7 @@ pub fn upsert_web_panel(
     locked: Option<bool>,
     full_height: Option<f64>,
     crop_top: Option<f64>,
+    zoom: Option<f64>,
 ) -> Result<(), String> {
     let mut entries = state.lock_entries()?;
 
@@ -1355,6 +1378,7 @@ pub fn upsert_web_panel(
     }
 
     let is_ai = panel_type.as_deref() == Some("ai") || id.starts_with(AI_DRAWER_PREFIX);
+    let clean_zoom = if is_ai { 1.0 } else { sanitize_zoom(zoom) };
     let (clip_selector, clip_actions, dark_mode, adblock, locked) = if is_ai {
         (None, None, false, false, false)
     } else {
@@ -1392,6 +1416,7 @@ pub fn upsert_web_panel(
             dark_mode,
             adblock,
             locked,
+            clean_zoom,
             is_ai,
             bounds,
         );
@@ -1408,9 +1433,31 @@ pub fn upsert_web_panel(
         dark_mode,
         adblock,
         locked,
+        clean_zoom,
         is_ai,
         bounds,
     )
+}
+
+/// Updates zoom level on an existing child web panel without reloading the page.
+#[tauri::command(async)]
+pub fn set_web_panel_zoom(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WebPanelState>,
+    id: String,
+    zoom: f64,
+) -> Result<(), String> {
+    let clean_zoom = sanitize_zoom(Some(zoom));
+    {
+        let mut entries = state.lock_entries()?;
+        if let Some(entry) = entries.get_mut(&id) {
+            entry.zoom = clean_zoom;
+        }
+    }
+    if let Some(wv) = app.get_webview(&id) {
+        wv.set_zoom(clean_zoom).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Toggles click/interaction lock on an already open child web panel without reloading the page.
@@ -1627,5 +1674,15 @@ mod tests {
         assert!(is_auth_or_trusted_popup_url(&google));
         assert!(is_auth_or_trusted_popup_url(&github_auth));
         assert!(!is_auth_or_trusted_popup_url(&ad));
+    }
+
+    #[test]
+    fn sanitizes_panel_zoom_bounds() {
+        assert_eq!(super::sanitize_zoom(None), 1.0);
+        assert_eq!(super::sanitize_zoom(Some(f64::NAN)), 1.0);
+        assert_eq!(super::sanitize_zoom(Some(0.1)), 0.5);
+        assert_eq!(super::sanitize_zoom(Some(0.75)), 0.75);
+        assert_eq!(super::sanitize_zoom(Some(1.15)), 1.15);
+        assert_eq!(super::sanitize_zoom(Some(5.0)), 2.0);
     }
 }

@@ -93,13 +93,25 @@ const WIDGET_META = {
 
 const REFRESH_INTERVAL_OPTIONS = [
   { value: 0, labelKey: 'workspace.refreshOff' },
+  { value: 1, labelKey: 'workspace.refresh1m' },
   { value: 5, labelKey: 'workspace.refresh5m' },
   { value: 15, labelKey: 'workspace.refresh15m' },
   { value: 30, labelKey: 'workspace.refresh30m' },
   { value: 60, labelKey: 'workspace.refresh60m' }
 ];
 const VALID_REFRESH_INTERVALS = new Set(REFRESH_INTERVAL_OPTIONS.map((o) => o.value));
-const AUTO_REFRESH_CHECK_MS = 30_000;
+const AUTO_REFRESH_CHECK_MS = 15_000;
+const WEBCLIP_ZOOM_LEVELS = [0.75, 0.9, 1, 1.15];
+const WEBCLIP_MAX_TABS = 6;
+const WEBCLIP_PRESETS = [
+  { title: 'Wikipedia', url: 'https://wikipedia.org' },
+  { title: 'YouTube', url: 'https://www.youtube.com' },
+  { title: 'Excalidraw', url: 'https://excalidraw.com' },
+  { title: 'Photopea', url: 'https://www.photopea.com' },
+  { title: 'Desmos', url: 'https://www.desmos.com/calculator' },
+  { labelKey: 'webclip.presetTranslate', url: 'https://translate.google.com' },
+  { labelKey: 'webclip.presetLocalhost', url: 'http://localhost:3000' }
+];
 
 const AI_PROVIDERS = [
   { value: 'lmstudio', labelKey: 'workspace.lmStudioLocal', url: null },
@@ -116,6 +128,8 @@ const spaces = new Map();
 const panelCache = new Map();
 const createdPanels = new Set();
 const lastRefreshAt = new Map();
+const webClipEditingSet = new Set();
+const webClipAddingTabSet = new Set();
 
 let isLayoutDragging = false;
 let isRoutineModalOpen = false;
@@ -147,7 +161,12 @@ function getProviderUrl(provider) {
 function normalizeHttpUrl(raw) {
   const trimmed = String(raw ?? '').trim();
   if (!trimmed) return '';
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const hasScheme = /^https?:\/\//i.test(trimmed);
+  const isLocalHost = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(trimmed);
+  if (!hasScheme && !isLocalHost && /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    return '';
+  }
+  const withScheme = hasScheme ? trimmed : `${isLocalHost ? 'http://' : 'https://'}${trimmed}`;
   try {
     const parsed = new URL(withScheme);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
@@ -155,6 +174,76 @@ function normalizeHttpUrl(raw) {
   } catch {
     return '';
   }
+}
+
+function deriveWebTabTitle(url, customTitle = '') {
+  const cleanCustom = String(customTitle ?? '').trim().slice(0, 28);
+  if (cleanCustom) return cleanCustom;
+  try {
+    const host = new URL(url).hostname.replace(/^www\./i, '');
+    return host || url.slice(0, 24);
+  } catch {
+    return String(url || '').slice(0, 24);
+  }
+}
+
+function normalizeWebZoom(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  let best = 1;
+  let bestDiff = Infinity;
+  for (const level of WEBCLIP_ZOOM_LEVELS) {
+    const diff = Math.abs(level - n);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = level;
+    }
+  }
+  return best;
+}
+
+function getActiveWebTab(data) {
+  if (!data || !Array.isArray(data.tabs) || data.tabs.length === 0) return null;
+  return data.tabs.find((tb) => tb.id === data.activeTabId) || data.tabs[0];
+}
+
+function syncActiveWebTabMirror(widget) {
+  const tab = getActiveWebTab(widget?.data);
+  if (!tab) {
+    widget.data.url = '';
+    widget.data.selector = '';
+    widget.data.actions = [];
+    widget.data.lastHash = '';
+    widget.data.hasChanges = false;
+    return null;
+  }
+  widget.data.activeTabId = tab.id;
+  widget.data.url = tab.url || '';
+  widget.data.selector = tab.selector || '';
+  widget.data.actions = Array.isArray(tab.actions) ? tab.actions : [];
+  widget.data.lastHash = tab.lastHash || '';
+  widget.data.hasChanges = Boolean(tab.hasChanges);
+  return tab;
+}
+
+function makeWebClipSvg(paths, size = 13) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of paths) {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  }
+  return svg;
 }
 
 function queuePanelInvoke(cmd, args = {}) {
@@ -179,6 +268,8 @@ function removeWebPanel(widgetId) {
   panelCache.delete(panelId);
   createdPanels.delete(panelId);
   lastRefreshAt.delete(widgetId);
+  webClipEditingSet.delete(widgetId);
+  webClipAddingTabSet.delete(widgetId);
   queuePanelInvoke('remove_web_panel', { id: panelId });
 }
 
@@ -194,6 +285,7 @@ function syncPanelVisibility(panelId, payload) {
         prev.darkMode === payload.darkMode &&
         prev.adblock === payload.adblock &&
         prev.locked === payload.locked &&
+        prev.zoom === payload.zoom &&
         prev.x === payload.x &&
         prev.y === payload.y &&
         prev.width === payload.width &&
@@ -373,6 +465,8 @@ function syncAllWebPanels() {
       let darkMode = false;
       let adblock = false;
       let locked = false;
+      let zoom = 1;
+      let isEditingOverlay = false;
 
       if (widget.type === 'ai') {
         url = getProviderUrl(widget.data?.provider);
@@ -384,6 +478,8 @@ function syncAllWebPanels() {
         darkMode = widget.data?.darkMode !== undefined ? Boolean(widget.data.darkMode) : true;
         adblock = true;
         locked = widget.data?.locked !== undefined ? Boolean(widget.data.locked) : true;
+        zoom = normalizeWebZoom(widget.data?.zoom);
+        isEditingOverlay = webClipEditingSet.has(widget.id);
       } else {
         continue;
       }
@@ -411,11 +507,11 @@ function syncAllWebPanels() {
         );
 
       if (occludedEl) {
-        occludedEl.hidden = !(isSpaceActive && !widget.minimized && occludedByWindow);
+        occludedEl.hidden = !(isSpaceActive && !widget.minimized && !isEditingOverlay && occludedByWindow);
       }
 
       const webHostEl = state.webHostMap?.get(widget.id);
-      if (canShow && !widget.minimized && !occludedByWindow && webHostEl) {
+      if (canShow && !widget.minimized && !isEditingOverlay && !occludedByWindow && webHostEl) {
         const rect = computeClippedPanelRect(webHostEl, state.grid, dockLimit);
         const overlappedByAiDrawer =
           aiDrawerState.open &&
@@ -437,6 +533,7 @@ function syncAllWebPanels() {
             darkMode,
             adblock,
             locked,
+            zoom,
             ...rect,
             visible: true
           });
@@ -452,6 +549,7 @@ function syncAllWebPanels() {
           darkMode,
           adblock,
           locked,
+          zoom,
           x: 0,
           y: 0,
           width: 0,
@@ -580,16 +678,66 @@ function normalizeWidgetData(type, rawData) {
     return { items };
   }
   if (type === 'webclip') {
-    const url = normalizeHttpUrl(rawData?.url);
-    const selector = typeof rawData?.selector === 'string' ? rawData.selector.trim() : '';
-    const actions = Array.isArray(rawData?.actions) ? rawData.actions.slice(0, 20) : [];
+    const legacyUrl = normalizeHttpUrl(rawData?.url);
+    const legacySelector = typeof rawData?.selector === 'string' ? rawData.selector.trim() : '';
+    const legacyActions = Array.isArray(rawData?.actions) ? rawData.actions.slice(0, 20) : [];
+    const legacyLastHash = typeof rawData?.lastHash === 'string' ? rawData.lastHash.trim() : '';
+    const legacyHasChanges = Boolean(rawData?.hasChanges);
+
+    const tabs = [];
+    if (Array.isArray(rawData?.tabs)) {
+      const seenIds = new Set();
+      for (const rawTab of rawData.tabs) {
+        if (!rawTab || typeof rawTab !== 'object') continue;
+        const tabUrl = normalizeHttpUrl(rawTab.url);
+        if (!tabUrl) continue;
+        let tabId = typeof rawTab.id === 'string' && rawTab.id.trim() ? rawTab.id.trim() : generateId(seenIds);
+        if (seenIds.has(tabId)) tabId = generateId(seenIds);
+        seenIds.add(tabId);
+        tabs.push({
+          id: tabId,
+          title: deriveWebTabTitle(tabUrl, rawTab.title),
+          url: tabUrl,
+          selector: typeof rawTab.selector === 'string' ? rawTab.selector.trim() : '',
+          actions: Array.isArray(rawTab.actions) ? rawTab.actions.slice(0, 20) : [],
+          lastHash: typeof rawTab.lastHash === 'string' ? rawTab.lastHash.trim() : '',
+          hasChanges: Boolean(rawTab.hasChanges)
+        });
+        if (tabs.length >= WEBCLIP_MAX_TABS) break;
+      }
+    } else if (legacyUrl) {
+      tabs.push({
+        id: 'tab-1',
+        title: deriveWebTabTitle(legacyUrl),
+        url: legacyUrl,
+        selector: legacySelector,
+        actions: legacyActions,
+        lastHash: legacyLastHash,
+        hasChanges: legacyHasChanges
+      });
+    }
+
+    const activeTab =
+      tabs.find((tb) => tb.id === rawData?.activeTabId) || tabs[0] || null;
     const darkMode = rawData?.darkMode !== undefined ? Boolean(rawData.darkMode) : true;
     const locked = rawData?.locked !== undefined ? Boolean(rawData.locked) : true;
     const rawMin = Number(rawData?.refreshMin);
     const refreshMin = VALID_REFRESH_INTERVALS.has(rawMin) ? rawMin : 0;
-    const lastHash = typeof rawData?.lastHash === 'string' ? rawData.lastHash.trim() : '';
-    const hasChanges = Boolean(rawData?.hasChanges);
-    return { url, selector, actions, darkMode, locked, refreshMin, lastHash, hasChanges };
+    const zoom = normalizeWebZoom(rawData?.zoom);
+
+    return {
+      tabs,
+      activeTabId: activeTab ? activeTab.id : '',
+      url: activeTab ? activeTab.url : '',
+      selector: activeTab ? activeTab.selector : '',
+      actions: activeTab ? activeTab.actions : [],
+      lastHash: activeTab ? activeTab.lastHash : '',
+      hasChanges: activeTab ? Boolean(activeTab.hasChanges) : false,
+      darkMode,
+      locked,
+      refreshMin,
+      zoom
+    };
   }
   if (type === 'shelf' || type === 'pomodoro' || type === 'monitor' || type === 'deadlines') {
     return normalizeExtraWidgetData(type, rawData, generateId);
@@ -1744,215 +1892,415 @@ function findWidgetById(widgetId) {
 }
 
 function clearWebClipChanges(widget, state) {
-  if (!widget || widget.type !== 'webclip' || !widget.data?.hasChanges) return;
+  if (!widget || widget.type !== 'webclip') return;
+  const activeTab = getActiveWebTab(widget.data);
+  if (!widget.data?.hasChanges && !activeTab?.hasChanges) return;
   widget.data.hasChanges = false;
+  if (activeTab) activeTab.hasChanges = false;
   state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
   saveWidgets(state.spaceId, state.widgets);
 }
 
 function renderWebClipBody(bodyEl, widget, state) {
-  const toolbar = document.createElement('div');
-  toolbar.className = 'webclip-toolbar';
+  if (!Array.isArray(widget.data.tabs)) widget.data.tabs = [];
+  syncActiveWebTabMirror(widget);
 
-  const urlInput = document.createElement('input');
-  urlInput.type = 'text';
-  urlInput.className = 'webclip-url-input';
-  urlInput.placeholder = 'https://...';
-  urlInput.title = t('webclip.urlTitle');
-  urlInput.value = widget.data.url || '';
+  const topbar = document.createElement('div');
+  topbar.className = 'webclip-topbar';
 
-  const pickBtn = document.createElement('button');
-  pickBtn.type = 'button';
-  pickBtn.className = 'webclip-pick-btn';
-  pickBtn.title = t('webclip.pickBlockTitle');
-  pickBtn.textContent = '✂';
+  const tabsEl = document.createElement('div');
+  tabsEl.className = 'webclip-tabs';
 
-  const lockBtn = document.createElement('button');
-  lockBtn.type = 'button';
-  lockBtn.className = 'webclip-lock-btn';
-  lockBtn.title = t('webclip.lockClicksTitle');
-  lockBtn.setAttribute('aria-label', t('webclip.lockClicksTitle'));
-  const syncLockUi = () => {
-    const isLocked = Boolean(widget.data.locked);
-    lockBtn.classList.toggle('active', isLocked);
-    lockBtn.textContent = isLocked ? '🔒' : '🔓';
-  };
-  syncLockUi();
+  const toolsEl = document.createElement('div');
+  toolsEl.className = 'webclip-tools';
 
-  const darkBtn = document.createElement('button');
-  darkBtn.type = 'button';
-  darkBtn.className = 'webclip-dark-btn';
-  darkBtn.classList.toggle('active', Boolean(widget.data.darkMode));
-  darkBtn.title = t('webclip.darkModeTitle');
-  darkBtn.setAttribute('aria-label', t('webclip.darkModeTitle'));
-  darkBtn.textContent = '🌙';
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.className = 'webclip-tool-btn';
+  reloadBtn.appendChild(
+    makeWebClipSvg([
+      ['path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }],
+      ['path', { d: 'M3 3v5h5' }]
+    ])
+  );
 
+  const zoomBtn = document.createElement('button');
+  zoomBtn.type = 'button';
+  zoomBtn.className = 'webclip-zoom-btn';
+
+  const refreshWrap = document.createElement('div');
+  refreshWrap.className = 'webclip-refresh-wrap';
+  const refreshDot = document.createElement('span');
+  refreshDot.className = 'webclip-refresh-dot';
   const intervalSelect = document.createElement('select');
   intervalSelect.className = 'webclip-interval-select';
-  intervalSelect.title = t('webclip.autoRefreshTitle');
   for (const optDef of REFRESH_INTERVAL_OPTIONS) {
     const opt = document.createElement('option');
     opt.value = String(optDef.value);
     opt.textContent = t(optDef.labelKey);
     intervalSelect.appendChild(opt);
   }
-  intervalSelect.value = String(widget.data.refreshMin ?? 0);
+  refreshWrap.append(refreshDot, intervalSelect);
 
-  const reloadBtn = document.createElement('button');
-  reloadBtn.type = 'button';
-  reloadBtn.className = 'ai-reload-btn';
-  reloadBtn.title = t('webclip.reloadBlockTitle');
-  reloadBtn.setAttribute('aria-label', t('webclip.reloadBlockTitle'));
-  reloadBtn.textContent = '↻';
+  const externalBtn = document.createElement('button');
+  externalBtn.type = 'button';
+  externalBtn.className = 'webclip-tool-btn';
+  externalBtn.appendChild(
+    makeWebClipSvg([
+      ['path', { d: 'M15 3h6v6' }],
+      ['path', { d: 'M10 14 21 3' }],
+      ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }]
+    ])
+  );
 
-  toolbar.append(urlInput, pickBtn, lockBtn, darkBtn, intervalSelect, reloadBtn);
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'webclip-tool-btn';
+  editBtn.appendChild(
+    makeWebClipSvg([
+      ['path', { d: 'M12 20h9' }],
+      ['path', { d: 'M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z' }]
+    ])
+  );
+
+  toolsEl.append(reloadBtn, zoomBtn, refreshWrap, externalBtn, editBtn);
+  topbar.append(tabsEl, toolsEl);
 
   const webHostEl = document.createElement('div');
   webHostEl.className = 'ai-web-host';
+
   const placeholderEl = document.createElement('span');
   placeholderEl.className = 'ai-web-placeholder';
+
   const occludedBtn = document.createElement('button');
   occludedBtn.type = 'button';
   occludedBtn.className = 'webclip-occluded-overlay';
   occludedBtn.hidden = true;
-  occludedBtn.textContent = t('workspace.occludedOverlay');
   occludedBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     focusWidget(state, widget.id);
   });
-  webHostEl.append(placeholderEl, occludedBtn);
+
+  // Self-explanatory setup / add / edit overlay
+  const setupEl = document.createElement('div');
+  setupEl.className = 'webclip-setup';
+
+  const setupTitle = document.createElement('div');
+  setupTitle.className = 'webclip-setup-title';
+  const setupDesc = document.createElement('div');
+  setupDesc.className = 'webclip-setup-desc';
+
+  const setupForm = document.createElement('form');
+  setupForm.className = 'webclip-setup-form';
+
+  const urlInput = document.createElement('input');
+  urlInput.type = 'text';
+  urlInput.className = 'webclip-url-input';
+
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.className = 'webclip-title-input';
+  titleInput.maxLength = 28;
+
+  const formActions = document.createElement('div');
+  formActions.className = 'webclip-setup-actions';
+  const openBtn = document.createElement('button');
+  openBtn.type = 'submit';
+  openBtn.className = 'webclip-open-btn';
+  const cancelEditBtn = document.createElement('button');
+  cancelEditBtn.type = 'button';
+  cancelEditBtn.className = 'webclip-cancel-btn';
+  formActions.append(openBtn, cancelEditBtn);
+  setupForm.append(urlInput, titleInput, formActions);
+
+  const presetsEl = document.createElement('div');
+  presetsEl.className = 'webclip-presets';
+  const presetBtns = [];
+  for (const preset of WEBCLIP_PRESETS) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'webclip-preset-chip';
+    chip.textContent = preset.labelKey ? t(preset.labelKey) : preset.title;
+    chip.addEventListener('click', () => {
+      const label = preset.labelKey ? t(preset.labelKey) : preset.title;
+      commitTabUrl(preset.url, label);
+    });
+    presetBtns.push({ chip, preset });
+    presetsEl.appendChild(chip);
+  }
+
+  const extrasRow = document.createElement('div');
+  extrasRow.className = 'webclip-setup-extras';
+
+  const pickBtn = document.createElement('button');
+  pickBtn.type = 'button';
+  pickBtn.className = 'webclip-extra-btn';
+  const pickLabel = document.createElement('span');
+  pickBtn.append(document.createTextNode('✂ '), pickLabel);
+
+  const darkBtn = document.createElement('button');
+  darkBtn.type = 'button';
+  darkBtn.className = 'webclip-extra-btn';
+  const darkLabel = document.createElement('span');
+  darkBtn.append(document.createTextNode('🌙 '), darkLabel);
+
+  const lockBtn = document.createElement('button');
+  lockBtn.type = 'button';
+  lockBtn.className = 'webclip-extra-btn';
+  const lockIcon = document.createElement('span');
+  const lockLabel = document.createElement('span');
+  lockBtn.append(lockIcon, document.createTextNode(' '), lockLabel);
+
+  extrasRow.append(pickBtn, darkBtn, lockBtn);
+
+  const troubleshootEl = document.createElement('div');
+  troubleshootEl.className = 'webclip-troubleshoot';
+  const troubleshootText = document.createElement('span');
+  const troubleshootBtn = document.createElement('button');
+  troubleshootBtn.type = 'button';
+  troubleshootBtn.className = 'webclip-troubleshoot-btn';
+  troubleshootEl.append(troubleshootText, troubleshootBtn);
+
+  setupEl.append(setupTitle, setupDesc, setupForm, presetsEl, extrasRow, troubleshootEl);
+  webHostEl.append(placeholderEl, setupEl, occludedBtn);
+
   state.webHostMap.set(widget.id, webHostEl);
   state.occludedMap?.set(widget.id, occludedBtn);
   state.resizeObserver?.observe(webHostEl);
 
+  const openInExternalBrowser = (rawUrl) => {
+    const target = normalizeHttpUrl(rawUrl || widget.data.url);
+    if (!target) return;
+    queuePanelInvoke('open_local_path', { path: target });
+  };
+
+  const syncToolStates = () => {
+    const zoom = normalizeWebZoom(widget.data.zoom);
+    zoomBtn.textContent = `${Math.round(zoom * 100)}%`;
+    const refreshMin = Number(widget.data.refreshMin || 0);
+    intervalSelect.value = String(refreshMin);
+    refreshDot.classList.toggle('is-active', refreshMin > 0);
+    const hasUrl = Boolean(widget.data.url);
+    reloadBtn.disabled = !hasUrl;
+    externalBtn.disabled = !hasUrl;
+    editBtn.classList.toggle('active', webClipEditingSet.has(widget.id));
+    darkBtn.classList.toggle('active', Boolean(widget.data.darkMode));
+    const isLocked = Boolean(widget.data.locked);
+    lockBtn.classList.toggle('active', isLocked);
+    lockIcon.textContent = isLocked ? '🔒' : '🔓';
+  };
+
   const updatePlaceholder = () => {
-    if (!widget.data.url) {
+    const hasUrl = Boolean(widget.data.url);
+    const showSetup = !hasUrl || webClipEditingSet.has(widget.id);
+    setupEl.hidden = !showSetup;
+    placeholderEl.hidden = showSetup;
+    if (!hasUrl) {
       placeholderEl.textContent = t('webclip.placeholderEmpty');
     } else if (widget.data.selector) {
       placeholderEl.textContent = t('webclip.placeholderLoadingClip');
     } else {
       placeholderEl.textContent = t('webclip.placeholderLoadingSite');
     }
+    const isAdding = webClipAddingTabSet.has(widget.id);
+    cancelEditBtn.hidden = !hasUrl || (!webClipEditingSet.has(widget.id) && !isAdding);
+    extrasRow.hidden = isAdding || !hasUrl;
+    troubleshootEl.hidden = isAdding || !hasUrl;
+    syncToolStates();
   };
-  updatePlaceholder();
 
-  state.langSyncMap?.set(widget.id, () => {
+  const openSetupOverlay = ({ adding = false } = {}) => {
+    if (adding) {
+      webClipAddingTabSet.add(widget.id);
+      urlInput.value = '';
+      titleInput.value = '';
+    } else {
+      webClipAddingTabSet.delete(widget.id);
+      const activeTab = getActiveWebTab(widget.data);
+      urlInput.value = activeTab?.url || widget.data.url || '';
+      titleInput.value = activeTab?.title || '';
+    }
+    urlInput.classList.remove('is-invalid');
+    webClipEditingSet.add(widget.id);
+    updatePlaceholder();
+    scheduleWebPanelsSync();
+    requestAnimationFrame(() => urlInput.focus());
+  };
+
+  const closeSetupOverlay = () => {
+    webClipEditingSet.delete(widget.id);
+    webClipAddingTabSet.delete(widget.id);
+    updatePlaceholder();
+    scheduleWebPanelsSync();
+  };
+
+  const renderTabs = () => {
+    tabsEl.replaceChildren();
+    const tabs = widget.data.tabs;
+    for (const tab of tabs) {
+      const pill = document.createElement('div');
+      pill.className = `webclip-tab${tab.id === widget.data.activeTabId ? ' is-active' : ''}`;
+      pill.title = tab.url;
+
+      const label = document.createElement('button');
+      label.type = 'button';
+      label.className = 'webclip-tab-label';
+      label.textContent = tab.title || deriveWebTabTitle(tab.url);
+      label.addEventListener('click', () => {
+        if (widget.data.activeTabId === tab.id && !webClipEditingSet.has(widget.id)) return;
+        widget.data.activeTabId = tab.id;
+        syncActiveWebTabMirror(widget);
+        webClipEditingSet.delete(widget.id);
+        webClipAddingTabSet.delete(widget.id);
+        state.changeDotMap?.get(widget.id)?.classList.toggle('is-active', Boolean(widget.data.hasChanges));
+        lastRefreshAt.set(widget.id, Date.now());
+        saveWidgets(state.spaceId, state.widgets);
+        renderTabs();
+        updatePlaceholder();
+        scheduleWebPanelsSync();
+      });
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'webclip-tab-close';
+      closeBtn.textContent = '×';
+      closeBtn.title = t('webclip.removeTabTitle');
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = widget.data.tabs.findIndex((x) => x.id === tab.id);
+        if (idx === -1) return;
+        widget.data.tabs.splice(idx, 1);
+        if (widget.data.activeTabId === tab.id) {
+          const fallback = widget.data.tabs[Math.min(idx, widget.data.tabs.length - 1)] || null;
+          widget.data.activeTabId = fallback ? fallback.id : '';
+        }
+        syncActiveWebTabMirror(widget);
+        if (widget.data.tabs.length === 0) {
+          webClipAddingTabSet.delete(widget.id);
+          webClipEditingSet.delete(widget.id);
+          urlInput.value = '';
+          titleInput.value = '';
+        }
+        state.changeDotMap?.get(widget.id)?.classList.toggle('is-active', Boolean(widget.data.hasChanges));
+        saveWidgets(state.spaceId, state.widgets);
+        renderTabs();
+        updatePlaceholder();
+        scheduleWebPanelsSync();
+      });
+
+      pill.append(label, closeBtn);
+      tabsEl.appendChild(pill);
+    }
+
+    if (tabs.length < WEBCLIP_MAX_TABS) {
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'webclip-tab-add';
+      addBtn.textContent = '+';
+      addBtn.title = t('webclip.addTabTitle');
+      addBtn.addEventListener('click', () => openSetupOverlay({ adding: true }));
+      tabsEl.appendChild(addBtn);
+    }
+  };
+
+  const commitTabUrl = (rawUrl, rawTitle = '') => {
+    const normalized = normalizeHttpUrl(rawUrl);
+    if (!normalized) {
+      urlInput.classList.add('is-invalid');
+      urlInput.focus();
+      return;
+    }
+
+    const title = deriveWebTabTitle(normalized, rawTitle);
+    const isAdding = webClipAddingTabSet.has(widget.id) || widget.data.tabs.length === 0;
+
+    if (isAdding && widget.data.tabs.length < WEBCLIP_MAX_TABS) {
+      const usedIds = new Set(widget.data.tabs.map((x) => x.id));
+      const newTab = {
+        id: generateId(usedIds),
+        title,
+        url: normalized,
+        selector: '',
+        actions: [],
+        lastHash: '',
+        hasChanges: false
+      };
+      widget.data.tabs.push(newTab);
+      widget.data.activeTabId = newTab.id;
+    } else {
+      const activeTab = getActiveWebTab(widget.data);
+      if (activeTab) {
+        const urlChanged = activeTab.url !== normalized;
+        activeTab.url = normalized;
+        activeTab.title = title;
+        if (urlChanged) {
+          activeTab.selector = '';
+          activeTab.actions = [];
+          activeTab.lastHash = '';
+          activeTab.hasChanges = false;
+        }
+      }
+    }
+
+    syncActiveWebTabMirror(widget);
+    state.changeDotMap?.get(widget.id)?.classList.toggle('is-active', Boolean(widget.data.hasChanges));
+    lastRefreshAt.set(widget.id, Date.now());
+    webClipEditingSet.delete(widget.id);
+    webClipAddingTabSet.delete(widget.id);
+    saveWidgets(state.spaceId, state.widgets);
+    renderTabs();
+    updatePlaceholder();
+    scheduleWebPanelsSync();
+  };
+
+  const syncTexts = () => {
+    setupTitle.textContent = t('webclip.setupTitle');
+    setupDesc.textContent = t('webclip.setupDesc');
+    urlInput.placeholder = t('webclip.urlPlaceholder');
     urlInput.title = t('webclip.urlTitle');
-    pickBtn.title = t('webclip.pickBlockTitle');
-    lockBtn.title = t('webclip.lockClicksTitle');
-    lockBtn.setAttribute('aria-label', t('webclip.lockClicksTitle'));
-    darkBtn.title = t('webclip.darkModeTitle');
-    darkBtn.setAttribute('aria-label', t('webclip.darkModeTitle'));
+    titleInput.placeholder = t('webclip.titleOptionalPlaceholder');
+    openBtn.textContent = t('webclip.openBtn');
+    cancelEditBtn.textContent = t('common.cancel');
+    pickLabel.textContent = t('webclip.pickBlockTitle');
+    darkLabel.textContent = t('webclip.darkModeTitle');
+    lockLabel.textContent = t('webclip.lockClicksTitle');
+    troubleshootText.textContent = t('webclip.troubleshootHint');
+    troubleshootBtn.textContent = t('webclip.openInBrowserBtn');
+    reloadBtn.title = t('webclip.reloadBlockTitle');
+    reloadBtn.setAttribute('aria-label', t('webclip.reloadBlockTitle'));
+    zoomBtn.title = t('webclip.zoomTitle');
+    zoomBtn.setAttribute('aria-label', t('webclip.zoomTitle'));
     intervalSelect.title = t('webclip.autoRefreshTitle');
     Array.from(intervalSelect.options).forEach((opt) => {
       const def = REFRESH_INTERVAL_OPTIONS.find((o) => String(o.value) === opt.value);
       if (def) opt.textContent = t(def.labelKey);
     });
-    reloadBtn.title = t('webclip.reloadBlockTitle');
-    reloadBtn.setAttribute('aria-label', t('webclip.reloadBlockTitle'));
+    externalBtn.title = t('webclip.openExternalTitle');
+    externalBtn.setAttribute('aria-label', t('webclip.openExternalTitle'));
+    editBtn.title = t('webclip.editTabTitle');
+    editBtn.setAttribute('aria-label', t('webclip.editTabTitle'));
     occludedBtn.textContent = t('workspace.occludedOverlay');
+    for (const { chip, preset } of presetBtns) {
+      if (preset.labelKey) chip.textContent = t(preset.labelKey);
+    }
+    renderTabs();
     updatePlaceholder();
-  });
-
-  state.webClipUiMap.set(widget.id, { urlInput, updatePlaceholder });
-  if (!lastRefreshAt.has(widget.id)) {
-    lastRefreshAt.set(widget.id, Date.now());
-  }
-
-  bodyEl.append(toolbar, webHostEl);
-
-  const flashInvalidUrl = () => {
-    urlInput.classList.add('is-invalid');
-    urlInput.focus();
   };
 
-  urlInput.addEventListener('input', () => {
-    urlInput.classList.remove('is-invalid');
-  });
-
-  urlInput.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
+  setupForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const raw = urlInput.value.trim();
-    if (!raw) {
-      widget.data.url = '';
-      widget.data.selector = '';
-      widget.data.actions = [];
-      widget.data.lastHash = '';
-      clearWebClipChanges(widget, state);
-      updatePlaceholder();
-      saveWidgets(state.spaceId, state.widgets);
-      scheduleWebPanelsSync();
-      return;
-    }
-
-    const normalized = normalizeHttpUrl(raw);
-    if (!normalized) {
-      flashInvalidUrl();
-      return;
-    }
-
-    urlInput.value = normalized;
-    if (normalized !== widget.data.url) {
-      widget.data.url = normalized;
-      widget.data.selector = '';
-      widget.data.actions = [];
-      widget.data.lastHash = '';
-      widget.data.hasChanges = false;
-      state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
-      lastRefreshAt.set(widget.id, Date.now());
-      updatePlaceholder();
-      saveWidgets(state.spaceId, state.widgets);
-      scheduleWebPanelsSync();
-    }
+    commitTabUrl(urlInput.value, titleInput.value);
   });
+  urlInput.addEventListener('input', () => urlInput.classList.remove('is-invalid'));
+  cancelEditBtn.addEventListener('click', closeSetupOverlay);
 
-  pickBtn.addEventListener('click', () => {
-    const normalized = normalizeHttpUrl(urlInput.value || widget.data.url);
-    if (!normalized) {
-      flashInvalidUrl();
-      return;
+  editBtn.addEventListener('click', () => {
+    if (!widget.data.url) return;
+    if (webClipEditingSet.has(widget.id)) {
+      closeSetupOverlay();
+    } else {
+      openSetupOverlay({ adding: false });
     }
-    urlInput.value = normalized;
-    widget.data.url = normalized;
-    updatePlaceholder();
-    saveWidgets(state.spaceId, state.widgets);
-    queuePanelInvoke('open_clipper_picker', { widgetId: widget.id, url: normalized });
-  });
-
-  lockBtn.addEventListener('click', () => {
-    const nextLocked = !widget.data.locked;
-    widget.data.locked = nextLocked;
-    syncLockUi();
-    saveWidgets(state.spaceId, state.widgets);
-
-    const panelId = getWebPanelId(widget.id);
-    const cached = panelCache.get(panelId);
-    if (cached) {
-      cached.locked = nextLocked;
-    }
-    queuePanelInvoke('set_web_panel_locked', { id: panelId, locked: nextLocked });
-  });
-
-  darkBtn.addEventListener('click', () => {
-    const nextDark = !widget.data.darkMode;
-    widget.data.darkMode = nextDark;
-    darkBtn.classList.toggle('active', nextDark);
-    saveWidgets(state.spaceId, state.widgets);
-
-    const panelId = getWebPanelId(widget.id);
-    const cached = panelCache.get(panelId);
-    if (cached) {
-      cached.darkMode = nextDark;
-    }
-    queuePanelInvoke('set_web_panel_dark_mode', { id: panelId, darkMode: nextDark });
-  });
-
-  intervalSelect.addEventListener('change', () => {
-    const val = Number(intervalSelect.value);
-    widget.data.refreshMin = VALID_REFRESH_INTERVALS.has(val) ? val : 0;
-    lastRefreshAt.set(widget.id, Date.now());
-    saveWidgets(state.spaceId, state.widgets);
   });
 
   reloadBtn.addEventListener('click', () => {
@@ -1965,6 +2313,91 @@ function renderWebClipBody(bodyEl, widget, state) {
       scheduleWebPanelsSync();
     }
   });
+
+  zoomBtn.addEventListener('click', () => {
+    const current = normalizeWebZoom(widget.data.zoom);
+    const idx = WEBCLIP_ZOOM_LEVELS.indexOf(current);
+    const nextZoom = WEBCLIP_ZOOM_LEVELS[(idx + 1) % WEBCLIP_ZOOM_LEVELS.length];
+    widget.data.zoom = nextZoom;
+    syncToolStates();
+    saveWidgets(state.spaceId, state.widgets);
+    const panelId = getWebPanelId(widget.id);
+    const cached = panelCache.get(panelId);
+    if (cached) cached.zoom = nextZoom;
+    if (createdPanels.has(panelId)) {
+      queuePanelInvoke('set_web_panel_zoom', { id: panelId, zoom: nextZoom });
+    }
+  });
+
+  intervalSelect.addEventListener('change', () => {
+    const val = Number(intervalSelect.value);
+    widget.data.refreshMin = VALID_REFRESH_INTERVALS.has(val) ? val : 0;
+    lastRefreshAt.set(widget.id, Date.now());
+    syncToolStates();
+    saveWidgets(state.spaceId, state.widgets);
+    syncAutoRefreshLoop();
+  });
+
+  externalBtn.addEventListener('click', () => openInExternalBrowser(widget.data.url));
+  troubleshootBtn.addEventListener('click', () => openInExternalBrowser(widget.data.url));
+
+  pickBtn.addEventListener('click', () => {
+    const normalized = normalizeHttpUrl(urlInput.value || widget.data.url);
+    if (!normalized) {
+      urlInput.classList.add('is-invalid');
+      urlInput.focus();
+      return;
+    }
+    urlInput.value = normalized;
+    const activeTab = getActiveWebTab(widget.data);
+    if (activeTab) activeTab.url = normalized;
+    widget.data.url = normalized;
+    saveWidgets(state.spaceId, state.widgets);
+    queuePanelInvoke('open_clipper_picker', { widgetId: widget.id, url: normalized });
+  });
+
+  lockBtn.addEventListener('click', () => {
+    const nextLocked = !widget.data.locked;
+    widget.data.locked = nextLocked;
+    syncToolStates();
+    saveWidgets(state.spaceId, state.widgets);
+    const panelId = getWebPanelId(widget.id);
+    const cached = panelCache.get(panelId);
+    if (cached) cached.locked = nextLocked;
+    queuePanelInvoke('set_web_panel_locked', { id: panelId, locked: nextLocked });
+  });
+
+  darkBtn.addEventListener('click', () => {
+    const nextDark = !widget.data.darkMode;
+    widget.data.darkMode = nextDark;
+    syncToolStates();
+    saveWidgets(state.spaceId, state.widgets);
+    const panelId = getWebPanelId(widget.id);
+    const cached = panelCache.get(panelId);
+    if (cached) cached.darkMode = nextDark;
+    queuePanelInvoke('set_web_panel_dark_mode', { id: panelId, darkMode: nextDark });
+  });
+
+  state.langSyncMap?.set(widget.id, syncTexts);
+  state.webClipUiMap.set(widget.id, {
+    urlInput,
+    updatePlaceholder,
+    renderTabs,
+    syncFromClip: (nextUrl) => {
+      urlInput.value = nextUrl;
+      urlInput.classList.remove('is-invalid');
+      webClipEditingSet.delete(widget.id);
+      webClipAddingTabSet.delete(widget.id);
+      renderTabs();
+      updatePlaceholder();
+    }
+  });
+  if (!lastRefreshAt.has(widget.id)) {
+    lastRefreshAt.set(widget.id, Date.now());
+  }
+
+  syncTexts();
+  bodyEl.append(topbar, webHostEl);
 }
 
 function animateWindowTransition(cardEl, durationMs = 190, onDone) {
@@ -3464,7 +3897,7 @@ export function initWorkspaceGrid(spaceId) {
   spaces.set(spaceId, state);
 
   bindClipperEvents();
-  startAutoRefreshLoop();
+  syncAutoRefreshLoop();
 
   if (typeof ResizeObserver === 'function') {
     state.resizeObserver = new ResizeObserver(() => {
@@ -3510,13 +3943,25 @@ function bindClipperEvents() {
     widget.data.actions = Array.isArray(payload.actions) ? payload.actions.slice(0, 20) : [];
     widget.data.lastHash = '';
     widget.data.hasChanges = false;
+    const activeTab = getActiveWebTab(widget.data);
+    if (activeTab) {
+      activeTab.url = nextUrl;
+      activeTab.selector = widget.data.selector;
+      activeTab.actions = widget.data.actions;
+      activeTab.lastHash = '';
+      activeTab.hasChanges = false;
+    }
 
     state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
     const ui = state.webClipUiMap?.get(widget.id);
     if (ui) {
-      ui.urlInput.value = nextUrl;
-      ui.urlInput.classList.remove('is-invalid');
-      ui.updatePlaceholder();
+      if (typeof ui.syncFromClip === 'function') {
+        ui.syncFromClip(nextUrl);
+      } else {
+        ui.urlInput.value = nextUrl;
+        ui.urlInput.classList.remove('is-invalid');
+        ui.updatePlaceholder();
+      }
     }
 
     lastRefreshAt.set(widget.id, Date.now());
@@ -3592,14 +4037,44 @@ function bindClipperEvents() {
   });
 }
 
-function startAutoRefreshLoop() {
-  if (autoRefreshTimerId !== null || document.body.classList.contains('slate-sleeping')) return;
+function hasActiveAutoRefresh() {
+  for (const state of spaces.values()) {
+    for (const widget of state.widgets) {
+      if (widget.type === 'webclip' && Number(widget.data?.refreshMin || 0) > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function stopAutoRefreshLoop() {
+  if (autoRefreshTimerId !== null) {
+    clearInterval(autoRefreshTimerId);
+    autoRefreshTimerId = null;
+  }
+}
+
+function syncAutoRefreshLoop() {
+  if (
+    document.hidden ||
+    document.visibilityState !== 'visible' ||
+    document.body.classList.contains('slate-sleeping') ||
+    !hasActiveAutoRefresh()
+  ) {
+    stopAutoRefreshLoop();
+    return;
+  }
+  if (autoRefreshTimerId !== null) return;
   autoRefreshTimerId = setInterval(() => {
     if (
+      document.hidden ||
       document.visibilityState !== 'visible' ||
       document.body.classList.contains('slate-sleeping') ||
       isLayoutDragging
-    ) return;
+    ) {
+      return;
+    }
     const now = Date.now();
 
     for (const state of spaces.values()) {
@@ -3764,7 +4239,10 @@ window.addEventListener('slate:layout-changed', () => {
   }
   applyRuntimeStageClamp();
 });
-document.addEventListener('visibilitychange', scheduleWebPanelsSync);
+document.addEventListener('visibilitychange', () => {
+  scheduleWebPanelsSync();
+  syncAutoRefreshLoop();
+});
 onLanguageChange(() => {
   for (const state of spaces.values()) {
     for (const widget of state.widgets) {
@@ -3821,17 +4299,14 @@ window.addEventListener('slate:sleep-changed', (e) => {
       aiDrawerSyncTimer = null;
     }
     document.body.classList.remove('ai-layout-transitioning');
-    if (autoRefreshTimerId !== null) {
-      clearInterval(autoRefreshTimerId);
-      autoRefreshTimerId = null;
-    }
+    stopAutoRefreshLoop();
     hideAllWebPanels();
   } else {
     if (workspaceResizeTimer !== null) {
       clearTimeout(workspaceResizeTimer);
       workspaceResizeTimer = null;
     }
-    startAutoRefreshLoop();
+    syncAutoRefreshLoop();
     applyRuntimeStageClamp();
   }
 });

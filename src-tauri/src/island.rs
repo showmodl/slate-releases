@@ -717,6 +717,40 @@ pub fn push_pomodoro_toast(
 }
 
 #[tauri::command]
+pub fn push_deadline_toast(
+    app: tauri::AppHandle,
+    kind: String,
+    title: String,
+    subtitle: String,
+) -> Result<(), String> {
+    let is_expired = kind.trim() == "deadline_expired";
+    let payload = IslandNotificationPayload {
+        id: "deadline-event".to_string(),
+        kind: if is_expired {
+            "deadline_expired".to_string()
+        } else {
+            "deadline_reminder".to_string()
+        },
+        title,
+        subtitle,
+        urgency: if is_expired {
+            "critical".to_string()
+        } else {
+            "warn".to_string()
+        },
+        duration_ms: if is_expired { 6000 } else { 4800 },
+        sound: if is_expired {
+            "critical".to_string()
+        } else {
+            "normal".to_string()
+        },
+        interactive: false,
+        actions: Vec::new(),
+    };
+    push_notification_internal(&app, payload)
+}
+
+#[tauri::command]
 pub fn show_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
     show_island_internal(&app)
 }

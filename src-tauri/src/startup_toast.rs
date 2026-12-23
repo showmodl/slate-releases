@@ -1,8 +1,8 @@
 use tauri::Emitter;
 
 #[tauri::command]
-pub fn show_startup_toast(app: tauri::AppHandle) -> Result<(), String> {
-    crate::island::push_startup_greeting(&app)
+pub fn show_startup_toast(_app: tauri::AppHandle) -> Result<(), String> {
+    Ok(())
 }
 
 #[tauri::command]

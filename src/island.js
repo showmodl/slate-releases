@@ -428,6 +428,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'island-toast-mic-unmuted',
         'island-toast-ocr-ok',
         'island-toast-ocr-empty',
+        'island-toast-pomodoro',
       );
     }
   };
@@ -457,6 +458,39 @@ document.addEventListener('DOMContentLoaded', () => {
           ['path', { d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z' }],
           ['path', { d: 'M19 10v2a7 7 0 0 1-14 0v-2' }],
           ['line', { x1: '12', x2: '12', y1: '19', y2: '22' }],
+        ];
+    for (const [tag, attrs] of nodes) {
+      const node = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      svg.appendChild(node);
+    }
+    return svg;
+  };
+
+  const makePomodoroToastSvg = (isFocusDone) => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const nodes = isFocusDone
+      ? [
+          ['circle', { cx: '12', cy: '13', r: '8' }],
+          ['path', { d: 'M12 9v4l2.5 2' }],
+          ['path', { d: 'M9 2h6' }],
+        ]
+      : [
+          ['path', { d: 'M17 8h1a4 4 0 1 1 0 8h-1' }],
+          ['path', { d: 'M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z' }],
+          ['line', { x1: '6', x2: '6', y1: '2', y2: '4' }],
+          ['line', { x1: '10', x2: '10', y1: '2', y2: '4' }],
+          ['line', { x1: '14', x2: '14', y1: '2', y2: '4' }],
         ];
     for (const [tag, attrs] of nodes) {
       const node = document.createElementNS(ns, tag);
@@ -594,12 +628,18 @@ document.addEventListener('DOMContentLoaded', () => {
       'island-toast-mic-unmuted',
       'island-toast-ocr-ok',
       'island-toast-ocr-empty',
+      'island-toast-pomodoro',
     );
     capsule.classList.add(`toast-urgency-${urgency}`);
 
     const kind = item.kind || 'info';
     const isMicToast = kind === 'mic_muted' || kind === 'mic_unmuted';
     const isOcrToast = kind === 'ocr_ok' || kind === 'ocr_empty';
+    const isPomodoroToast =
+      kind === 'pomodoro_focus' ||
+      kind === 'pomodoro_short' ||
+      kind === 'pomodoro_long' ||
+      kind === 'pomodoro';
     const isInteractive = Boolean(item.interactive || (Array.isArray(item.actions) && item.actions.length > 0));
 
     let badge = t('toast.infoBadge');
@@ -618,6 +658,9 @@ document.addEventListener('DOMContentLoaded', () => {
       capsule.classList.add(ok ? 'island-toast-ocr-ok' : 'island-toast-ocr-empty');
       badge = 'OCR';
       title = ok ? t('ocr.toastCopied') : t('ocr.toastEmpty');
+    } else if (isPomodoroToast) {
+      capsule.classList.add('island-toast-pomodoro');
+      badge = 'POMODORO';
     } else if (kind === 'greeting') {
       badge = 'SLATE';
       icon = '✦';
@@ -674,6 +717,8 @@ document.addEventListener('DOMContentLoaded', () => {
         toastIconEl.replaceChildren(makeMicToastSvg(kind === 'mic_muted'));
       } else if (isOcrToast) {
         toastIconEl.textContent = kind === 'ocr_ok' ? '✓' : '○';
+      } else if (isPomodoroToast) {
+        toastIconEl.replaceChildren(makePomodoroToastSvg(kind === 'pomodoro_focus'));
       } else {
         toastIconEl.textContent = icon;
       }
@@ -889,6 +934,25 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       showToastItem(item);
       return;
+    }
+
+    if (item.id === 'pomodoro-event') {
+      for (let i = notificationQueue.length - 1; i >= 0; i -= 1) {
+        if (notificationQueue[i]?.id === 'pomodoro-event') {
+          notificationQueue.splice(i, 1);
+        }
+      }
+      if (activeLayer === 'media' && !islandSleeping && isVisible) {
+        stopPollTimer();
+        clearAutoHideTimer();
+        returnToMediaAfterToast = true;
+        showToastItem(item);
+        return;
+      }
+      if (activeLayer === 'toast' && activeToast && !toastClosing && activeToast.id === 'pomodoro-event') {
+        showToastItem(item);
+        return;
+      }
     }
 
     if (activeLayer === 'media' && !islandSleeping && isVisible) {

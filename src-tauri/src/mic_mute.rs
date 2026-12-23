@@ -24,15 +24,17 @@ impl MicMuteStatus {
 
 #[cfg(windows)]
 mod win_mic {
-    use super::MicMuteStatus;
+    use super::{compute_next_mic_mute, MicMuteStatus};
     use std::collections::HashSet;
     use std::ffi::c_void;
-    use windows::core::PWSTR;
+    use windows::core::{GUID, Interface, PWSTR};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_OK};
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{
-        eCapture, eCommunications, eConsole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eCapture, eCommunications, eConsole, eMultimedia, IAudioSessionControl,
+        IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
+        ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::{
@@ -40,6 +42,8 @@ mod win_mic {
         COINIT_MULTITHREADED, STGM_READ,
     };
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+
+    const SLATE_MIC_EVENT_CTX: GUID = GUID::from_u128(0x534c4154_455f_4d49_435f_4d5554455f31);
 
     struct ComGuard(bool);
 
@@ -91,8 +95,8 @@ mod win_mic {
             .filter(|s| !s.is_empty())
     }
 
-    fn collect_default_capture_endpoints() -> Result<Vec<(IMMDevice, IAudioEndpointVolume)>, String>
-    {
+    fn collect_capture_endpoints(
+    ) -> Result<(Vec<(IMMDevice, IAudioEndpointVolume)>, usize), String> {
         let enumerator: IMMDeviceEnumerator =
             unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
                 .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
@@ -100,33 +104,93 @@ mod win_mic {
         let mut seen_ids = HashSet::new();
         let mut endpoints = Vec::new();
 
-        for role in [eCommunications, eConsole] {
-            let Ok(device) = (unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, role) }) else {
-                continue;
-            };
+        let push_unique = |device: IMMDevice,
+                           seen: &mut HashSet<String>,
+                           out: &mut Vec<(IMMDevice, IAudioEndpointVolume)>| {
             if let Some(id) = read_device_id(&device) {
-                if !seen_ids.insert(id) {
-                    continue;
+                if !seen.insert(id) {
+                    return;
                 }
             }
             if let Ok(volume) = unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }
             {
-                endpoints.push((device, volume));
+                out.push((device, volume));
+            }
+        };
+
+        // Default endpoints first across all 3 Windows roles (index 0 stays primary for naming).
+        for role in [eCommunications, eConsole, eMultimedia] {
+            if let Ok(device) = unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, role) } {
+                push_unique(device, &mut seen_ids, &mut endpoints);
+            }
+        }
+        let default_count = endpoints.len();
+
+        // Include every remaining active capture endpoint so virtual routers/AGC siblings stay in sync.
+        if let Ok(collection) =
+            unsafe { enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) }
+        {
+            let count = unsafe { collection.GetCount() }.unwrap_or(0);
+            for i in 0..count {
+                if let Ok(device) = unsafe { collection.Item(i) } {
+                    push_unique(device, &mut seen_ids, &mut endpoints);
+                }
             }
         }
 
-        Ok(endpoints)
+        Ok((endpoints, default_count))
+    }
+
+    fn read_endpoint_mute_states(endpoints: &[(IMMDevice, IAudioEndpointVolume)]) -> Vec<bool> {
+        endpoints
+            .iter()
+            .map(|(_, vol)| {
+                unsafe { vol.GetMute() }
+                    .map(|b| b.as_bool())
+                    .unwrap_or(false)
+            })
+            .collect()
+    }
+
+    fn sync_capture_sessions_mute(dev: &IMMDevice, muted: bool) {
+        let Ok(mgr) = (unsafe { dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }) else {
+            return;
+        };
+        let Ok(sessions) = (unsafe { mgr.GetSessionEnumerator() }) else {
+            return;
+        };
+        let count = unsafe { sessions.GetCount() }.unwrap_or(0);
+        for i in 0..count {
+            let Ok(ctrl): windows::core::Result<IAudioSessionControl> =
+                (unsafe { sessions.GetSession(i) })
+            else {
+                continue;
+            };
+            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            if unsafe { ctrl2.IsSystemSoundsSession() } == S_OK {
+                continue;
+            }
+            if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                let _ = unsafe { vol.SetMute(muted, &SLATE_MIC_EVENT_CTX) };
+            }
+        }
     }
 
     pub(super) fn read_mic_status_os() -> Result<MicMuteStatus, String> {
         let _com = ComGuard::init()?;
-        let endpoints = collect_default_capture_endpoints()?;
-        let Some((dev, vol)) = endpoints.first() else {
+        let (endpoints, default_count) = collect_capture_endpoints()?;
+        let Some((dev, _vol)) = endpoints.first() else {
             return Ok(MicMuteStatus::unavailable());
         };
-        let muted = unsafe { vol.GetMute() }
-            .map(|b| b.as_bool())
-            .unwrap_or(false);
+        let primary_slice = if default_count > 0 {
+            &endpoints[..default_count]
+        } else {
+            &endpoints[..]
+        };
+        let states = read_endpoint_mute_states(primary_slice);
+        let muted = !states.is_empty() && states.iter().all(|&m| m);
         let device_name = read_friendly_name(dev);
         Ok(MicMuteStatus {
             available: true,
@@ -137,25 +201,30 @@ mod win_mic {
 
     pub(super) fn set_or_toggle_mic_os(target: Option<bool>) -> Result<MicMuteStatus, String> {
         let _com = ComGuard::init()?;
-        let endpoints = collect_default_capture_endpoints()?;
-        let Some((primary_dev, primary_vol)) = endpoints.first() else {
+        let (endpoints, default_count) = collect_capture_endpoints()?;
+        let Some((primary_dev, _primary_vol)) = endpoints.first() else {
             return Ok(MicMuteStatus::unavailable());
         };
 
-        let next_muted = match target {
-            Some(m) => m,
-            None => !unsafe { primary_vol.GetMute() }
-                .map(|b| b.as_bool())
-                .unwrap_or(false),
+        let primary_slice = if default_count > 0 {
+            &endpoints[..default_count]
+        } else {
+            &endpoints[..]
         };
+        let current_states = read_endpoint_mute_states(primary_slice);
+        let next_muted = compute_next_mic_mute(target, &current_states);
 
-        for (_dev, vol) in &endpoints {
-            let _ = unsafe { vol.SetMute(next_muted, std::ptr::null()) };
+        for (dev, vol) in &endpoints {
+            let _ = unsafe { vol.SetMute(next_muted, &SLATE_MIC_EVENT_CTX) };
+            sync_capture_sessions_mute(dev, next_muted);
         }
 
-        let actual_muted = unsafe { primary_vol.GetMute() }
-            .map(|b| b.as_bool())
-            .unwrap_or(next_muted);
+        let verified_states = read_endpoint_mute_states(primary_slice);
+        let actual_muted = if verified_states.is_empty() {
+            next_muted
+        } else {
+            verified_states.iter().all(|&m| m)
+        };
         let device_name = read_friendly_name(primary_dev);
 
         Ok(MicMuteStatus {
@@ -163,6 +232,16 @@ mod win_mic {
             muted: actual_muted,
             device_name,
         })
+    }
+}
+
+pub(crate) fn compute_next_mic_mute(target: Option<bool>, default_states: &[bool]) -> bool {
+    match target {
+        Some(m) => m,
+        None => {
+            let all_muted = !default_states.is_empty() && default_states.iter().all(|&m| m);
+            !all_muted
+        }
     }
 }
 
@@ -216,7 +295,7 @@ pub fn set_mic_mute(
 
 #[cfg(test)]
 mod tests {
-    use super::MicMuteStatus;
+    use super::{compute_next_mic_mute, MicMuteStatus};
 
     #[test]
     fn serializes_mic_mute_status_in_camel_case() {
@@ -229,5 +308,15 @@ mod tests {
         assert_eq!(json["available"], true);
         assert_eq!(json["muted"], true);
         assert_eq!(json["deviceName"], "Microphone (USB)");
+    }
+
+    #[test]
+    fn computes_consistent_mute_target_across_multiple_roles() {
+        assert!(compute_next_mic_mute(None, &[false, false]));
+        // If any default role is still unmuted, toggling mutes all of them first.
+        assert!(compute_next_mic_mute(None, &[true, false]));
+        assert!(!compute_next_mic_mute(None, &[true, true, true]));
+        assert!(compute_next_mic_mute(Some(true), &[true, true]));
+        assert!(!compute_next_mic_mute(Some(false), &[false, false]));
     }
 }

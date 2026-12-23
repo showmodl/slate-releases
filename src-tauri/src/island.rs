@@ -589,32 +589,6 @@ pub fn push_notification_internal(
     Ok(())
 }
 
-pub fn push_startup_greeting(app: &tauri::AppHandle) -> Result<(), String> {
-    let payload = IslandNotificationPayload {
-        id: String::new(),
-        kind: "greeting".to_string(),
-        title: String::new(),
-        subtitle: String::new(),
-        urgency: "calm".to_string(),
-        duration_ms: 10_000,
-        sound: "normal".to_string(),
-        interactive: true,
-        actions: vec![
-            IslandNotificationAction {
-                id: "accept_greeting".to_string(),
-                label: String::new(),
-                primary: true,
-            },
-            IslandNotificationAction {
-                id: "dismiss".to_string(),
-                label: String::new(),
-                primary: false,
-            },
-        ],
-    };
-    push_notification_internal(app, payload)
-}
-
 pub fn push_power_warning(
     app: &tauri::AppHandle,
     action: &str,
@@ -714,6 +688,32 @@ pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, preview: String) {
         actions: Vec::new(),
     };
     let _ = push_notification_internal(app, payload);
+}
+
+#[tauri::command]
+pub fn push_pomodoro_toast(
+    app: tauri::AppHandle,
+    phase: String,
+    title: String,
+    subtitle: String,
+) -> Result<(), String> {
+    let clean_phase = match phase.trim() {
+        "short" => "short",
+        "long" => "long",
+        _ => "focus",
+    };
+    let payload = IslandNotificationPayload {
+        id: "pomodoro-event".to_string(),
+        kind: format!("pomodoro_{clean_phase}"),
+        title,
+        subtitle,
+        urgency: "calm".to_string(),
+        duration_ms: 4500,
+        sound: "normal".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+    };
+    push_notification_internal(&app, payload)
 }
 
 #[tauri::command]

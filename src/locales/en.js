@@ -244,6 +244,7 @@ export default {
     clipboardAutoPasteDesc: 'Immediately paste (Ctrl+V) the selected text or screenshot into the active window.',
     statusClipboardAutoPasteOn: 'Clipboard auto-paste enabled',
     statusClipboardAutoPasteOff: 'Clipboard auto-paste disabled',
+    applyThemeColor: 'Apply',
   },
   sessions: {
     title: 'Sessions & Saves',
@@ -542,6 +543,12 @@ export default {
     sessionsCount: 'Sessions: {count}',
     pauseBtn: 'Pause',
     startBtn: 'Start',
+    toastFocusDoneTitle: 'Focus complete',
+    toastBreakDoneTitle: 'Break finished',
+    toastLongDoneTitle: 'Long break finished',
+    toastNextShortSub: 'Time for a {min} min break',
+    toastNextLongSub: 'Time for a {min} min long break',
+    toastNextFocusSub: 'Time to get back to focus ({min} min)',
   },
   monitor: {
     ramFormat: '{used} / {total} GB ({percent}%)',

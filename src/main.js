@@ -2851,7 +2851,6 @@ document.addEventListener('DOMContentLoaded', () => {
           clipboardAutoPasteToggle.item,
           monitorField,
           notifTitle,
-          greetingToggle.item,
           soundField,
         );
 
@@ -4060,6 +4059,14 @@ document.addEventListener('DOMContentLoaded', () => {
           applySpaceTheme(targetSpace);
         };
 
+        const emitAccentChanged = (hex) => {
+          window.__TAURI__?.event
+            ?.emit?.('slate://theme-accent-changed', { spaceId: targetSpace, accent: hex })
+            ?.catch?.(() => {});
+        };
+
+        let pendingAccentColor = theme.accent;
+
         // 1. Карусель акцентного цвета
         const accentSec = document.createElement('div');
         accentSec.className = 'slate-modal-section';
@@ -4087,17 +4094,41 @@ document.addEventListener('DOMContentLoaded', () => {
         colorPickerLabel.className = 'theme-custom-color';
         const colorInput = document.createElement('input');
         colorInput.type = 'color';
-        colorInput.value = theme.accent;
+        colorInput.value = pendingAccentColor;
         const colorText = document.createElement('span');
         colorText.textContent = t('theme.customColor');
         colorPickerLabel.append(colorInput, colorText);
 
+        const confirmRow = document.createElement('div');
+        confirmRow.className = 'theme-accent-confirm-row';
+        const previewWrap = document.createElement('div');
+        previewWrap.className = 'theme-accent-preview';
+        const previewDot = document.createElement('span');
+        previewDot.className = 'theme-accent-preview-dot';
+        const previewHex = document.createElement('span');
+        previewHex.className = 'theme-accent-preview-hex';
+        previewWrap.append(previewDot, previewHex);
+        const applyAccentBtn = document.createElement('button');
+        applyAccentBtn.type = 'button';
+        applyAccentBtn.className = 'slate-btn slate-btn-sm';
+        applyAccentBtn.textContent = t('settings.applyThemeColor');
+        confirmRow.append(previewWrap, applyAccentBtn);
+
         const presetBtns = [];
         const syncAccentUi = () => {
+          const pendingLower = pendingAccentColor.toLowerCase();
           presetBtns.forEach(({ btn, hex }) => {
-            btn.classList.toggle('active', hex.toLowerCase() === theme.accent.toLowerCase());
+            const isSelected = hex.toLowerCase() === pendingLower;
+            btn.classList.toggle('active', isSelected);
+            btn.style.setProperty('--pill-accent', hex);
+            btn.style.borderColor = isSelected ? hex : '';
           });
-          colorInput.value = theme.accent;
+          colorInput.value = pendingAccentColor;
+          previewDot.style.backgroundColor = pendingAccentColor;
+          previewHex.textContent = pendingAccentColor.toUpperCase();
+          const isDirty = pendingLower !== theme.accent.toLowerCase();
+          applyAccentBtn.disabled = !isDirty;
+          applyAccentBtn.classList.toggle('slate-btn-primary', isDirty);
         };
 
         ACCENT_PRESETS.forEach((p) => {
@@ -4111,9 +4142,8 @@ document.addEventListener('DOMContentLoaded', () => {
           name.textContent = t(p.key);
           b.append(dot, name);
           b.addEventListener('click', () => {
-            theme.accent = p.hex;
+            pendingAccentColor = p.hex;
             syncAccentUi();
-            persistAndApply();
           });
           presetBtns.push({ btn: b, hex: p.hex });
           track.appendChild(b);
@@ -4123,13 +4153,20 @@ document.addEventListener('DOMContentLoaded', () => {
         prevArrow.addEventListener('click', () => track.scrollBy({ left: -160, behavior: 'smooth' }));
         nextArrow.addEventListener('click', () => track.scrollBy({ left: 160, behavior: 'smooth' }));
         colorInput.addEventListener('input', () => {
-          theme.accent = colorInput.value;
+          pendingAccentColor = colorInput.value;
           syncAccentUi();
+        });
+
+        applyAccentBtn.addEventListener('click', () => {
+          if (pendingAccentColor.toLowerCase() === theme.accent.toLowerCase()) return;
+          theme.accent = pendingAccentColor;
           persistAndApply();
+          emitAccentChanged(theme.accent);
+          syncAccentUi();
         });
 
         carouselWrap.append(prevArrow, track, nextArrow);
-        accentSec.append(accentLbl, carouselWrap);
+        accentSec.append(accentLbl, carouselWrap, confirmRow);
 
         // 2. Фон вкладки
         const bgSec = document.createElement('div');
@@ -4280,6 +4317,7 @@ document.addEventListener('DOMContentLoaded', () => {
           await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
           wallpaperCache.set(targetSpace, '');
           theme = { accent: '#6366f1', bgType: 'default', gradientId: 'slate', dim: 45, blur: 4, hasImage: false };
+          pendingAccentColor = '#6366f1';
           dimCtrl.inp.value = '45';
           dimCtrl.val.textContent = '45%';
           blurCtrl.inp.value = '4';
@@ -4288,6 +4326,7 @@ document.addEventListener('DOMContentLoaded', () => {
           syncBgUi();
           syncGradUi();
           persistAndApply();
+          emitAccentChanged(theme.accent);
           statusEl.textContent = t('theme.themeReset');
         });
 

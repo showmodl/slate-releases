@@ -1479,6 +1479,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     spaceId: state?.spaceId || '',
     bodyEl,
     intervalId: null,
+    completeTimeoutId: null,
     running: false,
     endTime: 0,
     totalSec: getModeDurationSec(widget.data.mode),
@@ -1627,6 +1628,10 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
       clearInterval(ctrl.intervalId);
       ctrl.intervalId = null;
     }
+    if (ctrl.completeTimeoutId !== null) {
+      clearTimeout(ctrl.completeTimeoutId);
+      ctrl.completeTimeoutId = null;
+    }
   };
 
   const switchMode = (nextMode) => {
@@ -1641,17 +1646,44 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   };
 
   const onIntervalComplete = () => {
+    const wasRunning = ctrl.running;
     stopInterval();
+    if (!wasRunning) return;
     ctrl.running = false;
     playPomodoroChime(ctrl);
 
-    if (widget.data.mode === 'focus') {
+    const finishedMode = widget.data.mode;
+    let toastTitle = '';
+    let toastSub = '';
+
+    if (finishedMode === 'focus') {
       widget.data.completedSessions += 1;
       const nextMode = widget.data.completedSessions % 4 === 0 ? 'long' : 'short';
+      const nextDef = POMO_MODE_MAP.get(nextMode) || POMO_MODES[1];
+      const nextMin = clampInt(widget.data[nextDef.key], nextDef.min, nextDef.max, nextDef.def);
+      toastTitle = t('pomodoro.toastFocusDoneTitle');
+      toastSub = t(
+        nextMode === 'long' ? 'pomodoro.toastNextLongSub' : 'pomodoro.toastNextShortSub',
+        { min: nextMin },
+      );
       switchMode(nextMode);
     } else {
+      const focusDef = POMO_MODES[0];
+      const focusMin = clampInt(widget.data[focusDef.key], focusDef.min, focusDef.max, focusDef.def);
+      toastTitle = t(
+        finishedMode === 'long' ? 'pomodoro.toastLongDoneTitle' : 'pomodoro.toastBreakDoneTitle',
+      );
+      toastSub = t('pomodoro.toastNextFocusSub', { min: focusMin });
       switchMode('focus');
     }
+
+    window.__TAURI__?.core
+      ?.invoke?.('push_pomodoro_toast', {
+        phase: finishedMode,
+        title: toastTitle,
+        subtitle: toastSub,
+      })
+      ?.catch?.(() => {});
   };
 
   for (const [modeId, btn] of modeBtns.entries()) {
@@ -1686,6 +1718,14 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     syncPomodoroNoise(ctrl, widget.data);
 
     stopInterval();
+    ctrl.completeTimeoutId = setTimeout(() => {
+      ctrl.completeTimeoutId = null;
+      if (ctrl.running && Date.now() >= ctrl.endTime) {
+        ctrl.remainingSec = 0;
+        syncUi();
+        onIntervalComplete();
+      }
+    }, Math.max(50, ctrl.endTime - Date.now() + 20));
     ctrl.intervalId = setInterval(() => {
       const left = Math.ceil((ctrl.endTime - Date.now()) / 1000);
       if (left <= 0) {
@@ -1706,8 +1746,12 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   }
   ctrl.onSleepChanged = (e) => {
     if (!e.detail?.sleeping && ctrl.running) {
-      ctrl.remainingSec = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
+      const left = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
+      ctrl.remainingSec = left;
       syncUi();
+      if (left <= 0) {
+        onIntervalComplete();
+      }
     }
   };
   window.addEventListener('slate:sleep-changed', ctrl.onSleepChanged);
@@ -2425,6 +2469,10 @@ export function cleanupWidgetResources(widgetId) {
   if (ctrl.intervalId !== null) {
     clearInterval(ctrl.intervalId);
     ctrl.intervalId = null;
+  }
+  if (ctrl.completeTimeoutId !== null) {
+    clearTimeout(ctrl.completeTimeoutId);
+    ctrl.completeTimeoutId = null;
   }
   ctrl.running = false;
   stopNoiseNodes(ctrl);

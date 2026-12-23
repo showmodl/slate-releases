@@ -339,6 +339,9 @@ document.addEventListener('DOMContentLoaded', () => {
       syncAccentFromStorage();
     }
   });
+  window.__TAURI__?.event?.listen?.('slate://theme-accent-changed', () => {
+    syncAccentFromStorage();
+  });
 
   closeBtn?.addEventListener('click', () => {
     hidePanel(true);

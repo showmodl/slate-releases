@@ -202,15 +202,8 @@ pub fn run() {
             let is_legacy_autostart = std::env::args().any(|a| a == "--autostart");
 
             if is_minimized || is_legacy_autostart {
-                // Keep main window hidden in the system tray (0% CPU) and optionally greet in Dynamic Island.
+                // Keep main window hidden in the system tray (0% CPU) with no startup greeting toast.
                 media_audio::set_main_visible_flag(false);
-                if initial_settings.startup_greeting_enabled {
-                    let handle = app.handle().clone();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(700));
-                        let _ = island::push_startup_greeting(&handle);
-                    });
-                }
             } else if let Some(main_win) = app.get_window("main") {
                 media_audio::set_main_visible_flag(true);
                 settings::force_apply_borderless_bounds(
@@ -336,6 +329,7 @@ pub fn run() {
             island::set_dynamic_island_height,
             island::get_dynamic_island_visible,
             island::push_island_notification,
+            island::push_pomodoro_toast,
             island::island_notification_action,
             island::set_island_input_mode,
             island::set_island_media_active,

@@ -244,6 +244,7 @@ export default {
     clipboardAutoPasteDesc: 'Сразу вставлять (Ctrl+V) выбранный текст или скриншот в активное окно.',
     statusClipboardAutoPasteOn: 'Авто-вставка из буфера обмена включена',
     statusClipboardAutoPasteOff: 'Авто-вставка из буфера обмена выключена',
+    applyThemeColor: 'Применить',
   },
   sessions: {
     title: 'Сессии и сохранения',
@@ -542,6 +543,12 @@ export default {
     sessionsCount: 'Сессий: {count}',
     pauseBtn: 'Пауза',
     startBtn: 'Старт',
+    toastFocusDoneTitle: 'Фокус завершён',
+    toastBreakDoneTitle: 'Перерыв окончен',
+    toastLongDoneTitle: 'Длинный перерыв окончен',
+    toastNextShortSub: 'Пора на перерыв ({min} мин)',
+    toastNextLongSub: 'Пора на длинный перерыв ({min} мин)',
+    toastNextFocusSub: 'Время вернуться к работе ({min} мин)',
   },
   monitor: {
     ramFormat: '{used} / {total} ГБ ({percent}%)',

@@ -3,15 +3,22 @@
 
 use serde::Serialize;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::settings::{normalize_shortcut_str, save_settings_atomic, AppSettings, HotkeySettings, SettingsState};
 
 static HOTKEYS_SUSPENDED: AtomicBool = AtomicBool::new(false);
+static LAST_MIC_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
+const MIC_TOGGLE_DEBOUNCE_MS: u64 = 250;
 static REGISTERED_HOTKEYS: OnceLock<Mutex<RegisteredHotkeys>> = OnceLock::new();
+
+fn should_allow_mic_toggle(last_ms: u64, now_ms: u64, cooldown_ms: u64) -> bool {
+    last_ms == 0 || now_ms.saturating_sub(last_ms) >= cooldown_ms
+}
 
 #[derive(Default, Clone)]
 struct RegisteredHotkeys {
@@ -251,6 +258,17 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
     }
 
     if reg.toggle_mic_mute.as_ref() == Some(shortcut) {
+        // Ignore OS key-repeat presses within cooldown so holding Alt+G never flips mute back on.
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let prev_ms = LAST_MIC_TOGGLE_MS.load(Ordering::Relaxed);
+        if !should_allow_mic_toggle(prev_ms, now_ms, MIC_TOGGLE_DEBOUNCE_MS) {
+            return;
+        }
+        LAST_MIC_TOGGLE_MS.store(now_ms, Ordering::Relaxed);
+
         // Microphone mute always stays available over fullscreen games.
         let app_handle = app.clone();
         tauri::async_runtime::spawn_blocking(move || {

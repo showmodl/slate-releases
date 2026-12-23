@@ -10,12 +10,15 @@ import {
 
 export const PALETTE_USAGE_KEY = 'slate_palette_usage';
 export const PALETTE_PINNED_KEY = 'slate_palette_pinned';
+export const PALETTE_PINNED_FILES_KEY = 'slate_palette_pinned_files';
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const ROUTINE_PREFIX = 'slate_routine_';
 const MAX_USAGE_ENTRIES = 100;
 const MAX_PINNED_COMMANDS = 24;
 const EMPTY_MAX_ITEMS = 11;
 const SEARCH_MAX_ITEMS = 30;
+const FILE_PREFIX_RE = /^[f\u0444]\s+(.*)$/i;
+const DIRECT_PATH_RE = /^(?:[a-zA-Z]:[\\/]|~[\\/])/;
 
 // ASCII QWERTY <-> RU/UK mapping using Unicode escapes so source stays Cyrillic-free.
 const EN_TO_RU_ENTRIES = [
@@ -142,6 +145,51 @@ export function togglePinCommand(id) {
     // ignore storage errors
   }
   return nextPinned;
+}
+
+export function loadPinnedFilesMeta() {
+  try {
+    const raw = localStorage.getItem(PALETTE_PINNED_FILES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePinnedFileMeta(item) {
+  if (!item || item.kind !== 'file' || !item.id || !item.path) return;
+  try {
+    const map = loadPinnedFilesMeta();
+    map[item.id] = {
+      path: item.path,
+      name: item.title,
+      parentDisplay: item.parentDisplay || '',
+      isDir: Boolean(item.isDir),
+      ext: item.ext || '',
+      sizeBytes: Number(item.sizeBytes) || 0,
+    };
+    localStorage.setItem(PALETTE_PINNED_FILES_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function removePinnedFileMeta(id) {
+  if (!id) return;
+  try {
+    const map = loadPinnedFilesMeta();
+    if (!(id in map)) return;
+    delete map[id];
+    localStorage.setItem(PALETTE_PINNED_FILES_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function makeFileCommandId(path) {
+  return `file:${String(path || '').trim().toLowerCase()}`;
 }
 
 export function loadPaletteUsage() {
@@ -414,6 +462,27 @@ const ICON_PATHS = {
     '<path d="M7 21H5a2 2 0 0 1-2-2v-2"/>',
     '<line x1="7" y1="12" x2="17" y2="12"/>',
   ],
+  file: [
+    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>',
+    '<polyline points="14 2 14 8 20 8"/>',
+  ],
+  folder: [
+    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  ],
+  revealFolder: [
+    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3"/>',
+    '<path d="M3 7v10a2 2 0 0 0 2 2h7"/>',
+    '<circle cx="17.5" cy="16.5" r="2.5"/>',
+    '<path d="m21 20-1.7-1.7"/>',
+  ],
+  grip: [
+    '<circle cx="9" cy="6" r="1" fill="currentColor" stroke="none"/>',
+    '<circle cx="15" cy="6" r="1" fill="currentColor" stroke="none"/>',
+    '<circle cx="9" cy="12" r="1" fill="currentColor" stroke="none"/>',
+    '<circle cx="15" cy="12" r="1" fill="currentColor" stroke="none"/>',
+    '<circle cx="9" cy="18" r="1" fill="currentColor" stroke="none"/>',
+    '<circle cx="15" cy="18" r="1" fill="currentColor" stroke="none"/>',
+  ],
 };
 
 function makeIcon(name, size = 15) {
@@ -477,6 +546,8 @@ function countRoutineActions(cfg, layoutIds) {
 
 function categoryLabel(cat) {
   switch (cat) {
+    case 'file': return t('palette.catFile');
+    case 'folder': return t('palette.catFolder');
     case 'snippet': return t('palette.catSnippet');
     case 'routine': return t('palette.catRoutine');
     case 'layout': return t('palette.catLayout');
@@ -484,6 +555,86 @@ function categoryLabel(cat) {
     case 'slate': return t('palette.catSlate');
     default: return t('palette.catApp');
   }
+}
+
+const KNOWN_FOLDER_KEYS = {
+  Desktop: 'palette.folderDesktop',
+  Downloads: 'palette.folderDownloads',
+  Documents: 'palette.folderDocuments',
+  Pictures: 'palette.folderPictures',
+  Videos: 'palette.folderVideos',
+  Music: 'palette.folderMusic',
+};
+
+function formatFileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  if (n < 1024) return t('palette.sizeBytes', { n });
+  if (n < 1024 * 1024) return t('palette.sizeKb', { n: (n / 1024).toFixed(n < 10240 ? 1 : 0) });
+  if (n < 1024 * 1024 * 1024) return t('palette.sizeMb', { n: (n / (1024 * 1024)).toFixed(1) });
+  return t('palette.sizeGb', { n: (n / (1024 * 1024 * 1024)).toFixed(2) });
+}
+
+function localizeParentDisplay(parentDisplay) {
+  const raw = String(parentDisplay || '').trim();
+  if (!raw) return '';
+  const sepIdx = raw.indexOf('\\');
+  const head = sepIdx >= 0 ? raw.slice(0, sepIdx) : raw;
+  const tail = sepIdx >= 0 ? raw.slice(sepIdx) : '';
+  const key = KNOWN_FOLDER_KEYS[head];
+  return key ? `${t(key)}${tail}` : raw;
+}
+
+function formatFileSubtitle(meta) {
+  const parts = [];
+  const locParent = localizeParentDisplay(meta?.parentDisplay);
+  if (locParent) parts.push(locParent);
+  if (!meta?.isDir && meta?.ext) parts.push(String(meta.ext).toUpperCase());
+  if (!meta?.isDir) {
+    const sizeLabel = formatFileSize(meta?.sizeBytes);
+    if (sizeLabel) parts.push(sizeLabel);
+  }
+  return parts.join(' \u00b7 ');
+}
+
+function parseFileSearchIntent(rawQuery) {
+  const trimmed = String(rawQuery || '').trim();
+  if (!trimmed) return { isFileOnly: false, isDirectPath: false, fileQuery: '', limit: 0 };
+  const prefixMatch = FILE_PREFIX_RE.exec(trimmed);
+  if (prefixMatch) {
+    const fq = prefixMatch[1].trim();
+    return {
+      isFileOnly: true,
+      isDirectPath: DIRECT_PATH_RE.test(fq),
+      fileQuery: fq,
+      limit: 25,
+    };
+  }
+  if (DIRECT_PATH_RE.test(trimmed)) {
+    return { isFileOnly: true, isDirectPath: true, fileQuery: trimmed, limit: 20 };
+  }
+  if (trimmed.length >= 2) {
+    return { isFileOnly: false, isDirectPath: false, fileQuery: trimmed, limit: 12 };
+  }
+  return { isFileOnly: false, isDirectPath: false, fileQuery: '', limit: 0 };
+}
+
+function toFilePaletteItem(meta) {
+  const isDir = Boolean(meta.isDir);
+  return {
+    id: makeFileCommandId(meta.path),
+    category: isDir ? 'folder' : 'file',
+    icon: isDir ? 'folder' : 'file',
+    title: meta.name || meta.path,
+    subtitle: formatFileSubtitle(meta),
+    keywords: '',
+    kind: 'file',
+    path: meta.path,
+    parentDisplay: meta.parentDisplay || '',
+    isDir,
+    ext: meta.ext || '',
+    sizeBytes: Number(meta.sizeBytes) || 0,
+  };
 }
 
 function calcKindLabel(kind) {
@@ -518,7 +669,7 @@ async function copyTextToClipboard(text) {
   }
 }
 
-export function createCommandPaletteView({ container, invoke, emit, onClose }) {
+export function createCommandPaletteView({ container, shellEl, invoke, emit, onClose }) {
   const searchViewEl = document.createElement('div');
   searchViewEl.className = 'pal-search-view';
 
@@ -619,6 +770,10 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
 
   let installedApps = [];
   let appsLoaded = false;
+  let activeFileResults = [];
+  let fileSearchTimer = null;
+  let fileSearchSeq = 0;
+  let suppressClickUntil = 0;
   let powerStatus = { active: false, remainingSecs: 0, action: null };
   let micStatus = null;
   let allItems = [];
@@ -867,6 +1022,14 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
       });
     }
 
+    // 7) Pinned local files & folders (instant access even on empty search)
+    const pinnedSet = new Set(getPinnedCommandIds());
+    const pinnedFilesMeta = loadPinnedFilesMeta();
+    for (const [id, meta] of Object.entries(pinnedFilesMeta)) {
+      if (!pinnedSet.has(id) || !meta || !meta.path) continue;
+      items.push(toFilePaletteItem(meta));
+    }
+
     allItems = items;
   };
 
@@ -997,12 +1160,119 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
     closeSnippetForm();
   });
 
+  const scheduleFileSearch = (rawQuery) => {
+    if (fileSearchTimer !== null) {
+      clearTimeout(fileSearchTimer);
+      fileSearchTimer = null;
+    }
+    const intent = parseFileSearchIntent(rawQuery);
+    const shouldQuery =
+      intent.isDirectPath || (intent.fileQuery && intent.fileQuery.length >= 2);
+    if (!shouldQuery) {
+      fileSearchSeq += 1;
+      if (activeFileResults.length > 0) {
+        activeFileResults = [];
+      }
+      return;
+    }
+
+    const mySeq = ++fileSearchSeq;
+    fileSearchTimer = setTimeout(async () => {
+      fileSearchTimer = null;
+      try {
+        const altQuery = flipKeyboardLayout(intent.fileQuery);
+        const rows = await invoke('search_local_files', {
+          query: intent.fileQuery,
+          altQuery: altQuery && altQuery !== intent.fileQuery ? altQuery : null,
+          limit: intent.limit,
+        });
+        if (mySeq !== fileSearchSeq || isSnippetsView) return;
+        activeFileResults = Array.isArray(rows) ? rows : [];
+        const keepId = visibleItems[selectedIdx]?.id || null;
+        renderList(keepId);
+      } catch {
+        if (mySeq === fileSearchSeq) activeFileResults = [];
+      }
+    }, 70);
+  };
+
+  const toggleItemPin = (item) => {
+    if (!item || item.kind === 'calc-answer') return;
+    const nowPinned = togglePinCommand(item.id);
+    if (item.kind === 'file') {
+      if (nowPinned) savePinnedFileMeta(item);
+      else removePinnedFileMeta(item.id);
+      buildItems();
+    }
+    renderList(item.id);
+    searchInput.focus();
+  };
+
+  const bindFileDrag = (row, item) => {
+    row.addEventListener('pointerdown', (downEvent) => {
+      if (downEvent.button !== 0) return;
+      if (downEvent.target.closest('button')) return;
+      const startX = downEvent.clientX;
+      const startY = downEvent.clientY;
+      let startedDrag = false;
+      const dragTarget = shellEl || container;
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+
+      const onMove = async (moveEvent) => {
+        if (startedDrag) return;
+        const dist = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
+        if (dist <= 6) return;
+        startedDrag = true;
+        cleanup();
+        suppressClickUntil = Date.now() + 500;
+        dragTarget.classList.add('palette-window-dragging');
+        try {
+          await invoke('start_file_drag', { path: item.path });
+        } catch {
+          // ignore drag cancellation or transient errors
+        } finally {
+          dragTarget.classList.remove('palette-window-dragging');
+          suppressClickUntil = Date.now() + 200;
+        }
+      };
+
+      const onUp = () => {
+        cleanup();
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  };
+
   const renderList = (preferredId = null) => {
     const usage = loadPaletteUsage();
     const pinnedIds = getPinnedCommandIds();
     const pinnedSet = new Set(pinnedIds);
-    const matched = searchCommands(allItems, searchInput.value, usage, pinnedIds);
-    const calcResult = evaluatePaletteQuery(searchInput.value, getLang());
+    const rawQuery = searchInput.value;
+    const intent = parseFileSearchIntent(rawQuery);
+    const fileItems = activeFileResults.map(toFilePaletteItem);
+
+    let matched;
+    if (intent.isFileOnly) {
+      matched = fileItems;
+    } else {
+      const cmdMatched = searchCommands(allItems, rawQuery, usage, pinnedIds);
+      if (intent.fileQuery.length >= 2 && fileItems.length > 0) {
+        const seenIds = new Set(cmdMatched.map((it) => it.id));
+        const extraFiles = fileItems.filter((it) => !seenIds.has(it.id));
+        matched = [...cmdMatched, ...extraFiles].slice(0, SEARCH_MAX_ITEMS);
+      } else {
+        matched = cmdMatched;
+      }
+    }
+    const calcResult = intent.isFileOnly ? null : evaluatePaletteQuery(rawQuery, getLang());
 
     if (calcResult?.needsFxRefresh) {
       refreshCurrencyRatesIfNeeded().then((updated) => {
@@ -1077,12 +1347,25 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
       }
 
       const pinned = pinnedSet.has(item.id);
+      const isFileItem = item.kind === 'file';
       const row = document.createElement('div');
-      row.className = `pal-item${idx === selectedIdx ? ' is-selected' : ''}${item.id === 'power:cancel' ? ' is-danger' : ''}`;
+      row.className = `pal-item palette-row${idx === selectedIdx ? ' is-selected' : ''}${item.id === 'power:cancel' ? ' is-danger' : ''}`;
       row.setAttribute('role', 'option');
       row.setAttribute('tabindex', '-1');
       row.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
       row.dataset.index = String(idx);
+      if (isFileItem) {
+        row.dataset.filePath = item.path;
+        row.title = t('palette.dragFileTooltip');
+      }
+
+      if (isFileItem) {
+        const grip = document.createElement('span');
+        grip.className = 'pal-drag-grip';
+        grip.setAttribute('aria-hidden', 'true');
+        grip.appendChild(makeIcon('grip', 12));
+        row.appendChild(grip);
+      }
 
       const iconWrap = document.createElement('span');
       iconWrap.className = 'pal-item-icon';
@@ -1105,6 +1388,25 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
       catEl.className = 'pal-item-cat';
       catEl.textContent = categoryLabel(item.category);
 
+      const actionsWrap = document.createElement('span');
+      actionsWrap.className = 'pal-item-actions';
+
+      if (isFileItem) {
+        const revealBtn = document.createElement('button');
+        revealBtn.type = 'button';
+        revealBtn.className = 'palette-reveal-btn';
+        const revealLabel = t('palette.revealInExplorer');
+        revealBtn.title = revealLabel;
+        revealBtn.setAttribute('aria-label', revealLabel);
+        revealBtn.appendChild(makeIcon('revealFolder', 13));
+        revealBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          executeRevealFile(item);
+        });
+        actionsWrap.appendChild(revealBtn);
+      }
+
       const pinBtn = document.createElement('button');
       pinBtn.type = 'button';
       pinBtn.className = `palette-pin-btn${pinned ? ' is-pinned' : ''}`;
@@ -1116,12 +1418,12 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
       pinBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        togglePinCommand(item.id);
-        renderList(item.id);
-        searchInput.focus();
+        toggleItemPin(item);
       });
+      actionsWrap.appendChild(pinBtn);
 
-      row.append(iconWrap, main, catEl, pinBtn);
+      row.append(iconWrap, main, catEl, actionsWrap);
+      if (isFileItem) bindFileDrag(row, item);
       row.addEventListener('mouseenter', () => {
         if (selectedIdx !== idx) {
           selectedIdx = idx;
@@ -1129,6 +1431,7 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
         }
       });
       row.addEventListener('click', () => {
+        if (Date.now() < suppressClickUntil) return;
         selectedIdx = idx;
         executePaletteItem(item);
       });
@@ -1193,15 +1496,27 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
 
       if (item.kind === 'refresh-apps') {
         setStatus(t('palette.appsRefreshing'));
-        await refreshDynamicData(true);
-        setStatus(t('palette.appsRefreshed', { count: installedApps.length }), 2600);
+        const [, fileCount] = await Promise.all([
+          refreshDynamicData(true),
+          invoke('refresh_file_search_index').catch(() => 0),
+        ]);
+        setStatus(
+          t('palette.appsAndFilesRefreshed', {
+            apps: installedApps.length,
+            files: Number(fileCount) || 0,
+          }),
+          2800,
+        );
         requestAnimationFrame(() => searchInput.focus());
         return;
       }
 
       recordPaletteUsage(item.id);
 
-      if (item.kind === 'snippet') {
+      if (item.kind === 'file') {
+        await onClose(false);
+        await invoke('open_local_path', { path: item.path });
+      } else if (item.kind === 'snippet') {
         const expanded = expandSnippetContent(item.snippetContent, getLang());
         await copyTextToClipboard(expanded);
         setStatus(t('palette.calc.copied'), 1200);
@@ -1243,8 +1558,23 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
     }
   };
 
+  const executeRevealFile = async (item) => {
+    if (!item || item.kind !== 'file' || isExecuting) return;
+    isExecuting = true;
+    try {
+      recordPaletteUsage(item.id);
+      await onClose(false);
+      await invoke('reveal_in_explorer', { path: item.path });
+    } catch {
+      // ignore transient error
+    } finally {
+      isExecuting = false;
+    }
+  };
+
   searchInput.addEventListener('input', () => {
     selectedIdx = 0;
+    scheduleFileSearch(searchInput.value);
     renderList();
   });
 
@@ -1267,11 +1597,12 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
       (e.code === 'KeyP' || e.key.toLowerCase() === 'p')
     ) {
       e.preventDefault();
+      toggleItemPin(visibleItems[selectedIdx]);
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey) {
       const target = visibleItems[selectedIdx];
-      if (!target || target.kind === 'calc-answer') return;
-      togglePinCommand(target.id);
-      renderList(target.id);
-      searchInput.focus();
+      if (!target || target.kind !== 'file') return;
+      e.preventDefault();
+      executeRevealFile(target);
     } else if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
       const target = visibleItems[selectedIdx];
       if (!target) return;
@@ -1292,6 +1623,7 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
     if (!searchInput.value) return false;
     searchInput.value = '';
     selectedIdx = 0;
+    scheduleFileSearch('');
     renderList();
     searchInput.focus();
     return true;
@@ -1311,6 +1643,12 @@ export function createCommandPaletteView({ container, invoke, emit, onClose }) {
       snippetsMgrEl.hidden = true;
       searchViewEl.hidden = false;
     }
+    if (fileSearchTimer !== null) {
+      clearTimeout(fileSearchTimer);
+      fileSearchTimer = null;
+    }
+    fileSearchSeq += 1;
+    activeFileResults = [];
     searchInput.value = '';
     selectedIdx = 0;
     setStatus('');

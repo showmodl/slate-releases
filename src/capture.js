@@ -226,6 +226,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const paletteView = createCommandPaletteView({
     container: panelPalette,
+    shellEl: shell,
     invoke,
     emit,
     onClose: (restoreFocus) => hidePanel(restoreFocus),

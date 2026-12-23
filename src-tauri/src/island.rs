@@ -12,9 +12,14 @@ const ISLAND_TOP_MARGIN_LOGICAL: f64 = 14.0;
 static ISLAND_WINDOW_VISIBLE: AtomicBool = AtomicBool::new(false);
 static ISLAND_MEDIA_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ISLAND_JS_READY: AtomicBool = AtomicBool::new(false);
+static SYS_NOTIF_ACTIVE: AtomicBool = AtomicBool::new(false);
+static LAST_REQUESTED_INTERACTIVE: AtomicBool = AtomicBool::new(true);
 static PREV_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(0);
 static NOTIFICATION_SEQ: AtomicU64 = AtomicU64::new(1);
 static PENDING_NOTIFICATIONS: OnceLock<Mutex<Vec<IslandNotificationPayload>>> = OnceLock::new();
+static PENDING_SYS_NOTIFICATIONS: OnceLock<
+    Mutex<Vec<crate::notifications::SystemNotificationPayload>>,
+> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IslandInputMode {
@@ -79,6 +84,10 @@ fn default_notif_sound() -> String {
 
 fn pending_queue() -> &'static Mutex<Vec<IslandNotificationPayload>> {
     PENDING_NOTIFICATIONS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn pending_sys_queue() -> &'static Mutex<Vec<crate::notifications::SystemNotificationPayload>> {
+    PENDING_SYS_NOTIFICATIONS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 fn clamp_island_logical_width(target_w: f64, logical_monitor_w: f64) -> f64 {
@@ -512,10 +521,49 @@ pub fn hide_dynamic_island_after_toast_internal(
     restore_prev_foreground_hwnd_if_needed(restore_focus);
     hide_window_win32(&win);
     ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+    SYS_NOTIF_ACTIVE.store(false, Ordering::SeqCst);
     crate::media_audio::set_island_visible_flag(false);
     resize_island_noactivate(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
     Ok(())
+}
+
+pub fn push_system_notification(
+    app: &tauri::AppHandle,
+    payload: crate::notifications::SystemNotificationPayload,
+) {
+    let sound_mode = app
+        .try_state::<crate::settings::SettingsState>()
+        .map(|s| s.notification_sound_mode())
+        .unwrap_or_else(|| "critical".to_string());
+    if sound_mode == "all" {
+        crate::notify_sound::play_for_severity(&sound_mode, "normal");
+    }
+
+    if !ISLAND_JS_READY.load(Ordering::SeqCst) {
+        if let Ok(mut q) = pending_sys_queue().lock() {
+            if q.len() >= 10 {
+                q.remove(0);
+            }
+            q.push(payload);
+        }
+        return;
+    }
+
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        return;
+    };
+
+    SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
+    apply_island_input_mode(&win, IslandInputMode::Interactive);
+    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+        let pos = compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL)
+            .map(|(_clamped_w, x, y)| (x, y));
+        show_window_noactivate(&win, pos);
+        ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    }
+
+    let _ = app.emit("slate://island-sys-notify", &payload);
 }
 
 fn hide_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
@@ -843,15 +891,17 @@ pub fn island_notification_action(
 
 #[tauri::command]
 pub fn set_island_input_mode(app: tauri::AppHandle, interactive: bool) -> Result<(), String> {
+    LAST_REQUESTED_INTERACTIVE.store(interactive, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         return Ok(());
     };
-    if interactive {
+    let effective_interactive = interactive || SYS_NOTIF_ACTIVE.load(Ordering::SeqCst);
+    if effective_interactive {
         capture_prev_foreground_hwnd(&app);
     }
     apply_island_input_mode(
         &win,
-        if interactive {
+        if effective_interactive {
             IslandInputMode::Interactive
         } else {
             IslandInputMode::ClickThrough
@@ -864,6 +914,67 @@ pub fn set_island_input_mode(app: tauri::AppHandle, interactive: bool) -> Result
         ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn set_island_notification_mode(
+    app: tauri::AppHandle,
+    active: bool,
+    expanded: bool,
+    height: Option<f64>,
+) -> Result<(), String> {
+    SYS_NOTIF_ACTIVE.store(active, Ordering::SeqCst);
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        return Ok(());
+    };
+    if active {
+        apply_island_input_mode(&win, IslandInputMode::Interactive);
+        let target_h = height
+            .unwrap_or(if expanded { 196.0 } else { 132.0 })
+            .clamp(ISLAND_MIN_HEIGHT_LOGICAL, 360.0);
+        if ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+            resize_island_noactivate(&app, &win, ISLAND_WIDTH_LOGICAL, target_h);
+        } else {
+            let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
+                .map(|(_clamped_w, x, y)| (x, y));
+            resize_island_noactivate(&app, &win, ISLAND_WIDTH_LOGICAL, target_h);
+            show_window_noactivate(&win, pos);
+            ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+        }
+    } else {
+        let keep_interactive =
+            ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) || LAST_REQUESTED_INTERACTIVE.load(Ordering::SeqCst);
+        apply_island_input_mode(
+            &win,
+            if keep_interactive {
+                IslandInputMode::Interactive
+            } else {
+                IslandInputMode::ClickThrough
+            },
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn drain_pending_system_notifications(
+    app: tauri::AppHandle,
+) -> Result<Vec<crate::notifications::SystemNotificationPayload>, String> {
+    let drained = pending_sys_queue()
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default();
+    if !drained.is_empty() && !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+        if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
+            SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
+            apply_island_input_mode(&win, IslandInputMode::Interactive);
+            let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
+                .map(|(_clamped_w, x, y)| (x, y));
+            show_window_noactivate(&win, pos);
+            ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+        }
+    }
+    Ok(drained)
 }
 
 #[tauri::command]

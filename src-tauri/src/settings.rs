@@ -273,6 +273,12 @@ pub struct AppSettings {
     pub disable_hotkeys_in_fullscreen_games: bool,
     #[serde(default = "default_true", alias = "clipboardAutoPaste")]
     pub clipboard_auto_paste: bool,
+    #[serde(default = "default_true", alias = "islandNotificationsEnabled")]
+    pub island_notifications_enabled: bool,
+    #[serde(default = "default_true", alias = "islandSuppressNativeToasts")]
+    pub island_suppress_native_toasts: bool,
+    #[serde(default, alias = "blockedNotificationSources")]
+    pub blocked_notification_sources: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -293,6 +299,9 @@ impl Default for AppSettings {
             hotkeys: HotkeySettings::default(),
             disable_hotkeys_in_fullscreen_games: true,
             clipboard_auto_paste: true,
+            island_notifications_enabled: true,
+            island_suppress_native_toasts: true,
+            blocked_notification_sources: Vec::new(),
         }
     }
 }
@@ -329,6 +338,12 @@ pub struct UpdateAppSettingsInput {
     pub disable_hotkeys_in_fullscreen_games: Option<bool>,
     #[serde(default, alias = "clipboardAutoPaste")]
     pub clipboard_auto_paste: Option<bool>,
+    #[serde(default, alias = "islandNotificationsEnabled")]
+    pub island_notifications_enabled: Option<bool>,
+    #[serde(default, alias = "islandSuppressNativeToasts")]
+    pub island_suppress_native_toasts: Option<bool>,
+    #[serde(default, alias = "blockedNotificationSources")]
+    pub blocked_notification_sources: Option<Vec<String>>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -348,6 +363,9 @@ impl Default for UpdateAppSettingsInput {
             last_seen_version: None,
             disable_hotkeys_in_fullscreen_games: None,
             clipboard_auto_paste: None,
+            island_notifications_enabled: None,
+            island_suppress_native_toasts: None,
+            blocked_notification_sources: None,
         }
     }
 }
@@ -415,6 +433,19 @@ impl SettingsState {
             .map(|s| s.disable_hotkeys_in_fullscreen_games)
             .unwrap_or(true)
     }
+
+    pub fn notification_capture_config(&self) -> (bool, bool, Vec<String>) {
+        self.0
+            .lock()
+            .map(|s| {
+                (
+                    s.island_notifications_enabled,
+                    s.island_suppress_native_toasts,
+                    s.blocked_notification_sources.clone(),
+                )
+            })
+            .unwrap_or_else(|_| (true, true, Vec::new()))
+    }
 }
 
 pub fn app_effective_language(app: &tauri::AppHandle) -> String {
@@ -467,6 +498,34 @@ pub fn normalize_hidden_audio_list(items: Vec<String>) -> Vec<String> {
     out
 }
 
+pub fn normalize_notification_source_key(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let collapsed = trimmed.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let lower = collapsed.to_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower).trim();
+    if stem.is_empty() {
+        None
+    } else {
+        Some(stem.to_string())
+    }
+}
+
+pub fn normalize_blocked_sources_list(items: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen = HashSet::new();
+    for item in items {
+        if let Some(key) = normalize_notification_source_key(&item) {
+            if seen.insert(key.clone()) {
+                out.push(key);
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn normalize_settings(settings: &mut AppSettings) {
     if settings.toggle_hotkey.trim().is_empty() {
         settings.toggle_hotkey = default_toggle_hotkey();
@@ -480,6 +539,8 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
     }
     settings.hidden_audio_apps =
         normalize_hidden_audio_list(std::mem::take(&mut settings.hidden_audio_apps));
+    settings.blocked_notification_sources =
+        normalize_blocked_sources_list(std::mem::take(&mut settings.blocked_notification_sources));
     settings.language = normalize_language(settings.language.as_deref());
     settings.notification_sound_mode =
         normalize_notification_sound_mode(&settings.notification_sound_mode);
@@ -1037,6 +1098,9 @@ pub fn update_app_settings(
         prev_hotkeys,
         prev_disable_in_games,
         prev_clipboard_auto_paste,
+        prev_island_notif_enabled,
+        prev_island_suppress_native,
+        prev_blocked_sources,
     ) = {
         let guard = state
             .0
@@ -1054,6 +1118,9 @@ pub fn update_app_settings(
             guard.hotkeys.clone(),
             guard.disable_hotkeys_in_fullscreen_games,
             guard.clipboard_auto_paste,
+            guard.island_notifications_enabled,
+            guard.island_suppress_native_toasts,
+            guard.blocked_notification_sources.clone(),
         )
     };
     let prev_effective_lang = normalize_language(prev_lang.as_deref())
@@ -1082,6 +1149,15 @@ pub fn update_app_settings(
         clipboard_auto_paste: settings
             .clipboard_auto_paste
             .unwrap_or(prev_clipboard_auto_paste),
+        island_notifications_enabled: settings
+            .island_notifications_enabled
+            .unwrap_or(prev_island_notif_enabled),
+        island_suppress_native_toasts: settings
+            .island_suppress_native_toasts
+            .unwrap_or(prev_island_suppress_native),
+        blocked_notification_sources: settings
+            .blocked_notification_sources
+            .unwrap_or_else(|| prev_blocked_sources.clone()),
     };
     normalize_settings(&mut full);
     save_settings_atomic(&app, &full)?;
@@ -1089,10 +1165,12 @@ pub fn update_app_settings(
     tray_state
         .minimize_to_tray
         .store(full.close_to_tray, Ordering::SeqCst);
+    crate::notifications::set_capture_enabled_flag(full.island_notifications_enabled);
 
     let blacklist_changed = prev_hidden != full.hidden_audio_apps;
     let monitor_changed = prev_monitor != full.target_monitor;
     let auto_paste_changed = prev_clipboard_auto_paste != full.clipboard_auto_paste;
+    let blocked_sources_changed = prev_blocked_sources != full.blocked_notification_sources;
     let next_effective_lang = normalize_language(full.language.as_deref())
         .unwrap_or_else(|| detect_os_language().to_string());
     let lang_changed = prev_effective_lang != next_effective_lang;
@@ -1108,8 +1186,15 @@ pub fn update_app_settings(
     if blacklist_changed {
         let _ = app.emit("slate://audio-blacklist-changed", &full.hidden_audio_apps);
     }
-    if auto_paste_changed {
+    if auto_paste_changed
+        || prev_island_notif_enabled != full.island_notifications_enabled
+        || prev_island_suppress_native != full.island_suppress_native_toasts
+        || blocked_sources_changed
+    {
         let _ = app.emit("slate://settings-changed", &full);
+    }
+    if blocked_sources_changed {
+        let _ = app.emit("slate://notification-sources-changed", &full.blocked_notification_sources);
     }
     if lang_changed {
         crate::system_app::refresh_tray_menu(&app, &next_effective_lang);
@@ -1289,6 +1374,25 @@ mod tests {
         assert!(!snake.clipboard_auto_paste);
         let camel: AppSettings = serde_json::from_str(r#"{"clipboardAutoPaste":false}"#).unwrap();
         assert!(!camel.clipboard_auto_paste);
+
+        assert!(def.island_notifications_enabled);
+        assert!(def.island_suppress_native_toasts);
+        assert!(def.blocked_notification_sources.is_empty());
+        assert!(partial.island_notifications_enabled);
+        assert!(partial.island_suppress_native_toasts);
+        assert!(partial.blocked_notification_sources.is_empty());
+
+        let mut notif_cfg: AppSettings = serde_json::from_str(
+            r#"{"islandNotificationsEnabled":false,"islandSuppressNativeToasts":false,"blockedNotificationSources":[" Opera.exe ","opera","  Windows Security  "]}"#,
+        )
+        .unwrap();
+        normalize_settings(&mut notif_cfg);
+        assert!(!notif_cfg.island_notifications_enabled);
+        assert!(!notif_cfg.island_suppress_native_toasts);
+        assert_eq!(
+            notif_cfg.blocked_notification_sources,
+            vec!["opera".to_string(), "windows security".to_string()]
+        );
     }
 
     #[test]

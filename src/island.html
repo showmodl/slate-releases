@@ -47,6 +47,7 @@
     }
     .island-capsule {
       width: 100%;
+      max-width: 452px;
       padding: 12px 15px;
       border-radius: 24px;
       background: rgba(16, 18, 24, 0.96);
@@ -58,7 +59,23 @@
       gap: 0;
       opacity: 0;
       transform: scale(0.97);
-      transition: opacity 240ms var(--ease-smooth), transform 240ms var(--ease-smooth);
+      transition:
+        max-width 260ms var(--ease-smooth),
+        width 260ms var(--ease-smooth),
+        padding 240ms var(--ease-smooth),
+        border-radius 240ms var(--ease-smooth),
+        opacity 180ms var(--ease-smooth),
+        transform 240ms var(--ease-smooth);
+    }
+    .island-capsule.is-sys-notif.notif-compact {
+      max-width: 364px;
+      padding: 11px 14px;
+      border-radius: 22px;
+    }
+    .island-capsule.is-sys-notif.notif-expanded {
+      max-width: 416px;
+      padding: 12px 15px;
+      border-radius: 24px;
     }
     .island-capsule.island-visible,
     .island-capsule.is-visible {
@@ -703,10 +720,223 @@
     .island-main[hidden],
     .island-accordion[hidden],
     .island-toast[hidden],
+    .island-sys-notif[hidden],
+    .island-sys-media-wrap[hidden],
+    .island-sys-media-badge[hidden],
+    .island-sys-queue-badge[hidden],
+    .island-sys-video-play[hidden],
     .island-toast-actions[hidden],
     .island-toast-close[hidden],
     .island-toast-subtitle[hidden] {
       display: none !important;
+    }
+    .island-sys-notif {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .island-sys-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .island-sys-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: #c7d2fe;
+    }
+    .island-sys-icon img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .island-sys-source {
+      font-size: 11px;
+      font-weight: 600;
+      color: #9ca3af;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .island-sys-media-badge {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 600;
+      color: #cbd5e1;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      white-space: nowrap;
+    }
+    .island-sys-queue-badge {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+      color: #c7d2fe;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(var(--accent-rgb), 0.24);
+      border: 1px solid rgba(var(--accent-rgb), 0.45);
+    }
+    .island-sys-head-spacer {
+      flex: 1;
+      min-width: 4px;
+    }
+    .island-sys-icon-btn {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.05);
+      color: rgba(229, 231, 235, 0.58);
+      font-size: 13px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease, transform 140ms var(--ease-spring);
+    }
+    .island-capsule:hover .island-sys-icon-btn {
+      color: rgba(243, 244, 246, 0.88);
+    }
+    .island-sys-icon-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+    }
+    .island-sys-icon-btn.is-close:hover,
+    .island-sys-icon-btn.is-block:hover {
+      background: rgba(239, 68, 68, 0.26);
+      color: #fecaca;
+    }
+    .island-sys-icon-btn:active {
+      transform: scale(0.92);
+    }
+    .island-sys-content {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+    }
+    .island-sys-text-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .island-sys-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f9fafb;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .island-sys-body-wrap {
+      position: relative;
+      min-width: 0;
+    }
+    .island-sys-body {
+      font-size: 12px;
+      line-height: 18px;
+      color: #d1d5db;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+    }
+    .island-sys-body::-webkit-scrollbar {
+      width: 4px;
+    }
+    .island-sys-body::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .island-sys-body::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.18);
+      border-radius: 999px;
+    }
+    .island-sys-body::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+    .island-capsule.is-sys-notif.notif-compact .island-sys-body {
+      max-height: 54px;
+      overflow-y: hidden;
+    }
+    .island-capsule.is-sys-notif.notif-expanded .island-sys-body {
+      max-height: 90px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-right: 4px;
+    }
+    .island-sys-body.is-measuring {
+      max-height: none !important;
+      overflow: visible !important;
+    }
+    .island-sys-scroll-fade {
+      position: absolute;
+      left: 0;
+      right: 4px;
+      bottom: 0;
+      height: 18px;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(16, 18, 24, 0) 0%, rgba(16, 18, 24, 0.94) 100%);
+      opacity: 0;
+      transition: opacity 160ms ease;
+    }
+    .island-sys-body-wrap.has-scroll-fade .island-sys-scroll-fade {
+      opacity: 1;
+    }
+    .island-sys-media-wrap {
+      position: relative;
+      width: 54px;
+      height: 54px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .island-sys-media-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .island-sys-video-play {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 20px;
+      height: 20px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.62);
+      color: #ffffff;
+      font-size: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding-left: 1px;
+      pointer-events: none;
     }
     .island-capsule.toast-urgency-warn {
       border-color: rgba(245, 158, 11, 0.42);
@@ -1116,6 +1346,42 @@
         <div class="island-toast-actions" id="island-toast-actions" hidden></div>
         <div class="island-toast-progress-track">
           <div class="island-toast-progress-bar" id="island-toast-progress"></div>
+        </div>
+      </div>
+
+      <div class="island-sys-notif" id="island-sys-view" hidden>
+        <div class="island-sys-head">
+          <span class="island-sys-icon" id="island-sys-icon" aria-hidden="true"></span>
+          <span class="island-sys-source" id="island-sys-source">Windows</span>
+          <span class="island-sys-media-badge" id="island-sys-media-badge" hidden></span>
+          <span class="island-sys-queue-badge" id="island-sys-queue-badge" hidden></span>
+          <span class="island-sys-head-spacer"></span>
+          <button type="button" class="island-sys-icon-btn is-block" id="island-sys-block" title="Block notifications from this app" data-i18n-title="island.blockSourceTooltip" aria-label="Block notifications from this app">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              <path d="M18.63 13A17.89 17.89 0 0 1 18 8" />
+              <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
+              <path d="M18 8a6 6 0 0 0-9.33-5" />
+              <line x1="2" y1="2" x2="22" y2="22" />
+            </svg>
+          </button>
+          <button type="button" class="island-sys-icon-btn is-close" id="island-sys-close" title="Dismiss" data-i18n-title="island.dismissTooltip" aria-label="Dismiss">×</button>
+        </div>
+        <div class="island-sys-content">
+          <div class="island-sys-text-col">
+            <div class="island-sys-title" id="island-sys-title"></div>
+            <div class="island-sys-body-wrap" id="island-sys-body-wrap">
+              <div class="island-sys-body" id="island-sys-body"></div>
+              <div class="island-sys-scroll-fade" aria-hidden="true"></div>
+            </div>
+          </div>
+          <div class="island-sys-media-wrap" id="island-sys-media-wrap" hidden>
+            <img id="island-sys-media-img" alt="" />
+            <span class="island-sys-video-play" id="island-sys-video-play" hidden>▶</span>
+          </div>
+        </div>
+        <div class="island-toast-progress-track">
+          <div class="island-toast-progress-bar" id="island-sys-progress"></div>
         </div>
       </div>
     </div>

@@ -2802,6 +2802,51 @@ document.addEventListener('DOMContentLoaded', () => {
         notifTitle.style.marginTop = '4px';
         notifTitle.textContent = t('settings.notificationsSection');
 
+        const islandNotifToggle = createToggleRow(
+          t('settings.islandNotifications'),
+          t('settings.islandNotificationsDesc'),
+        );
+
+        const suppressNativeToggle = createToggleRow(
+          t('settings.islandSuppressNative'),
+          t('settings.islandSuppressNativeDesc'),
+        );
+
+        const sourcesBox = document.createElement('div');
+        sourcesBox.className = 'slate-notif-sources-box';
+        const sourcesLbl = document.createElement('div');
+        sourcesLbl.className = 'slate-setting-title';
+        sourcesLbl.textContent = t('settings.notificationSourcesLabel');
+        const sourcesHint = document.createElement('div');
+        sourcesHint.className = 'slate-setting-desc';
+        sourcesHint.textContent = t('settings.notificationSourcesHint');
+        const addSourceRow = document.createElement('div');
+        addSourceRow.className = 'slate-row';
+        const addSourceInput = document.createElement('input');
+        addSourceInput.type = 'text';
+        addSourceInput.className = 'slate-input';
+        addSourceInput.placeholder = t('settings.blockSourcePlaceholder');
+        const addSourceBtn = document.createElement('button');
+        addSourceBtn.type = 'button';
+        addSourceBtn.className = 'slate-btn slate-btn-sm';
+        addSourceBtn.textContent = t('settings.blockSourceAddBtn');
+        addSourceRow.append(addSourceInput, addSourceBtn);
+        const sourcesChips = document.createElement('div');
+        sourcesChips.className = 'slate-notif-chips';
+        sourcesBox.append(sourcesLbl, sourcesHint, addSourceRow, sourcesChips);
+
+        const testNotifRow = document.createElement('div');
+        testNotifRow.className = 'slate-row';
+        const testShortNotifBtn = document.createElement('button');
+        testShortNotifBtn.type = 'button';
+        testShortNotifBtn.className = 'slate-btn slate-btn-sm';
+        testShortNotifBtn.textContent = t('settings.testIslandNotifShort');
+        const testLongNotifBtn = document.createElement('button');
+        testLongNotifBtn.type = 'button';
+        testLongNotifBtn.className = 'slate-btn slate-btn-sm';
+        testLongNotifBtn.textContent = t('settings.testIslandNotifLong');
+        testNotifRow.append(testShortNotifBtn, testLongNotifBtn);
+
         const greetingToggle = createToggleRow(
           t('settings.startupGreeting'),
           t('settings.startupGreetingDesc'),
@@ -2855,6 +2900,10 @@ document.addEventListener('DOMContentLoaded', () => {
           clipboardAutoPasteToggle.item,
           monitorField,
           notifTitle,
+          islandNotifToggle.item,
+          suppressNativeToggle.item,
+          sourcesBox,
+          testNotifRow,
           soundField,
         );
 
@@ -3256,10 +3305,12 @@ document.addEventListener('DOMContentLoaded', () => {
           requestAnimationFrame(() => updSec.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
         }
 
-        const [loadedCfg, monitors] = await Promise.all([
+        const [loadedCfg, monitors, initialSeenSources] = await Promise.all([
           tauriInvoke('get_app_settings').catch(() => null),
           tauriInvoke('list_monitors').catch(() => []),
+          tauriInvoke('get_seen_notification_sources').catch(() => []),
         ]);
+        let seenNotifSources = Array.isArray(initialSeenSources) ? initialSeenSources : [];
 
         let currentCfg = {
           launch_at_startup: Boolean(loadedCfg?.launch_at_startup),
@@ -3295,6 +3346,17 @@ document.addEventListener('DOMContentLoaded', () => {
             typeof loadedCfg?.clipboard_auto_paste === 'boolean'
               ? loadedCfg.clipboard_auto_paste
               : true,
+          island_notifications_enabled:
+            typeof loadedCfg?.island_notifications_enabled === 'boolean'
+              ? loadedCfg.island_notifications_enabled
+              : true,
+          island_suppress_native_toasts:
+            typeof loadedCfg?.island_suppress_native_toasts === 'boolean'
+              ? loadedCfg.island_suppress_native_toasts
+              : true,
+          blocked_notification_sources: Array.isArray(loadedCfg?.blocked_notification_sources)
+            ? loadedCfg.blocked_notification_sources
+            : [],
         };
 
         const formatHotkeyDisplay = (raw) =>
@@ -3499,6 +3561,79 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         });
 
+        const normalizeNotifKey = (raw) =>
+          String(raw || '')
+            .trim()
+            .replace(/^"+|"+$/g, '')
+            .replace(/\s+/g, ' ')
+            .toLowerCase()
+            .replace(/\.exe$/i, '')
+            .trim();
+
+        const isSourceKeyBlocked = (name) => {
+          const k = normalizeNotifKey(name);
+          if (!k) return false;
+          const list = Array.isArray(currentCfg.blocked_notification_sources)
+            ? currentCfg.blocked_notification_sources
+            : [];
+          return list.some((b) => {
+            const bk = normalizeNotifKey(b);
+            return bk && (bk === k || (bk.length >= 3 && (k.includes(bk) || bk.includes(k))));
+          });
+        };
+
+        const renderNotificationSourceChips = () => {
+          sourcesChips.replaceChildren();
+          const map = new Map();
+          for (const s of seenNotifSources) {
+            const k = normalizeNotifKey(s);
+            if (k && !map.has(k)) map.set(k, String(s).trim());
+          }
+          for (const b of currentCfg.blocked_notification_sources || []) {
+            const k = normalizeNotifKey(b);
+            if (k && !map.has(k)) map.set(k, String(b).trim());
+          }
+          if (map.size === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'slate-notif-empty';
+            empty.textContent = t('settings.noSeenSourcesYet');
+            sourcesChips.appendChild(empty);
+            return;
+          }
+          for (const [, display] of map.entries()) {
+            const blocked = isSourceKeyBlocked(display);
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = `slate-notif-chip${blocked ? ' is-blocked' : ''}`;
+            chip.title = blocked
+              ? t('settings.unblockSourceTooltip', { source: display })
+              : t('settings.blockSourceChipTooltip', { source: display });
+            chip.textContent = blocked ? `${display} ×` : display;
+            chip.addEventListener('click', async () => {
+              try {
+                const nextBlocked = await tauriInvoke(
+                  blocked ? 'unblock_notification_source' : 'block_notification_source',
+                  { source: display },
+                );
+                if (Array.isArray(nextBlocked)) {
+                  currentCfg.blocked_notification_sources = nextBlocked;
+                }
+                const refreshed = await tauriInvoke('get_seen_notification_sources').catch(() => null);
+                if (Array.isArray(refreshed)) seenNotifSources = refreshed;
+                renderNotificationSourceChips();
+                lastStatusKey = null;
+                statusEl.textContent = t(
+                  blocked ? 'settings.statusSourceUnblocked' : 'settings.statusSourceBlocked',
+                  { source: display },
+                );
+              } catch (err) {
+                statusEl.textContent = t('common.errorPrefix', { error: err });
+              }
+            });
+            sourcesChips.appendChild(chip);
+          }
+        };
+
         const syncControls = () => {
           launchToggle.input.checked = currentCfg.launch_at_startup;
           startMinToggle.input.checked = currentCfg.start_minimized;
@@ -3510,6 +3645,12 @@ document.addEventListener('DOMContentLoaded', () => {
             typeof currentCfg.clipboard_auto_paste === 'boolean'
               ? currentCfg.clipboard_auto_paste
               : true;
+          const islandNotifOn = Boolean(currentCfg.island_notifications_enabled);
+          islandNotifToggle.input.checked = islandNotifOn;
+          suppressNativeToggle.input.checked = Boolean(currentCfg.island_suppress_native_toasts);
+          suppressNativeToggle.input.disabled = !islandNotifOn;
+          suppressNativeToggle.item.classList.toggle('is-disabled', !islandNotifOn);
+          renderNotificationSourceChips();
           gameGuardToggle.input.checked = Boolean(currentCfg.disable_hotkeys_in_fullscreen_games);
           renderHotkeysUI();
           greetingToggle.input.checked = currentCfg.startup_greeting_enabled;
@@ -3574,6 +3715,21 @@ document.addEventListener('DOMContentLoaded', () => {
           monitorLbl.textContent = t('settings.monitorLabel');
           renderMonitorOptions();
           notifTitle.textContent = t('settings.notificationsSection');
+          islandNotifToggle.titleEl.textContent = t('settings.islandNotifications');
+          if (islandNotifToggle.descEl) {
+            islandNotifToggle.descEl.textContent = t('settings.islandNotificationsDesc');
+          }
+          suppressNativeToggle.titleEl.textContent = t('settings.islandSuppressNative');
+          if (suppressNativeToggle.descEl) {
+            suppressNativeToggle.descEl.textContent = t('settings.islandSuppressNativeDesc');
+          }
+          sourcesLbl.textContent = t('settings.notificationSourcesLabel');
+          sourcesHint.textContent = t('settings.notificationSourcesHint');
+          addSourceInput.placeholder = t('settings.blockSourcePlaceholder');
+          addSourceBtn.textContent = t('settings.blockSourceAddBtn');
+          testShortNotifBtn.textContent = t('settings.testIslandNotifShort');
+          testLongNotifBtn.textContent = t('settings.testIslandNotifLong');
+          renderNotificationSourceChips();
           greetingToggle.titleEl.textContent = t('settings.startupGreeting');
           if (greetingToggle.descEl) greetingToggle.descEl.textContent = t('settings.startupGreetingDesc');
           soundLbl.textContent = t('settings.notificationSoundLabel');
@@ -3706,6 +3862,83 @@ document.addEventListener('DOMContentLoaded', () => {
 
         soundTestBtn.addEventListener('click', () => {
           tauriInvoke('play_notification_sound', { severity: 'normal', force: true }).catch(() => {});
+        });
+
+        islandNotifToggle.input.addEventListener('change', () => {
+          const enabled = islandNotifToggle.input.checked;
+          persistCfg(
+            { island_notifications_enabled: enabled },
+            enabled ? 'settings.statusIslandNotifOn' : 'settings.statusIslandNotifOff',
+          );
+        });
+
+        suppressNativeToggle.input.addEventListener('change', () => {
+          const enabled = suppressNativeToggle.input.checked;
+          persistCfg(
+            { island_suppress_native_toasts: enabled },
+            enabled ? 'settings.statusSuppressNativeOn' : 'settings.statusSuppressNativeOff',
+          );
+        });
+
+        const addBlockedSourceManually = async () => {
+          const raw = addSourceInput.value.trim();
+          if (!raw) return;
+          try {
+            const nextBlocked = await tauriInvoke('block_notification_source', { source: raw });
+            if (Array.isArray(nextBlocked)) currentCfg.blocked_notification_sources = nextBlocked;
+            const refreshed = await tauriInvoke('get_seen_notification_sources').catch(() => null);
+            if (Array.isArray(refreshed)) seenNotifSources = refreshed;
+            addSourceInput.value = '';
+            renderNotificationSourceChips();
+            lastStatusKey = null;
+            statusEl.textContent = t('settings.statusSourceBlocked', { source: raw });
+          } catch (err) {
+            statusEl.textContent = t('common.errorPrefix', { error: err });
+          }
+        };
+        addSourceBtn.addEventListener('click', addBlockedSourceManually);
+        addSourceInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            addBlockedSourceManually();
+          }
+        });
+
+        testShortNotifBtn.addEventListener('click', () => {
+          tauriInvoke('push_test_island_notification', { longMode: false }).catch(() => {});
+        });
+        testLongNotifBtn.addEventListener('click', () => {
+          tauriInvoke('push_test_island_notification', { longMode: true }).catch(() => {});
+        });
+
+        let unlistenSources = null;
+        if (typeof window.__TAURI__?.event?.listen === 'function') {
+          window.__TAURI__.event
+            .listen('slate://notification-sources-changed', async () => {
+              if (!sec.isConnected) return;
+              const [cfg, seen] = await Promise.all([
+                tauriInvoke('get_app_settings').catch(() => null),
+                tauriInvoke('get_seen_notification_sources').catch(() => null),
+              ]);
+              if (Array.isArray(cfg?.blocked_notification_sources)) {
+                currentCfg.blocked_notification_sources = cfg.blocked_notification_sources;
+              }
+              if (Array.isArray(seen)) seenNotifSources = seen;
+              renderNotificationSourceChips();
+            })
+            .then((fn) => {
+              unlistenSources = fn;
+            })
+            .catch(() => {});
+        }
+        const prevOnCloseModal = modalRefs.onClose;
+        modalRefs.setOnClose?.(() => {
+          if (typeof unlistenSources === 'function') {
+            unlistenSources();
+            unlistenSources = null;
+          }
+          if (typeof prevOnCloseModal === 'function') prevOnCloseModal();
+          if (recordingField || hkSuspended) stopHotkeyRecording(true);
         });
 
         gameGuardToggle.input.addEventListener('change', () => {

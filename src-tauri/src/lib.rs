@@ -1,5 +1,6 @@
 mod backup;
 mod clipboard;
+mod file_search;
 mod games;
 mod hotkeys;
 mod island;
@@ -7,6 +8,7 @@ mod launcher;
 mod media_audio;
 mod mic_mute;
 mod note_media;
+mod notifications;
 mod notify_sound;
 mod ocr;
 mod power_timer;
@@ -74,7 +76,7 @@ fn open_local_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
             .open_url(trimmed, None::<&str>)
             .map_err(|e| e.to_string())
     } else {
-        system_app::launch_with_shell_execute(trimmed)
+        file_search::open_validated_local_path(trimmed)
     }
 }
 
@@ -172,6 +174,8 @@ pub fn run() {
         .manage(power_timer::PowerTimerState::default())
         .manage(clipboard::ClipboardState::default())
         .manage(launcher::LauncherState::default())
+        .manage(file_search::FileSearchState::default())
+        .manage(notifications::NotificationHistoryState::default())
         .manage(ocr::OcrOverlayState::default())
         .setup(|app| {
             let initial_settings = settings::load_settings_from_disk(app.handle());
@@ -186,6 +190,7 @@ pub fn run() {
             island::setup_dynamic_island(app)?;
             system_app::setup_tray(app.handle())?;
             clipboard::init_clipboard_manager(app.handle());
+            notifications::start_notification_listener(app.handle(), &initial_settings);
             let _ = hotkeys::init_hotkeys(app.handle(), &initial_settings);
 
             // Load persisted custom games filter immediately, then warm Steam & Epic scan in background.
@@ -334,9 +339,15 @@ pub fn run() {
             island::push_deadline_toast,
             island::island_notification_action,
             island::set_island_input_mode,
+            island::set_island_notification_mode,
             island::set_island_media_active,
             island::hide_dynamic_island_after_toast,
             island::drain_pending_island_notifications,
+            island::drain_pending_system_notifications,
+            notifications::get_seen_notification_sources,
+            notifications::block_notification_source,
+            notifications::unblock_notification_source,
+            notifications::push_test_island_notification,
             notify_sound::play_notification_sound,
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,
@@ -386,6 +397,10 @@ pub fn run() {
             note_media::cleanup_orphaned_note_media,
             launcher::get_installed_apps,
             launcher::launch_installed_app,
+            file_search::search_local_files,
+            file_search::refresh_file_search_index,
+            file_search::reveal_in_explorer,
+            file_search::start_file_drag,
             ocr::start_screen_ocr,
             ocr::cancel_screen_ocr,
             ocr::get_ocr_languages,

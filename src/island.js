@@ -53,6 +53,20 @@ document.addEventListener('DOMContentLoaded', () => {
   const toastSubtitleEl = document.getElementById('island-toast-subtitle');
   const toastActionsEl = document.getElementById('island-toast-actions');
   const toastProgressEl = document.getElementById('island-toast-progress');
+  const sysViewEl = document.getElementById('island-sys-view');
+  const sysIconEl = document.getElementById('island-sys-icon');
+  const sysSourceEl = document.getElementById('island-sys-source');
+  const sysMediaBadgeEl = document.getElementById('island-sys-media-badge');
+  const sysQueueBadgeEl = document.getElementById('island-sys-queue-badge');
+  const sysBlockBtn = document.getElementById('island-sys-block');
+  const sysCloseBtn = document.getElementById('island-sys-close');
+  const sysTitleEl = document.getElementById('island-sys-title');
+  const sysBodyWrapEl = document.getElementById('island-sys-body-wrap');
+  const sysBodyEl = document.getElementById('island-sys-body');
+  const sysMediaWrapEl = document.getElementById('island-sys-media-wrap');
+  const sysMediaImgEl = document.getElementById('island-sys-media-img');
+  const sysVideoPlayEl = document.getElementById('island-sys-video-play');
+  const sysProgressEl = document.getElementById('island-sys-progress');
 
   let pollTimer = null;
   let hideTimer = null;
@@ -68,8 +82,11 @@ document.addEventListener('DOMContentLoaded', () => {
   let powerWarningTickTimer = null;
   let currentWindowHeight = BASE_ISLAND_HEIGHT;
 
-  let activeLayer = 'none'; // 'none' | 'media' | 'toast'
+  let activeLayer = 'none'; // 'none' | 'media' | 'toast' | 'sys-notif'
   const notificationQueue = [];
+  const sysNotifQueue = [];
+  let activeSysNotif = null;
+  let sysNotifExpanded = false;
   let activeToast = null;
   let toastDurationMs = 4500;
   let toastRemainingMs = 4500;
@@ -414,11 +431,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const setLayerDom = (layer) => {
     activeLayer = layer;
+    const isMedia = layer === 'media';
     const isToast = layer === 'toast';
-    if (mainEl) mainEl.hidden = isToast;
-    if (mixerWrapEl) mixerWrapEl.hidden = isToast;
-    if (devicesWrapEl) devicesWrapEl.hidden = isToast;
+    const isSys = layer === 'sys-notif';
+    if (mainEl) mainEl.hidden = !isMedia;
+    if (mixerWrapEl) mixerWrapEl.hidden = !isMedia;
+    if (devicesWrapEl) devicesWrapEl.hidden = !isMedia;
     if (toastViewEl) toastViewEl.hidden = !isToast;
+    if (sysViewEl) sysViewEl.hidden = !isSys;
+    if (!isSys) {
+      capsule.classList.remove('is-sys-notif', 'notif-compact', 'notif-expanded');
+    }
     if (!isToast) {
       capsule.classList.remove(
         'toast-urgency-calm',
@@ -886,6 +909,297 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   };
 
+  const makeSysFallbackIconSvg = (sourceKey) => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const key = String(sourceKey || '').toLowerCase();
+    if (key.includes('telegram') || key.includes('discord')) {
+      svg.innerHTML = '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>';
+    } else if (key.includes('opera') || key.includes('chrome') || key.includes('edge') || key.includes('firefox')) {
+      svg.innerHTML = '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>';
+    } else {
+      svg.innerHTML = '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>';
+    }
+    return svg;
+  };
+
+  const formatSysMediaBadge = (mediaKind) => {
+    switch (mediaKind) {
+      case 'video': return `▶ ${t('island.mediaVideo')}`;
+      case 'photo': return `🖼 ${t('island.mediaPhoto')}`;
+      case 'audio': return `🎤 ${t('island.mediaAudio')}`;
+      case 'file': return `📎 ${t('island.mediaFile')}`;
+      default: return '';
+    }
+  };
+
+  const updateSysQueueBadge = () => {
+    if (!sysQueueBadgeEl) return;
+    const count = sysNotifQueue.length;
+    sysQueueBadgeEl.hidden = count <= 0;
+    if (count > 0) sysQueueBadgeEl.textContent = `+${count}`;
+  };
+
+  const updateSysScrollFade = () => {
+    if (!sysBodyEl || !sysBodyWrapEl) return;
+    const canScroll = sysBodyEl.scrollHeight > sysBodyEl.clientHeight + 2;
+    const atBottom = sysBodyEl.scrollTop + sysBodyEl.clientHeight >= sysBodyEl.scrollHeight - 2;
+    sysBodyWrapEl.classList.toggle('has-scroll-fade', canScroll && !atBottom);
+  };
+
+  const tickSysNotif = (now) => {
+    if (activeLayer !== 'sys-notif' || !activeSysNotif || toastClosing) return;
+    if (!toastLastTick) toastLastTick = now;
+    const dt = now - toastLastTick;
+    toastLastTick = now;
+
+    if (!isPointerInside) {
+      toastRemainingMs = Math.max(0, toastRemainingMs - dt);
+      const ratio = toastDurationMs > 0 ? toastRemainingMs / toastDurationMs : 0;
+      if (sysProgressEl) {
+        sysProgressEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+      if (toastRemainingMs <= 0) {
+        completeSystemNotification({ restoreFocus: true });
+        return;
+      }
+    }
+
+    toastRafId = requestAnimationFrame(tickSysNotif);
+  };
+
+  const showSystemNotification = (item) => {
+    stopPollTimer();
+    clearAutoHideTimer();
+    stopToastTimer();
+    if (hidingAnimTimer !== null) {
+      clearTimeout(hidingAnimTimer);
+      hidingAnimTimer = null;
+    }
+    if (windowShrinkTimer !== null) {
+      clearTimeout(windowShrinkTimer);
+      windowShrinkTimer = null;
+    }
+
+    activeToast = null;
+    activeSysNotif = item;
+    toastClosing = false;
+    islandSleeping = false;
+    isVisible = true;
+    isHiding = false;
+    isMixerOpen = false;
+    isDevicesOpen = false;
+    isPointerInside = false;
+
+    document.body.classList.remove('slate-sleeping');
+    mixerWrapEl?.classList.remove('is-open');
+    devicesWrapEl?.classList.remove('is-open');
+    volTargetBtn?.classList.remove('is-expanded');
+    deviceBtn?.classList.remove('is-expanded');
+    capsule.classList.remove('island-hiding');
+
+    setLayerDom('sys-notif');
+    capsule.classList.add('is-sys-notif');
+
+    if (sysIconEl) {
+      if (item.iconDataUrl) {
+        const img = document.createElement('img');
+        img.src = item.iconDataUrl;
+        img.alt = '';
+        sysIconEl.replaceChildren(img);
+      } else {
+        sysIconEl.replaceChildren(makeSysFallbackIconSvg(item.sourceKey || item.source));
+      }
+    }
+    if (sysSourceEl) sysSourceEl.textContent = String(item.source || 'Windows');
+    if (sysMediaBadgeEl) {
+      const badgeText = formatSysMediaBadge(item.mediaKind);
+      sysMediaBadgeEl.textContent = badgeText;
+      sysMediaBadgeEl.hidden = !badgeText;
+    }
+    updateSysQueueBadge();
+    if (sysBlockBtn) sysBlockBtn.title = t('island.blockSourceTooltip');
+    if (sysCloseBtn) sysCloseBtn.title = t('island.dismissTooltip');
+    if (sysTitleEl) {
+      const ttl = String(item.title || '');
+      sysTitleEl.textContent = ttl;
+      sysTitleEl.hidden = !ttl;
+    }
+    if (sysBodyEl) {
+      sysBodyEl.textContent = String(item.body || '');
+      sysBodyEl.scrollTop = 0;
+    }
+    if (sysMediaWrapEl && sysMediaImgEl) {
+      const hasMedia = Boolean(item.mediaDataUrl);
+      sysMediaWrapEl.hidden = !hasMedia;
+      if (hasMedia) sysMediaImgEl.src = item.mediaDataUrl;
+      else sysMediaImgEl.removeAttribute('src');
+      if (sysVideoPlayEl) sysVideoPlayEl.hidden = item.mediaKind !== 'video';
+    }
+
+    // Measure actual visual line count (> 3 lines => slightly expanded scrollable mode)
+    capsule.classList.remove('notif-compact', 'notif-expanded');
+    capsule.classList.add('notif-compact');
+    let expanded = false;
+    if (sysBodyEl) {
+      sysBodyEl.classList.add('is-measuring');
+      expanded = sysBodyEl.scrollHeight > 58;
+      sysBodyEl.classList.remove('is-measuring');
+    }
+    sysNotifExpanded = expanded;
+    capsule.classList.toggle('notif-compact', !expanded);
+    capsule.classList.toggle('notif-expanded', expanded);
+
+    toastDurationMs = expanded ? 7500 : 5500;
+    toastRemainingMs = toastDurationMs;
+    toastLastTick = 0;
+    if (sysProgressEl) sysProgressEl.style.transform = 'scaleX(1)';
+
+    const rawH = Math.ceil((sysViewEl ? sysViewEl.scrollHeight : 72) + 28) + 8;
+    const targetH = Math.max(78, Math.min(260, rawH));
+    if (targetH >= currentWindowHeight) {
+      currentWindowHeight = targetH;
+      invoke('set_island_notification_mode', {
+        active: true,
+        expanded,
+        height: targetH,
+      }).catch(() => {});
+    } else {
+      invoke('set_island_notification_mode', {
+        active: true,
+        expanded,
+        height: currentWindowHeight,
+      }).catch(() => {});
+      windowShrinkTimer = setTimeout(() => {
+        windowShrinkTimer = null;
+        if (activeLayer === 'sys-notif' && !toastClosing) {
+          const freshH = Math.max(78, Math.min(260, Math.ceil((sysViewEl ? sysViewEl.scrollHeight : 72) + 28) + 8));
+          currentWindowHeight = freshH;
+          invoke('set_island_notification_mode', {
+            active: true,
+            expanded: sysNotifExpanded,
+            height: freshH,
+          }).catch(() => {});
+        }
+      }, 265);
+    }
+
+    if (revealRafId !== null) cancelAnimationFrame(revealRafId);
+    revealRafId = requestAnimationFrame(() => {
+      revealRafId = null;
+      if (activeLayer === 'sys-notif' && !toastClosing) {
+        capsule.classList.add('island-visible');
+        updateSysScrollFade();
+        const afterH = Math.max(78, Math.min(260, Math.ceil(capsule.offsetHeight) + 8));
+        if (afterH > currentWindowHeight) {
+          currentWindowHeight = afterH;
+          invoke('set_island_notification_mode', {
+            active: true,
+            expanded: sysNotifExpanded,
+            height: afterH,
+          }).catch(() => {});
+        }
+        stopToastTimer();
+        toastRafId = requestAnimationFrame(tickSysNotif);
+      }
+    });
+  };
+
+  const completeSystemNotification = ({ restoreFocus = true } = {}) => {
+    if (toastClosing) return;
+    toastClosing = true;
+    stopToastTimer();
+    activeSysNotif = null;
+
+    if (sysNotifQueue.length > 0) {
+      const next = sysNotifQueue.shift();
+      showSystemNotification(next);
+      return;
+    }
+
+    invoke('set_island_notification_mode', { active: false, expanded: false, height: null }).catch(() => {});
+
+    if (notificationQueue.length > 0) {
+      const nextToast = notificationQueue.shift();
+      showToastItem(nextToast);
+      return;
+    }
+
+    if (returnToMediaAfterToast) {
+      returnToMediaAfterToast = false;
+      wakeIsland();
+      return;
+    }
+
+    isHiding = true;
+    capsule.classList.remove('island-visible', 'is-visible');
+    capsule.classList.add('island-hiding');
+    const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : HIDE_ANIM_MS;
+    hidingAnimTimer = setTimeout(() => {
+      hidingAnimTimer = null;
+      enterIslandSleep();
+      invoke('hide_dynamic_island_after_toast', { restoreFocus }).catch(() => {});
+    }, delay);
+  };
+
+  const enqueueSystemNotification = (payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    if (activeLayer === 'sys-notif' && activeSysNotif && !toastClosing) {
+      if (sysNotifQueue.length >= 10) sysNotifQueue.shift();
+      sysNotifQueue.push(payload);
+      updateSysQueueBadge();
+      return;
+    }
+    if (activeLayer === 'toast' && activeToast && !toastClosing) {
+      if (sysNotifQueue.length >= 10) sysNotifQueue.shift();
+      sysNotifQueue.push(payload);
+      return;
+    }
+    if (activeLayer === 'media' && !islandSleeping && isVisible) {
+      stopPollTimer();
+      clearAutoHideTimer();
+      returnToMediaAfterToast = true;
+    }
+    showSystemNotification(payload);
+  };
+
+  sysBodyEl?.addEventListener('scroll', updateSysScrollFade);
+  sysBodyEl?.addEventListener('wheel', () => {
+    if (activeLayer === 'sys-notif') {
+      isPointerInside = true;
+    }
+  }, { passive: true });
+  sysCloseBtn?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    completeSystemNotification({ restoreFocus: true });
+  });
+  sysBlockBtn?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const targetSource = activeSysNotif?.source || activeSysNotif?.sourceKey || '';
+    const targetKey = String(activeSysNotif?.sourceKey || targetSource).toLowerCase();
+    if (targetKey) {
+      for (let i = sysNotifQueue.length - 1; i >= 0; i -= 1) {
+        if (String(sysNotifQueue[i]?.sourceKey || '').toLowerCase() === targetKey) {
+          sysNotifQueue.splice(i, 1);
+        }
+      }
+      updateSysQueueBadge();
+    }
+    if (targetSource) {
+      invoke('block_notification_source', { source: targetSource }).catch(() => {});
+    }
+    completeSystemNotification({ restoreFocus: true });
+  });
+
   const completeCurrentToast = ({ restoreFocus = true } = {}) => {
     if (toastClosing) return;
     toastClosing = true;
@@ -895,6 +1209,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (notificationQueue.length > 0) {
       const next = notificationQueue.shift();
       showToastItem(next);
+      return;
+    }
+
+    if (sysNotifQueue.length > 0) {
+      const nextSys = sysNotifQueue.shift();
+      showSystemNotification(nextSys);
       return;
     }
 
@@ -1988,6 +2308,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const onPointerLeaveIsland = () => {
     if (!isPointerInside) return;
     isPointerInside = false;
+    if (activeLayer === 'sys-notif' && activeSysNotif && !toastClosing) {
+      toastRemainingMs = Math.max(toastRemainingMs, 2200);
+      toastLastTick = 0;
+      return;
+    }
     scheduleUnfreeze();
     armAutoHideTimer();
   };
@@ -2170,6 +2495,9 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (!islandSleeping && isVisible && activeLayer === 'toast' && activeToast && !toastClosing) {
       toastLastTick = 0;
       toastRafId = requestAnimationFrame(tickToast);
+    } else if (!islandSleeping && isVisible && activeLayer === 'sys-notif' && activeSysNotif && !toastClosing) {
+      toastLastTick = 0;
+      toastRafId = requestAnimationFrame(tickSysNotif);
     }
   });
 
@@ -2187,6 +2515,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     listen('slate://island-wake', () => wakeIsland());
     listen('slate://island-notify', (event) => enqueueNotification(event?.payload));
+    listen('slate://island-sys-notify', (event) => enqueueSystemNotification(event?.payload));
     listen('slate://power-timer-changed', (event) => {
       const payload = event?.payload;
       if (
@@ -2243,6 +2572,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (activeLayer === 'toast' && activeToast) {
         renderActiveToastText(activeToast);
         syncToastWindowHeight();
+      } else if (activeLayer === 'sys-notif' && activeSysNotif) {
+        if (sysMediaBadgeEl) {
+          const badgeText = formatSysMediaBadge(activeSysNotif.mediaKind);
+          sysMediaBadgeEl.textContent = badgeText;
+          sysMediaBadgeEl.hidden = !badgeText;
+        }
+        if (sysBlockBtn) sysBlockBtn.title = t('island.blockSourceTooltip');
+        if (sysCloseBtn) sysCloseBtn.title = t('island.dismissTooltip');
       } else if (activeLayer === 'media') {
         applyMicStatus(lastMicStatus);
         renderHiddenSection();
@@ -2272,6 +2609,12 @@ document.addEventListener('DOMContentLoaded', () => {
     .then((pending) => {
       if (Array.isArray(pending) && pending.length > 0) {
         pending.forEach((p) => enqueueNotification(p));
+      }
+      return invoke('drain_pending_system_notifications');
+    })
+    .then((pendingSys) => {
+      if (Array.isArray(pendingSys) && pendingSys.length > 0) {
+        pendingSys.forEach((p) => enqueueSystemNotification(p));
       }
     })
     .catch(() => {});

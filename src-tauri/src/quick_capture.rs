@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, Size};
 use tauri_plugin_global_shortcut::ShortcutState;
@@ -16,6 +16,25 @@ const CLIPBOARD_HEIGHT_LOGICAL: f64 = 476.0;
 static LAST_CAPTURE_SHOWN_MS: AtomicU64 = AtomicU64::new(0);
 static PREV_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(0);
 static LAST_TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
+static IS_FILE_DRAGGING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_file_dragging(active: bool) {
+    IS_FILE_DRAGGING.store(active, Ordering::SeqCst);
+    if !active {
+        LAST_CAPTURE_SHOWN_MS.store(now_ms(), Ordering::Relaxed);
+    }
+}
+
+pub fn is_file_dragging() -> bool {
+    IS_FILE_DRAGGING.load(Ordering::SeqCst)
+}
+
+pub fn hide_after_file_drop(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
+        let _ = win.hide();
+    }
+    PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -291,6 +310,9 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
     let win_for_events = win.clone();
     win.on_window_event(move |event| {
         if let tauri::WindowEvent::Focused(false) = event {
+            if is_file_dragging() {
+                return;
+            }
             let elapsed = now_ms().saturating_sub(LAST_CAPTURE_SHOWN_MS.load(Ordering::Relaxed));
             if elapsed >= FOCUS_GRACE_MS {
                 let _ = win_for_events.hide();

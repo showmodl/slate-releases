@@ -47,7 +47,6 @@ struct StoredNotificationTarget {
     primary_id: String,
     launch_args: String,
     source: String,
-    title: String,
     is_test: bool,
 }
 
@@ -1557,7 +1556,6 @@ mod win_watcher {
                         primary_id: row.primary_id.unwrap_or_default(),
                         launch_args: parsed.launch,
                         source: source.clone(),
-                        title: parsed.title.clone(),
                         is_test: false,
                     },
                 );
@@ -1662,18 +1660,157 @@ pub fn start_notification_listener(app: &tauri::AppHandle, initial_settings: &Ap
     win_watcher::start(app);
 }
 
+fn is_direct_uri(s: &str) -> bool {
+    let low = s.trim().to_ascii_lowercase();
+    [
+        "http://",
+        "https://",
+        "tg://",
+        "discord://",
+        "ms-settings:",
+        "mailto:",
+        "slack://",
+        "viber://",
+        "whatsapp://",
+        "steam://",
+    ]
+    .iter()
+    .any(|p| low.starts_with(p))
+}
+
+pub fn extract_pid_from_launch(launch: &str) -> Option<u32> {
+    let main_part = launch.split('#').next().unwrap_or("");
+    let before_pipe = main_part.split("||").next().unwrap_or("");
+    for token in before_pipe.split(['&', '?', ';']) {
+        if let Some((key, val)) = token.split_once('=') {
+            if key.trim().eq_ignore_ascii_case("pid") {
+                return val.trim().parse::<u32>().ok().filter(|&p| p > 0);
+            }
+        }
+    }
+    None
+}
+
+pub fn extract_embedded_uri(launch: &str) -> Option<&str> {
+    let trimmed = launch.trim();
+    if is_direct_uri(trimmed) {
+        return Some(trimmed);
+    }
+    for part in trimmed.split("||").skip(1) {
+        let cand = part.trim();
+        if is_direct_uri(cand) {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+pub fn build_telegram_channel_uri(launch: &str) -> Option<String> {
+    let main_part = launch.split('#').next().unwrap_or("");
+    let before_pipe = main_part.split("||").next().unwrap_or("");
+    let mut peer: Option<u64> = None;
+    let mut msg: Option<u64> = None;
+    let mut topic: Option<u64> = None;
+
+    for token in before_pipe.split(['&', '?', ';']) {
+        if let Some((key, val)) = token.split_once('=') {
+            let k = key.trim();
+            let v = val.trim();
+            if k.eq_ignore_ascii_case("peer") {
+                peer = v.parse::<u64>().ok();
+            } else if k.eq_ignore_ascii_case("msg") {
+                msg = v.parse::<u64>().ok();
+            } else if k.eq_ignore_ascii_case("topic") {
+                topic = v.parse::<u64>().ok();
+            }
+        }
+    }
+
+    let p = peer?;
+    let m = msg?;
+    if (p >> 48) != 2 || m == 0 {
+        return None;
+    }
+    let channel_id = p & 0xFFFF_FFFF_FFFF;
+    if channel_id == 0 {
+        return None;
+    }
+    let mut uri = format!("tg://privatepost?channel={channel_id}&post={m}");
+    if let Some(t) = topic {
+        if t > 1 {
+            uri.push_str(&format!("&thread={t}"));
+        }
+    }
+    Some(uri)
+}
+
+fn is_call_window_title(title_lower: &str) -> bool {
+    [
+        "call",
+        "звонок",
+        "дзвінок",
+        "видеозвонок",
+        "відеодзвінок",
+        "voice chat",
+        "голосовой чат",
+    ]
+    .iter()
+    .any(|kw| title_lower.contains(kw))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn score_candidate_window(
+    title: &str,
+    width: i32,
+    height: i32,
+    is_iconic: bool,
+    has_owner: bool,
+    is_tool_window: bool,
+    win_pid: u32,
+    launch_pid: Option<u32>,
+) -> Option<i32> {
+    if has_owner || is_tool_window {
+        return None;
+    }
+    if !is_iconic && (width < 260 || height < 200) {
+        return None;
+    }
+    let title_lower = title.trim().to_lowercase();
+    if title_lower.is_empty() || is_call_window_title(&title_lower) {
+        return None;
+    }
+
+    let mut score = 10i32;
+    if launch_pid.is_some_and(|lp| lp > 0 && lp == win_pid) {
+        score += 100;
+    }
+    if !is_iconic {
+        let area = (width.max(0) as i64) * (height.max(0) as i64);
+        score += (area / 50_000).min(40) as i32;
+    }
+    Some(score)
+}
+
 #[cfg(windows)]
 mod activate {
-    use super::StoredNotificationTarget;
-    use std::path::Path;
-    use windows::core::{w, GUID, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, S_FALSE, S_OK};
+    use super::{
+        build_telegram_channel_uri, extract_embedded_uri, extract_pid_from_launch,
+        is_call_window_title, score_candidate_window, StoredNotificationTarget,
+    };
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
+    use windows::core::{w, GUID, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HWND, LPARAM, RECT, S_FALSE, S_OK,
+    };
     use windows::Win32::System::Com::{
         CLSIDFromString, CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER,
         COINIT_APARTMENTTHREADED,
     };
     use windows::Win32::System::Registry::{
-        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+        RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+        HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, RRF_RT_REG_SZ,
     };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -1684,16 +1821,34 @@ mod activate {
         ApplicationActivationManager, IApplicationActivationManager, ShellExecuteW, AO_NONE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-        ShowWindow, ASFW_ANY, SW_RESTORE, SW_SHOWNORMAL,
+        AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindow,
+        GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SetForegroundWindow, ShowWindow, ASFW_ANY, GWL_EXSTYLE, GW_OWNER,
+        SW_RESTORE, SW_SHOWNORMAL, WS_EX_TOOLWINDOW,
     };
+
+    static ACTIVATOR_CLSID_CACHE: OnceLock<Mutex<HashMap<String, GUID>>> = OnceLock::new();
+
+    fn activator_cache() -> &'static Mutex<HashMap<String, GUID>> {
+        ACTIVATOR_CLSID_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    }
 
     struct CoUninitGuard(bool);
     impl Drop for CoUninitGuard {
         fn drop(&mut self) {
             if self.0 {
                 unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct RegKeyGuard(HKEY);
+    impl Drop for RegKeyGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = RegCloseKey(self.0);
+                }
             }
         }
     }
@@ -1723,24 +1878,6 @@ mod activate {
         } else {
             Ok(())
         }
-    }
-
-    fn is_direct_uri(s: &str) -> bool {
-        let low = s.trim().to_ascii_lowercase();
-        [
-            "http://",
-            "https://",
-            "tg://",
-            "discord://",
-            "ms-settings:",
-            "mailto:",
-            "slack://",
-            "viber://",
-            "whatsapp://",
-            "steam://",
-        ]
-        .iter()
-        .any(|p| low.starts_with(p))
     }
 
     fn candidate_process_stems(target: &StoredNotificationTarget) -> Vec<String> {
@@ -1803,16 +1940,12 @@ mod activate {
 
     struct EnumMatchCtx {
         stems: Vec<String>,
-        title_hint_lower: String,
+        launch_pid: Option<u32>,
         best_hwnd: isize,
         best_score: i32,
     }
 
-    fn process_stem_for_hwnd(hwnd: HWND) -> Option<String> {
-        let mut pid = 0u32;
-        unsafe {
-            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        }
+    fn process_image_path_for_pid(pid: u32) -> Option<PathBuf> {
         if pid == 0 {
             return None;
         }
@@ -1823,7 +1956,7 @@ mod activate {
             QueryFullProcessImageNameW(
                 handle,
                 PROCESS_NAME_WIN32,
-                windows::core::PWSTR(buf.as_mut_ptr()),
+                PWSTR(buf.as_mut_ptr()),
                 &mut len,
             )
             .is_ok()
@@ -1834,11 +1967,27 @@ mod activate {
         if !ok || len == 0 {
             return None;
         }
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        Path::new(&full)
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    }
+
+    fn process_stem_for_hwnd(hwnd: HWND) -> Option<String> {
+        let mut pid = 0u32;
+        unsafe {
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        }
+        process_image_path_for_pid(pid)?
             .file_stem()
             .and_then(|s| s.to_str())
             .map(|s| s.to_ascii_lowercase())
+    }
+
+    fn window_title_string(hwnd: HWND) -> String {
+        let mut title_buf = [0u16; 256];
+        let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buf) };
+        if title_len <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&title_buf[..title_len as usize])
     }
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
@@ -1846,162 +1995,568 @@ mod activate {
         if !unsafe { IsWindowVisible(hwnd).as_bool() } {
             return true.into();
         }
-        let mut title_buf = [0u16; 256];
-        let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buf) };
-        if title_len <= 0 {
-            return true.into();
+        let mut win_pid = 0u32;
+        unsafe {
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
         }
-        let title_lower = String::from_utf16_lossy(&title_buf[..title_len as usize]).to_lowercase();
-        let Some(stem) = process_stem_for_hwnd(hwnd) else {
-            return true.into();
-        };
+        let pid_hit = ctx.launch_pid.is_some_and(|lp| lp > 0 && lp == win_pid);
+        if !pid_hit {
+            let Some(stem) = process_image_path_for_pid(win_pid)
+                .and_then(|p| p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()))
+            else {
+                return true.into();
+            };
+            let stem_hit = ctx.stems.iter().any(|s| stem == *s || stem.contains(s.as_str()));
+            if !stem_hit {
+                return true.into();
+            }
+        }
 
-        let stem_hit = ctx.stems.iter().any(|s| stem == *s || stem.contains(s.as_str()));
-        if !stem_hit {
-            return true.into();
-        }
-        let mut score = 10;
-        if !ctx.title_hint_lower.is_empty() && title_lower.contains(&ctx.title_hint_lower) {
-            score += 50;
-        }
-        if score > ctx.best_score {
-            ctx.best_score = score;
-            ctx.best_hwnd = hwnd.0 as isize;
+        let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        let is_tool_window = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
+        let has_owner = unsafe { GetWindow(hwnd, GW_OWNER) }
+            .ok()
+            .is_some_and(|o| !o.0.is_null());
+        let is_iconic = unsafe { IsIconic(hwnd).as_bool() };
+        let mut rect = RECT::default();
+        let (width, height) = if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+            (rect.right - rect.left, rect.bottom - rect.top)
+        } else {
+            (0, 0)
+        };
+        let title = window_title_string(hwnd);
+
+        if let Some(score) = score_candidate_window(
+            &title,
+            width,
+            height,
+            is_iconic,
+            has_owner,
+            is_tool_window,
+            win_pid,
+            ctx.launch_pid,
+        ) {
+            if score > ctx.best_score {
+                ctx.best_score = score;
+                ctx.best_hwnd = hwnd.0 as isize;
+            }
         }
         true.into()
     }
 
-    fn lookup_custom_activator_clsid(aumid: &str) -> Option<GUID> {
-        let aumid = aumid.trim();
-        if aumid.is_empty()
-            || aumid.contains('\0')
-            || aumid.contains('\\')
-            || aumid.contains('/')
-        {
+    fn parse_clsid_str(raw: &str) -> Option<GUID> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
             return None;
         }
-        let subkey_w = to_wide_null(&format!(r"Software\Classes\AppUserModelId\{aumid}"));
-        for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-            let mut buf = [0u16; 128];
-            let mut cb_data = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let normalized = if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            trimmed.to_string()
+        } else {
+            format!("{{{trimmed}}}")
+        };
+        let clsid_w = to_wide_null(&normalized);
+        unsafe { CLSIDFromString(PCWSTR(clsid_w.as_ptr())).ok() }
+    }
+
+    fn query_reg_sz_value(root: HKEY, subkey: &str, value_name: PCWSTR) -> Option<String> {
+        let subkey_w = to_wide_null(subkey);
+        let mut buf = [0u16; 512];
+        let mut cb_data = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(subkey_w.as_ptr()),
+                value_name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
+                Some(&mut cb_data),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let raw = String::from_utf16_lossy(&buf[..len]);
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
+
+    fn push_unique_guid(out: &mut Vec<GUID>, guid: GUID) {
+        if !out.contains(&guid) {
+            out.push(guid);
+        }
+    }
+
+    fn scan_hkcu_clsid_for_exe(exe_path: &Path) -> Vec<GUID> {
+        let full_norm = exe_path
+            .to_string_lossy()
+            .trim()
+            .trim_matches('"')
+            .replace('/', "\\")
+            .to_lowercase();
+        let file_norm = exe_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+        if full_norm.is_empty() && file_norm.is_empty() {
+            return Vec::new();
+        }
+
+        let root_subkey = to_wide_null(r"Software\Classes\CLSID");
+        let mut hkey = HKEY::default();
+        let open_status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(root_subkey.as_ptr()),
+                0,
+                KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE,
+                &mut hkey,
+            )
+        };
+        if open_status != ERROR_SUCCESS || hkey.0.is_null() {
+            return Vec::new();
+        }
+        let _guard = RegKeyGuard(hkey);
+
+        let mut full_toast = Vec::new();
+        let mut full_other = Vec::new();
+        let mut name_toast = Vec::new();
+        let mut name_other = Vec::new();
+
+        let mut index = 0u32;
+        let mut name_buf = [0u16; 256];
+        loop {
+            let mut name_len = name_buf.len() as u32;
             let status = unsafe {
-                RegGetValueW(
-                    root,
-                    PCWSTR(subkey_w.as_ptr()),
-                    w!("CustomActivator"),
-                    RRF_RT_REG_SZ,
+                RegEnumKeyExW(
+                    hkey,
+                    index,
+                    PWSTR(name_buf.as_mut_ptr()),
+                    &mut name_len,
                     None,
-                    Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
-                    Some(&mut cb_data),
+                    PWSTR::null(),
+                    None,
+                    None,
                 )
             };
+            if status == ERROR_NO_MORE_ITEMS {
+                break;
+            }
             if status != ERROR_SUCCESS {
+                index += 1;
                 continue;
             }
-            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-            let raw = String::from_utf16_lossy(&buf[..len]);
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
+            let key_name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+            index += 1;
+            if !key_name.starts_with('{') {
                 continue;
             }
-            let normalized = if trimmed.starts_with('{') && trimmed.ends_with('}') {
-                trimmed.to_string()
-            } else {
-                format!("{{{trimmed}}}")
+
+            let local_srv_subkey = format!(r"{key_name}\LocalServer32");
+            let Some(server_cmd) = query_reg_sz_value(hkey, &local_srv_subkey, PCWSTR::null()) else {
+                continue;
             };
-            let clsid_w = to_wide_null(&normalized);
-            if let Ok(guid) = unsafe { CLSIDFromString(PCWSTR(clsid_w.as_ptr())) } {
+            let srv_low = server_cmd.replace('/', "\\").to_lowercase();
+            let is_toast_srv = srv_low.contains("toastactivated");
+            let full_hit = !full_norm.is_empty() && srv_low.contains(&full_norm);
+            let file_hit = !file_norm.is_empty() && srv_low.contains(&file_norm);
+            if !full_hit && !file_hit {
+                continue;
+            }
+            let Some(guid) = parse_clsid_str(&key_name) else {
+                continue;
+            };
+            match (full_hit, is_toast_srv) {
+                (true, true) => push_unique_guid(&mut full_toast, guid),
+                (true, false) => push_unique_guid(&mut full_other, guid),
+                (false, true) => push_unique_guid(&mut name_toast, guid),
+                (false, false) => push_unique_guid(&mut name_other, guid),
+            }
+        }
+
+        let mut out = Vec::new();
+        for guid in full_toast
+            .into_iter()
+            .chain(full_other)
+            .chain(name_toast)
+            .chain(name_other)
+        {
+            push_unique_guid(&mut out, guid);
+        }
+        out
+    }
+
+    const FMTID_APP_USER_MODEL: [u8; 16] = [
+        0x55, 0x28, 0x4C, 0x9F, 0x79, 0x9F, 0x39, 0x4B, 0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5,
+        0xF3,
+    ];
+    const MAX_LNK_SIZE: u64 = 256 * 1024;
+    const MAX_LNK_DEPTH: usize = 4;
+
+    pub(super) fn parse_lnk_toast_activator(bytes: &[u8], target_aumid: &str) -> Option<GUID> {
+        let target = target_aumid.trim();
+        if target.is_empty() || bytes.len() < 16 {
+            return None;
+        }
+
+        let mut search_from = 0usize;
+        while search_from + 16 <= bytes.len() {
+            let Some(rel) = bytes[search_from..]
+                .windows(16)
+                .position(|w| w == FMTID_APP_USER_MODEL)
+            else {
+                break;
+            };
+            let pos = search_from + rel;
+            let mut offset = pos + 16;
+            let mut found_aumid: Option<String> = None;
+            let mut found_clsid: Option<GUID> = None;
+
+            while offset + 4 <= bytes.len() {
+                let value_size =
+                    u32::from_le_bytes(bytes[offset..offset + 4].try_into().ok()?) as usize;
+                if value_size == 0
+                    || value_size < 13
+                    || offset.checked_add(value_size).is_none_or(|end| end > bytes.len())
+                {
+                    break;
+                }
+                let rec = &bytes[offset..offset + value_size];
+                let prop_id = u32::from_le_bytes(rec[4..8].try_into().ok()?);
+                let vt_type = u32::from_le_bytes(rec[9..13].try_into().ok()?);
+
+                if prop_id == 26 && vt_type == 0x0048 && value_size >= 29 {
+                    let d1 = u32::from_le_bytes(rec[13..17].try_into().ok()?);
+                    let d2 = u16::from_le_bytes(rec[17..19].try_into().ok()?);
+                    let d3 = u16::from_le_bytes(rec[19..21].try_into().ok()?);
+                    let d4: [u8; 8] = rec[21..29].try_into().ok()?;
+                    found_clsid = Some(GUID::from_values(d1, d2, d3, d4));
+                } else if prop_id == 5 && vt_type == 0x001F && value_size >= 17 {
+                    let char_count = u32::from_le_bytes(rec[13..17].try_into().ok()?) as usize;
+                    let avail_u16 = (value_size - 17) / 2;
+                    let count = char_count.min(avail_u16);
+                    let mut utf16 = Vec::with_capacity(count);
+                    for i in 0..count {
+                        let start = 17 + i * 2;
+                        utf16.push(u16::from_le_bytes([rec[start], rec[start + 1]]));
+                    }
+                    let trimmed_len = utf16.iter().position(|&c| c == 0).unwrap_or(utf16.len());
+                    let s = String::from_utf16_lossy(&utf16[..trimmed_len]);
+                    let clean = s.trim();
+                    if !clean.is_empty() {
+                        found_aumid = Some(clean.to_string());
+                    }
+                }
+                offset += value_size;
+            }
+
+            if let (Some(aumid), Some(clsid)) = (found_aumid, found_clsid) {
+                if aumid.eq_ignore_ascii_case(target) {
+                    return Some(clsid);
+                }
+            }
+            search_from = pos + 16;
+        }
+        None
+    }
+
+    fn scan_lnk_dir_recursive(dir: &Path, depth: usize, aumid: &str) -> Option<GUID> {
+        let Ok(read_dir) = std::fs::read_dir(dir) else {
+            return None;
+        };
+        for entry in read_dir.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if ft.is_dir() {
+                if depth < MAX_LNK_DEPTH {
+                    if let Some(guid) = scan_lnk_dir_recursive(&path, depth + 1, aumid) {
+                        return Some(guid);
+                    }
+                }
+                continue;
+            }
+            if !ft.is_file() {
+                continue;
+            }
+            let is_lnk = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+            if !is_lnk {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.len() > MAX_LNK_SIZE {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if let Some(guid) = parse_lnk_toast_activator(&bytes, aumid) {
                 return Some(guid);
             }
         }
         None
     }
 
-    fn try_activate_custom_activator(aumid: &str, launch_args: &str) -> bool {
-        let Some(clsid) = lookup_custom_activator_clsid(aumid) else {
-            return false;
-        };
-        let Ok(callback) = (unsafe {
-            CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
-        }) else {
-            return false;
-        };
-        let aumid_w = to_wide_null(aumid);
-        // Never pass PCWSTR::null() for invokedArgs: out-of-process RPC rejects null pointers.
-        let args_w = to_wide_null(launch_args);
-        unsafe {
-            callback
-                .Activate(PCWSTR(aumid_w.as_ptr()), PCWSTR(args_w.as_ptr()), &[])
-                .is_ok()
+    fn find_clsid_in_start_menu_shortcuts(aumid: &str) -> Option<GUID> {
+        let aumid = aumid.trim();
+        if aumid.is_empty() {
+            return None;
         }
+        for env_key in ["APPDATA", "PROGRAMDATA"] {
+            let Some(base) = std::env::var_os(env_key) else {
+                continue;
+            };
+            let programs_dir = PathBuf::from(base)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs");
+            if programs_dir.is_dir() {
+                if let Some(guid) = scan_lnk_dir_recursive(&programs_dir, 0, aumid) {
+                    return Some(guid);
+                }
+            }
+        }
+        None
     }
 
-    fn focus_matching_window(target: &StoredNotificationTarget) -> bool {
+    fn resolve_toast_activator_clsids(aumid: &str, exe_path: Option<&Path>) -> Vec<GUID> {
+        let mut out = Vec::new();
+        let aumid = aumid.trim();
+        let cache_key = aumid.to_lowercase();
+
+        if !cache_key.is_empty() {
+            if let Ok(cache) = activator_cache().lock() {
+                if let Some(&cached) = cache.get(&cache_key) {
+                    push_unique_guid(&mut out, cached);
+                }
+            }
+        }
+
+        if !aumid.is_empty()
+            && !aumid.contains('\0')
+            && !aumid.contains('\\')
+            && !aumid.contains('/')
+        {
+            let subkey = format!(r"Software\Classes\AppUserModelId\{aumid}");
+            for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+                if let Some(raw) = query_reg_sz_value(root, &subkey, w!("CustomActivator")) {
+                    if let Some(guid) = parse_clsid_str(&raw) {
+                        push_unique_guid(&mut out, guid);
+                    }
+                }
+            }
+        }
+
+        if !aumid.is_empty() {
+            if let Some(guid) = find_clsid_in_start_menu_shortcuts(aumid) {
+                push_unique_guid(&mut out, guid);
+            }
+        }
+
+        if let Some(exe) = exe_path {
+            for guid in scan_hkcu_clsid_for_exe(exe) {
+                push_unique_guid(&mut out, guid);
+            }
+        }
+        out
+    }
+
+    fn find_best_candidate_window(
+        target: &StoredNotificationTarget,
+        launch_pid: Option<u32>,
+    ) -> Option<(HWND, u32)> {
         let mut ctx = EnumMatchCtx {
             stems: candidate_process_stems(target),
-            title_hint_lower: target.title.trim().to_lowercase(),
+            launch_pid,
             best_hwnd: 0,
             best_score: 0,
         };
         unsafe {
             let _ = EnumWindows(Some(enum_proc), LPARAM((&mut ctx as *mut EnumMatchCtx) as isize));
         }
-        if ctx.best_hwnd != 0 {
-            let hwnd = HWND(ctx.best_hwnd as *mut std::ffi::c_void);
-            unsafe {
-                if IsIconic(hwnd).as_bool() {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
-                }
-                let _ = BringWindowToTop(hwnd);
-                let _ = SetForegroundWindow(hwnd);
-            }
-            true
-        } else {
-            false
+        if ctx.best_hwnd == 0 {
+            return None;
         }
+        let hwnd = HWND(ctx.best_hwnd as *mut std::ffi::c_void);
+        let mut win_pid = 0u32;
+        unsafe {
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+        }
+        Some((hwnd, win_pid))
     }
 
-    fn ensure_target_foreground(target: &StoredNotificationTarget) {
+    fn focus_matching_window(target: &StoredNotificationTarget, launch_pid: Option<u32>) -> bool {
+        let Some((hwnd, win_pid)) = find_best_candidate_window(target, launch_pid) else {
+            return false;
+        };
+        unsafe {
+            if win_pid > 0 {
+                let _ = AllowSetForegroundWindow(win_pid);
+            }
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        true
+    }
+
+    fn ensure_target_foreground(target: &StoredNotificationTarget, launch_pid: Option<u32>) {
         let fg = unsafe { GetForegroundWindow() };
         if !fg.0.is_null() && !unsafe { IsIconic(fg).as_bool() } {
-            if let Some(stem) = process_stem_for_hwnd(fg) {
+            let mut fg_pid = 0u32;
+            unsafe {
+                let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            }
+            if let Some(lp) = launch_pid {
+                if lp > 0 && fg_pid == lp {
+                    return;
+                }
+            } else if let Some(stem) = process_stem_for_hwnd(fg) {
+                let title_lower = window_title_string(fg).to_lowercase();
                 let stems = candidate_process_stems(target);
-                if stems.iter().any(|s| stem == *s || stem.contains(s.as_str())) {
+                if stems.iter().any(|s| stem == *s || stem.contains(s.as_str()))
+                    && !is_call_window_title(&title_lower)
+                {
                     return;
                 }
             }
         }
-        let _ = focus_matching_window(target);
+        let _ = focus_matching_window(target, launch_pid);
+    }
+
+    fn activate_single_clsid(clsid: &GUID, aumid_w: &[u16], args_w: &[u16]) -> bool {
+        unsafe {
+            CoCreateInstance::<_, INotificationActivationCallback>(
+                clsid,
+                None,
+                CLSCTX_LOCAL_SERVER,
+            )
+            .and_then(|callback| {
+                callback.Activate(PCWSTR(aumid_w.as_ptr()), PCWSTR(args_w.as_ptr()), &[])
+            })
+            .is_ok()
+        }
+    }
+
+    fn try_activate_toast_clsids(
+        aumid: &str,
+        launch_args: &str,
+        exe_path: Option<&Path>,
+    ) -> bool {
+        let cache_key = aumid.trim().to_lowercase();
+        let aumid_w = to_wide_null(aumid);
+        // Never pass PCWSTR::null() for invokedArgs: out-of-process RPC rejects null pointers.
+        let args_w = to_wide_null(launch_args);
+
+        let cached_clsid = if !cache_key.is_empty() {
+            activator_cache().lock().ok().and_then(|c| c.get(&cache_key).copied())
+        } else {
+            None
+        };
+        if let Some(clsid) = cached_clsid {
+            if activate_single_clsid(&clsid, &aumid_w, &args_w) {
+                return true;
+            }
+            if let Ok(mut cache) = activator_cache().lock() {
+                if cache.get(&cache_key) == Some(&clsid) {
+                    cache.remove(&cache_key);
+                }
+            }
+        }
+
+        let candidates = resolve_toast_activator_clsids(aumid, exe_path);
+        for clsid in candidates {
+            if Some(clsid) == cached_clsid {
+                continue;
+            }
+            if activate_single_clsid(&clsid, &aumid_w, &args_w) {
+                if !cache_key.is_empty() {
+                    if let Ok(mut cache) = activator_cache().lock() {
+                        cache.insert(cache_key, clsid);
+                    }
+                }
+                return true;
+            }
+        }
+        false
     }
 
     pub fn activate_target(target: StoredNotificationTarget) -> Result<(), String> {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let _com = CoUninitGuard(hr == S_OK || hr == S_FALSE);
+
+        let launch_trimmed = target.launch_args.trim();
+        let pid_trimmed = target.primary_id.trim();
+        let looks_like_exe_path = pid_trimmed.contains('\\')
+            || pid_trimmed.contains('/')
+            || pid_trimmed.to_ascii_lowercase().ends_with(".exe");
+        let launch_pid = extract_pid_from_launch(launch_trimmed);
+
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
+            if let Some(pid) = launch_pid {
+                let _ = AllowSetForegroundWindow(pid);
+            }
         }
 
-        // 1) Direct URI launch payload.
-        let launch_trimmed = target.launch_args.trim();
-        if is_direct_uri(launch_trimmed) {
-            return shell_open_target(launch_trimmed);
-        }
+        let exe_path = launch_pid
+            .and_then(process_image_path_for_pid)
+            .or_else(|| looks_like_exe_path.then(|| PathBuf::from(pid_trimmed)))
+            .or_else(|| {
+                find_best_candidate_window(&target, launch_pid)
+                    .and_then(|(_, win_pid)| process_image_path_for_pid(win_pid))
+            });
 
-        // 2) Win32 desktop COM CustomActivator (e.g. Telegram Desktop / forks).
-        let pid_trimmed = target.primary_id.trim();
-        if !pid_trimmed.is_empty()
-            && !pid_trimmed.contains('\\')
-            && !pid_trimmed.contains('/')
-            && try_activate_custom_activator(pid_trimmed, launch_trimmed)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            ensure_target_foreground(&target);
+        // 1) Win32 desktop COM ToastActivatorCLSID (cache + AppUserModelId + Start Menu .lnk + HKCU CLSID).
+        if try_activate_toast_clsids(pid_trimmed, launch_trimmed, exe_path.as_deref()) {
+            std::thread::sleep(std::time::Duration::from_millis(90));
+            ensure_target_foreground(&target, launch_pid);
             return Ok(());
         }
 
+        // 1.5) Fallback for Telegram channel/supergroup posts if COM activator did not succeed.
+        if let Some(tg_uri) = build_telegram_channel_uri(launch_trimmed) {
+            if let Some(exe) = exe_path.as_deref().filter(|p| p.is_file()) {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                if std::process::Command::new(exe)
+                    .args(["--", &tg_uri])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .is_ok()
+                {
+                    return Ok(());
+                }
+            }
+            if shell_open_target(&tg_uri).is_ok() {
+                return Ok(());
+            }
+        }
+
+        // 2) Direct or embedded URI launch payload (e.g. Discord "...||discord://...").
+        if let Some(uri) = extract_embedded_uri(launch_trimmed) {
+            return shell_open_target(uri);
+        }
+
         // 3) UWP/MSIX path: COM IApplicationActivationManager.
-        let looks_like_exe_path =
-            pid_trimmed.contains('\\') || pid_trimmed.contains('/') || pid_trimmed.to_ascii_lowercase().ends_with(".exe");
         if !pid_trimmed.is_empty() && !looks_like_exe_path {
             let mgr: Result<IApplicationActivationManager, _> = unsafe {
                 CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)
@@ -2024,8 +2579,8 @@ mod activate {
             }
         }
 
-        // 4) Smart fallback: focus matching running window via EnumWindows.
-        if focus_matching_window(&target) {
+        // 4) Smart fallback: focus main running window via EnumWindows (call windows excluded).
+        if focus_matching_window(&target, launch_pid) {
             return Ok(());
         }
 
@@ -2215,7 +2770,6 @@ pub fn push_test_island_notification(
             primary_id: String::new(),
             launch_args: String::new(),
             source: source.to_string(),
-            title: title.to_string(),
             is_test: true,
         },
     );
@@ -2430,5 +2984,148 @@ mod tests {
 
         let _ = fs::remove_file(&shm);
         let _ = fs::remove_file(&wal);
+    }
+
+    #[test]
+    fn extract_pid_from_launch_parses_telegram_payload() {
+        let launch =
+            "action=open&pid=316&session=771947796&peer=281480558050381&topic=1&monoforumpeer=0&msg=1122373";
+        assert_eq!(super::extract_pid_from_launch(launch), Some(316));
+        assert_eq!(super::extract_pid_from_launch("action=open&msg=42"), None);
+        assert_eq!(super::extract_pid_from_launch("pid=0&action=open"), None);
+    }
+
+    #[test]
+    fn extract_embedded_uri_parses_discord_and_direct_uris() {
+        let discord =
+            "channel:1.1....||discord://-/channels/@me/1443070381899645120/1581278496720945284";
+        assert_eq!(
+            super::extract_embedded_uri(discord),
+            Some("discord://-/channels/@me/1443070381899645120/1581278496720945284")
+        );
+        assert_eq!(
+            super::extract_embedded_uri("tg://resolve?domain=slate"),
+            Some("tg://resolve?domain=slate")
+        );
+        assert_eq!(
+            super::extract_embedded_uri("action=open&pid=316&peer=123"),
+            None
+        );
+    }
+
+    #[test]
+    fn score_candidate_window_prefers_main_telegram_over_call_window() {
+        let main_score =
+            super::score_candidate_window("Telegram", 1200, 800, false, false, false, 316, Some(316))
+                .expect("main telegram window");
+        let sender_popup_score =
+            super::score_candidate_window("Alex", 420, 520, false, false, false, 316, Some(316))
+                .expect("untagged smaller window");
+        assert!(main_score > sender_popup_score);
+
+        // Call titles, owned popups, tool windows, and tiny windows are rejected outright.
+        assert_eq!(
+            super::score_candidate_window("Alex — Call", 420, 520, false, false, false, 316, Some(316)),
+            None
+        );
+        assert_eq!(
+            super::score_candidate_window("Звонок — Alex", 420, 520, false, false, false, 316, Some(316)),
+            None
+        );
+        assert_eq!(
+            super::score_candidate_window("Telegram", 420, 520, false, true, false, 316, Some(316)),
+            None
+        );
+        assert_eq!(
+            super::score_candidate_window("Telegram", 420, 520, false, false, true, 316, Some(316)),
+            None
+        );
+        assert_eq!(
+            super::score_candidate_window("Telegram", 200, 150, false, false, false, 316, Some(316)),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parses_telegram_lnk_toast_activator_clsid() {
+        use windows::core::GUID;
+
+        let mut lnk = vec![0xAAu8; 12];
+        // FMTID_AppUserModel {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}
+        lnk.extend_from_slice(&[
+            0x55, 0x28, 0x4C, 0x9F, 0x79, 0x9F, 0x39, 0x4B, 0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1,
+            0xD5, 0xF3,
+        ]);
+
+        // SerializedPropertyValue for PKEY_AppUserModel_ID (prop_id = 5, VT_LPWSTR = 0x001F)
+        let aumid_utf16: Vec<u16> = "Telegram.TelegramDesktop\0".encode_utf16().collect();
+        let prop5_size = (17 + aumid_utf16.len() * 2) as u32;
+        lnk.extend_from_slice(&prop5_size.to_le_bytes());
+        lnk.extend_from_slice(&5u32.to_le_bytes());
+        lnk.push(0); // reserved byte
+        lnk.extend_from_slice(&0x001Fu32.to_le_bytes());
+        lnk.extend_from_slice(&(aumid_utf16.len() as u32).to_le_bytes());
+        for ch in aumid_utf16 {
+            lnk.extend_from_slice(&ch.to_le_bytes());
+        }
+
+        // SerializedPropertyValue for PKEY_AppUserModel_ToastActivatorCLSID (prop_id = 26, VT_CLSID = 0x0048)
+        // {F11932D3-6110-4BBC-9B02-B2EC07A1BD19}
+        let expected_clsid = GUID::from_values(
+            0xF11932D3,
+            0x6110,
+            0x4BBC,
+            [0x9B, 0x02, 0xB2, 0xEC, 0x07, 0xA1, 0xBD, 0x19],
+        );
+        let prop26_size = 29u32;
+        lnk.extend_from_slice(&prop26_size.to_le_bytes());
+        lnk.extend_from_slice(&26u32.to_le_bytes());
+        lnk.push(0); // reserved byte
+        lnk.extend_from_slice(&0x0048u32.to_le_bytes());
+        lnk.extend_from_slice(&expected_clsid.data1.to_le_bytes());
+        lnk.extend_from_slice(&expected_clsid.data2.to_le_bytes());
+        lnk.extend_from_slice(&expected_clsid.data3.to_le_bytes());
+        lnk.extend_from_slice(&expected_clsid.data4);
+
+        // End of property storage + trailing bytes
+        lnk.extend_from_slice(&0u32.to_le_bytes());
+        lnk.extend_from_slice(&[0x55u8; 8]);
+
+        assert_eq!(
+            super::activate::parse_lnk_toast_activator(&lnk, "Telegram.TelegramDesktop"),
+            Some(expected_clsid)
+        );
+        assert_eq!(
+            super::activate::parse_lnk_toast_activator(&lnk, "telegram.telegramdesktop"),
+            Some(expected_clsid)
+        );
+        assert_eq!(
+            super::activate::parse_lnk_toast_activator(&lnk, "Other.App"),
+            None
+        );
+
+        let chan_peer = (2u64 << 48) | 1234567890;
+        assert_eq!(
+            super::build_telegram_channel_uri(&format!(
+                "action=open&pid=316&peer={chan_peer}&topic=7&msg=55"
+            ))
+            .as_deref(),
+            Some("tg://privatepost?channel=1234567890&post=55&thread=7")
+        );
+        assert_eq!(
+            super::build_telegram_channel_uri(&format!(
+                "action=open&pid=316&peer={chan_peer}&topic=1&msg=55"
+            ))
+            .as_deref(),
+            Some("tg://privatepost?channel=1234567890&post=55")
+        );
+        let user_peer = (0u64 << 48) | 1234567890;
+        assert_eq!(
+            super::build_telegram_channel_uri(&format!(
+                "action=open&pid=316&peer={user_peer}&msg=55"
+            )),
+            None
+        );
     }
 }

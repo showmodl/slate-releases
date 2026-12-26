@@ -19,6 +19,7 @@ mod screen_tools;
 mod sessions;
 mod settings;
 mod startup_toast;
+mod surface;
 mod sys_monitor;
 mod system_app;
 mod updater;
@@ -170,6 +171,7 @@ pub fn run() {
                 .build(),
         )
         .manage(settings::SettingsState::default())
+        .manage(surface::SurfaceState::default())
         .manage(web_panels::WebPanelState::default())
         .manage(keep_awake::KeepAwakeState::default())
         .manage(sys_monitor::MonitorState::default())
@@ -225,6 +227,7 @@ pub fn run() {
                 settings::schedule_borderless_settle(app.handle().clone());
                 let _ = app.emit("slate://main-wake", ());
             }
+            surface::apply_initial_surface(app.handle(), &initial_settings);
             media_audio::start_audio_poller();
             Ok(())
         })
@@ -242,15 +245,9 @@ pub fn run() {
                     if tray_state.is_quitting.load(Ordering::SeqCst) {
                         return;
                     }
-                    let close_to_tray = window.state::<settings::SettingsState>().close_to_tray();
+                    // Always hide to tray on system CloseRequested; full exit runs only via tray Quit.
                     api.prevent_close();
-                    if close_to_tray {
-                        system_app::hide_main_window_to_tray(window.app_handle());
-                    } else {
-                        tray_state.is_quitting.store(true, Ordering::SeqCst);
-                        system_app::cleanup_tray(window.app_handle());
-                        window.app_handle().exit(0);
-                    }
+                    system_app::hide_main_window_to_tray(window.app_handle());
                 } else if window.label() == "dynamic_island" {
                     let tray_state = window.state::<system_app::AppTrayState>();
                     if !tray_state.is_quitting.load(Ordering::SeqCst) {
@@ -432,6 +429,10 @@ pub fn run() {
             screen_tools::copy_pin_to_clipboard,
             screen_tools::close_pin_window,
             screen_tools::complete_picker_copy,
+            surface::surface_get_state,
+            surface::surface_set_shell,
+            surface::surface_apply_runtime,
+            surface::surface_refresh_wallpaper_color,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

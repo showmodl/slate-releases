@@ -279,6 +279,16 @@ pub struct AppSettings {
     pub island_suppress_native_toasts: bool,
     #[serde(default, alias = "blockedNotificationSources")]
     pub blocked_notification_sources: Vec<String>,
+    #[serde(default = "default_surface_shell", alias = "surfaceShell")]
+    pub surface_shell: String,
+    #[serde(default = "default_true", alias = "surfaceLiteInGameMode")]
+    pub surface_lite_in_game_mode: bool,
+    #[serde(default, alias = "materialYouSeed")]
+    pub material_you_seed: Option<String>,
+}
+
+pub(crate) fn default_surface_shell() -> String {
+    crate::surface::SHELL_SLATE_NOIR.to_string()
 }
 
 impl Default for AppSettings {
@@ -302,6 +312,9 @@ impl Default for AppSettings {
             island_notifications_enabled: true,
             island_suppress_native_toasts: true,
             blocked_notification_sources: Vec::new(),
+            surface_shell: default_surface_shell(),
+            surface_lite_in_game_mode: true,
+            material_you_seed: None,
         }
     }
 }
@@ -344,6 +357,12 @@ pub struct UpdateAppSettingsInput {
     pub island_suppress_native_toasts: Option<bool>,
     #[serde(default, alias = "blockedNotificationSources")]
     pub blocked_notification_sources: Option<Vec<String>>,
+    #[serde(default, alias = "surfaceShell")]
+    pub surface_shell: Option<String>,
+    #[serde(default, alias = "surfaceLiteInGameMode")]
+    pub surface_lite_in_game_mode: Option<bool>,
+    #[serde(default, alias = "materialYouSeed")]
+    pub material_you_seed: Option<String>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -366,6 +385,9 @@ impl Default for UpdateAppSettingsInput {
             island_notifications_enabled: None,
             island_suppress_native_toasts: None,
             blocked_notification_sources: None,
+            surface_shell: None,
+            surface_lite_in_game_mode: None,
+            material_you_seed: None,
         }
     }
 }
@@ -549,6 +571,11 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
         .take()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    settings.surface_shell = crate::surface::normalize_surface_shell(&settings.surface_shell).to_string();
+    settings.material_you_seed = settings
+        .material_you_seed
+        .as_deref()
+        .and_then(crate::surface::normalize_hex_color);
 
     settings.hotkeys.toggle_main = normalize_shortcut_str(&settings.hotkeys.toggle_main)
         .unwrap_or_else(|_| default_hotkey_toggle_main());
@@ -898,8 +925,8 @@ mod display_hook {
     use tauri::Manager;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, WM_DISPLAYCHANGE,
-        WNDPROC,
+        CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, HTCLIENT, HTCLOSE,
+        HTMAXBUTTON, HTMINBUTTON, HTSYSMENU, WM_DISPLAYCHANGE, WM_NCHITTEST, WNDPROC,
     };
 
     static MAIN_APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -918,6 +945,13 @@ mod display_hook {
         } else {
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         };
+
+        if msg == WM_NCHITTEST {
+            let hit = result.0 as u32;
+            if hit == HTCLOSE || hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTSYSMENU {
+                return LRESULT(HTCLIENT as isize);
+            }
+        }
 
         if msg == WM_DISPLAYCHANGE && crate::media_audio::is_main_window_visible() {
             if let Some(app) = MAIN_APP_HANDLE.get() {
@@ -1101,6 +1135,9 @@ pub fn update_app_settings(
         prev_island_notif_enabled,
         prev_island_suppress_native,
         prev_blocked_sources,
+        prev_surface_shell,
+        prev_surface_lite,
+        prev_material_you_seed,
     ) = {
         let guard = state
             .0
@@ -1121,6 +1158,9 @@ pub fn update_app_settings(
             guard.island_notifications_enabled,
             guard.island_suppress_native_toasts,
             guard.blocked_notification_sources.clone(),
+            guard.surface_shell.clone(),
+            guard.surface_lite_in_game_mode,
+            guard.material_you_seed.clone(),
         )
     };
     let prev_effective_lang = normalize_language(prev_lang.as_deref())
@@ -1158,6 +1198,11 @@ pub fn update_app_settings(
         blocked_notification_sources: settings
             .blocked_notification_sources
             .unwrap_or_else(|| prev_blocked_sources.clone()),
+        surface_shell: settings.surface_shell.unwrap_or(prev_surface_shell),
+        surface_lite_in_game_mode: settings
+            .surface_lite_in_game_mode
+            .unwrap_or(prev_surface_lite),
+        material_you_seed: settings.material_you_seed.or(prev_material_you_seed),
     };
     normalize_settings(&mut full);
     save_settings_atomic(&app, &full)?;

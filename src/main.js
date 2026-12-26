@@ -22,6 +22,12 @@ import {
 } from './window-layouts.js';
 import { initPowerTimerTopbar } from './power-timer.js';
 import {
+  initSurface,
+  mountSurfaceSettingsSection,
+  normalizeSurfaceShell,
+  syncSurfaceForSpace,
+} from './surface.js';
+import {
   initI18n,
   getLang,
   t,
@@ -66,6 +72,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   applyTranslations(document);
   initI18n();
+  initSurface({ windowKind: 'main' }).then(() => {
+    syncSurfaceForSpace(getSpaceTheme(activeSpaceId).surfaceShell);
+  });
   const clockEl = document.getElementById('system-clock');
   const prevBtn = document.getElementById('btn-prev');
   const playBtn = document.getElementById('btn-play');
@@ -89,6 +98,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const mixerHiddenListEl = document.getElementById('mixer-hidden-list');
   const musicPlayerEl = document.getElementById('music-player');
   const audioDevBtn = document.getElementById('btn-audio-device');
+  const topMicBtn = document.getElementById('btn-mic-mute');
+  let lastTopMicStatus = { available: true, muted: false, deviceName: null };
   const keepAwakeBtn = document.getElementById('btn-keep-awake');
   const keepAwakeLabelEl = document.getElementById('keep-awake-label');
   const KEEP_AWAKE_CYCLE = ['off', '30m', '1h', '2h', 'indefinite'];
@@ -217,7 +228,8 @@ document.addEventListener('DOMContentLoaded', () => {
       : 'slate';
     const dim = Number.isFinite(Number(raw?.dim)) ? Math.max(0, Math.min(85, Number(raw.dim))) : 45;
     const blur = Number.isFinite(Number(raw?.blur)) ? Math.max(0, Math.min(24, Number(raw.blur))) : 4;
-    return { accent: hex, bgType, gradientId, dim, blur, hasImage: Boolean(raw?.hasImage) };
+    const surfaceShell = normalizeSurfaceShell(raw?.surfaceShell);
+    return { accent: hex, bgType, gradientId, dim, blur, hasImage: Boolean(raw?.hasImage), surfaceShell };
   }
 
   function setSpaceTheme(spaceId, nextTheme) {
@@ -242,6 +254,7 @@ document.addEventListener('DOMContentLoaded', () => {
     rootStyle.setProperty('--accent-rgb', rgb);
     rootStyle.setProperty('--accent-soft', `rgba(${rgb}, 0.22)`);
     rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
+    syncSurfaceForSpace(theme.surfaceShell);
 
     if (wpLayers.length === 0 || !wallpaperDimEl) return;
 
@@ -2305,6 +2318,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const nextDev = devices[(curIdx + 1) % devices.length];
       await tauriInvoke('set_audio_output', { deviceId: nextDev.id });
       await refreshTopMedia();
+      refreshTopMicStatus();
     } catch (err) {
       console.warn('Slate: не удалось переключить аудиовыход:', err);
     }
@@ -4338,7 +4352,7 @@ document.addEventListener('DOMContentLoaded', () => {
     openSlateModal({
       title: t('theme.title', { name: spaceLabel.trim() }),
       maxWidth: '540px',
-      render: (body) => {
+      render: (body, _closeModal, modalRefs = {}) => {
         let theme = getSpaceTheme(targetSpace);
 
         const persistAndApply = () => {
@@ -4603,7 +4617,15 @@ document.addEventListener('DOMContentLoaded', () => {
         resetBtn.addEventListener('click', async () => {
           await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
           wallpaperCache.set(targetSpace, '');
-          theme = { accent: '#6366f1', bgType: 'default', gradientId: 'slate', dim: 45, blur: 4, hasImage: false };
+          theme = {
+            accent: '#6366f1',
+            bgType: 'default',
+            gradientId: 'slate',
+            dim: 45,
+            blur: 4,
+            hasImage: false,
+            surfaceShell: null,
+          };
           pendingAccentColor = '#6366f1';
           dimCtrl.inp.value = '45';
           dimCtrl.val.textContent = '45%';
@@ -4617,8 +4639,37 @@ document.addEventListener('DOMContentLoaded', () => {
           statusEl.textContent = t('theme.themeReset');
         });
 
+        const surfaceSec = document.createElement('div');
+        const cleanupSurfaceSec = mountSurfaceSettingsSection(surfaceSec, {
+          spaceName: spaceLabel.trim(),
+          getSpaceSurfaceShell: () => theme.surfaceShell,
+          setSpaceSurfaceShell: (shellId) => {
+            theme.surfaceShell = shellId;
+            setSpaceTheme(targetSpace, theme);
+          },
+          clearAllSpaceSurfaceShells: () => {
+            const all = loadAllSpaceThemes();
+            Object.keys(all).forEach((k) => {
+              if (all[k] && typeof all[k] === 'object') {
+                all[k].surfaceShell = null;
+              }
+            });
+            saveAllSpaceThemes(all);
+            theme.surfaceShell = null;
+          },
+          onStatus: (key, isErr, rawMsg) => {
+            statusEl.textContent = rawMsg || (key ? t(key) : '');
+            statusEl.classList.toggle('is-error', Boolean(isErr));
+          },
+        });
+        const prevThemeClose = modalRefs.onClose;
+        modalRefs.setOnClose?.(() => {
+          if (typeof cleanupSurfaceSec === 'function') cleanupSurfaceSec();
+          if (typeof prevThemeClose === 'function') prevThemeClose();
+        });
+
         bgSec.append(bgLbl, bgTabs, gradGrid, imageRow, slidersBox);
-        body.append(accentSec, bgSec, resetBtn, statusEl);
+        body.append(surfaceSec, accentSec, bgSec, resetBtn, statusEl);
 
         syncAccentUi();
         syncGradUi();
@@ -4932,6 +4983,45 @@ document.addEventListener('DOMContentLoaded', () => {
     syncDockPill(false);
     syncTopRoutineTooltip(activeSpaceId);
     renderKeepAwakeTopUi();
+    applyTopMicStatus(lastTopMicStatus);
+  });
+
+  const applyTopMicStatus = (status) => {
+    if (!status || typeof status !== 'object') return;
+    lastTopMicStatus = {
+      available: Boolean(status.available),
+      muted: Boolean(status.muted),
+      deviceName:
+        typeof status.deviceName === 'string' && status.deviceName.trim()
+          ? status.deviceName.trim()
+          : null,
+    };
+    if (!topMicBtn) return;
+    topMicBtn.disabled = !lastTopMicStatus.available;
+    topMicBtn.classList.toggle('is-muted', lastTopMicStatus.available && lastTopMicStatus.muted);
+    let label = t('mic.unavailableTooltip');
+    if (lastTopMicStatus.available) {
+      const base = lastTopMicStatus.muted ? t('mic.unmuteTooltip') : t('mic.muteTooltip');
+      label = lastTopMicStatus.deviceName
+        ? `${base} · ${localizeAudioDeviceName(lastTopMicStatus.deviceName)}`
+        : base;
+    }
+    topMicBtn.title = label;
+    topMicBtn.setAttribute('aria-label', label);
+  };
+
+  const refreshTopMicStatus = () => {
+    tauriInvoke('get_mic_mute_status')
+      .then((status) => applyTopMicStatus(status))
+      .catch(() => {});
+  };
+
+  topMicBtn?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (topMicBtn.disabled) return;
+    tauriInvoke('toggle_mic_mute', { showToast: false })
+      .then((status) => applyTopMicStatus(status))
+      .catch(() => {});
   });
 
   const formatKeepAwakeShort = (st) => {
@@ -5010,7 +5100,12 @@ document.addEventListener('DOMContentLoaded', () => {
   window.__TAURI__?.event?.listen?.('slate://main-wake', () => {
     setMainSleeping(false);
     renderKeepAwakeTopUi();
+    refreshTopMicStatus();
   });
+  window.__TAURI__?.event?.listen?.('slate://mic-mute-changed', (ev) => {
+    if (ev?.payload) applyTopMicStatus(ev.payload);
+  });
+  refreshTopMicStatus();
   window.__TAURI__?.event?.listen?.('keep-awake-changed', (ev) => {
     if (ev?.payload) renderKeepAwakeTopUi(ev.payload);
   });

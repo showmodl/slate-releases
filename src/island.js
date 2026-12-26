@@ -6,6 +6,7 @@ import {
   localizeAudioDeviceName,
   getBaseSpaceName,
 } from './i18n.js';
+import { initSurface } from './surface.js';
 
 const AUTO_HIDE_MS = 3500;
 const HIDE_ANIM_MS = 240;
@@ -2777,6 +2778,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   applyTranslations(document);
   initI18n();
+  initSurface({ windowKind: 'island' });
   onLanguageChange(() => {
     applyTranslations(document);
     if (!draggingMixerProc && !isDraggingMaster) {

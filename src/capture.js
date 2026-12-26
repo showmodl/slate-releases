@@ -7,6 +7,7 @@ import {
 } from './i18n.js';
 import { createClipboardTabView } from './clipboard-history.js';
 import { createCommandPaletteView } from './command-palette.js';
+import { initSurface } from './surface.js';
 
 const DEFAULT_TAB_ORDER = ['palette', 'note', 'clipboard'];
 const TAB_ORDER_KEY = 'slate_capture_tab_order';
@@ -337,6 +338,7 @@ document.addEventListener('DOMContentLoaded', () => {
   syncSaveBtnState();
   refreshClipboardAutoPasteSetting();
   initI18n();
+  initSurface({ windowKind: 'palette' });
   onLanguageChange(() => {
     applyTranslations(document);
     document.title = t('capture.title');

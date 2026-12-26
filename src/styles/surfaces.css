@@ -1,0 +1,1197 @@
+/* =========================================================================
+   Slate Surface Engine — 4 solid shells (no DWM frame extension hacks)
+   Loaded AFTER base stylesheets in index.html, capture.html, and island.html
+   ========================================================================= */
+
+/* --- Global Structural Rules (All Shells) ------------------------------ */
+.surface-my-bar[hidden] {
+  display: none !important;
+}
+
+/* Main window root: strictly edge-to-edge with zero rounded corners or voids */
+:root[data-surface][data-surface-window="main"],
+:root[data-surface][data-surface-window="main"] body,
+:root[data-surface] .app-shell {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0 !important;
+}
+
+/* Utility floating windows keep transparent outer canvas behind rounded cards */
+:root[data-surface][data-surface-window="palette"],
+:root[data-surface][data-surface-window="palette"] body,
+:root[data-surface][data-surface-window="island"],
+:root[data-surface][data-surface-window="island"] body,
+:root[data-surface-window="island"],
+:root[data-surface-window="island"] body,
+:root[data-surface-window="island"] .island-stage {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+/* Never emit outer box-shadow on Dynamic Island capsule (transparent window clips it into sharp rectangle) */
+:root[data-surface] .island-capsule {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+/* Floating dock: outer footer MUST stay completely transparent and unclipped */
+:root[data-surface] .bottom-dock {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible !important;
+  padding: 0 !important;
+}
+
+:root[data-surface] .dock-nav,
+:root[data-surface] .dock-active-pill,
+:root[data-surface] .dock-btn,
+:root[data-surface] .dock-add {
+  border-radius: 999px;
+}
+
+:root[data-surface] .dock-btn.active,
+:root[data-surface] .dock-btn.active:hover,
+:root[data-surface] .dock-btn.active:focus {
+  background: transparent !important;
+}
+
+:root[data-surface] .dock-nav:has(.dock-btn.active:hover) .dock-active-pill {
+  filter: brightness(1.08);
+}
+
+/* Top-right close button must stay clickable and never be swallowed by drag regions */
+.top-close-btn {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  position: relative;
+  z-index: 5;
+}
+
+/* Modal headers, titles, and section headings never get boxed background strips */
+:root[data-surface] .slate-modal-head,
+:root[data-surface] .slate-modal-title,
+:root[data-surface] .slate-section-label,
+:root[data-surface] .widgets-section-label,
+:root[data-surface] .audio-mixer-head,
+:root[data-surface] .audio-mixer-title,
+:root[data-surface] .audio-mixer-subhead,
+:root[data-surface] .routine-modal-header,
+:root[data-surface] .routine-modal-title,
+:root[data-surface] .routine-context-title,
+:root[data-surface] .routine-field-label {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Slider accent synchronization */
+:root[data-surface] .audio-mixer-slider,
+:root[data-surface] .island-mixer-slider,
+:root[data-surface] .island-vol-slider {
+  accent-color: var(--accent, #6366f1);
+}
+
+/* --- 1. Slate Noir (OLED / Pure Minimal) ------------------------------- */
+:root[data-surface="slate-noir"] {
+  color-scheme: dark;
+  --surface-card: #0e0e12;
+  --surface-elevated: #16161c;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.16);
+  --specular-top: none;
+}
+
+:root[data-surface="slate-noir"][data-surface-window="main"],
+:root[data-surface="slate-noir"][data-surface-window="main"] body,
+:root[data-surface="slate-noir"] .app-shell {
+  background: #060608;
+  color: #f4f4f5;
+}
+
+:root[data-surface="slate-noir"] .top-bar {
+  background: #0b0b0f;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface="slate-noir"] .music-bar,
+:root[data-surface="slate-noir"] .topbar-tools-pill,
+:root[data-surface="slate-noir"] .dock-nav,
+:root[data-surface="slate-noir"] .widget-card,
+:root[data-surface="slate-noir"] .game-card,
+:root[data-surface="slate-noir"] .slate-modal-card,
+:root[data-surface="slate-noir"] .routine-modal,
+:root[data-surface="slate-noir"] .topbar-more-menu,
+:root[data-surface="slate-noir"] .topbar-audio-mixer,
+:root[data-surface="slate-noir"] .widgets-drawer,
+:root[data-surface="slate-noir"] .ai-drawer,
+:root[data-surface="slate-noir"] .checklist-drawer,
+:root[data-surface="slate-noir"] .update-banner-toast,
+:root[data-surface="slate-noir"] .capture-shell,
+:root[data-surface="slate-noir"] .island-capsule,
+:root[data-surface="slate-noir"] .island-mixer-panel,
+:root[data-surface="slate-noir"] .island-devices-panel,
+:root[data-surface="slate-noir"] .re-popover {
+  background: #0e0e12;
+  border-color: rgba(255, 255, 255, 0.08);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+:root[data-surface="slate-noir"] .topbar-audio-mixer,
+:root[data-surface="slate-noir"] .topbar-more-menu,
+:root[data-surface="slate-noir"] .slate-modal-card,
+:root[data-surface="slate-noir"] .capture-shell {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+:root[data-surface="slate-noir"] .island-capsule {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-surface="slate-noir"] .widgets-drawer-header,
+:root[data-surface="slate-noir"] .widgets-drawer-footer,
+:root[data-surface="slate-noir"] .ai-drawer-header,
+:root[data-surface="slate-noir"] .audio-mixer-mode-pills,
+:root[data-surface="slate-noir"] .audio-mixer-row,
+:root[data-surface="slate-noir"] .widgets-add-tile,
+:root[data-surface="slate-noir"] .widgets-open-item,
+:root[data-surface="slate-noir"] .widgets-footer-btn,
+:root[data-surface="slate-noir"] .slate-setting-item,
+:root[data-surface="slate-noir"] .routine-context-sec,
+:root[data-surface="slate-noir"] .routine-target-list,
+:root[data-surface="slate-noir"] .routine-target-item,
+:root[data-surface="slate-noir"] .routine-select,
+:root[data-surface="slate-noir"] .island-mixer-row,
+:root[data-surface="slate-noir"] .island-device-row {
+  background: #16161c;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] .routine-select option {
+  background: #0e0e12;
+  color: #f4f4f5;
+}
+
+/* --- 2. Material You (True Material 3 Tonal Palette) ------------------- */
+:root[data-surface="material-you"] {
+  color-scheme: dark;
+  --surface-card: var(--my-surface, #1d2028);
+  --surface-elevated: var(--my-surface-high, #252933);
+  --border-subtle: transparent;
+  --border-hover: var(--my-outline-variant, rgba(235, 238, 245, 0.16));
+  --specular-top: none;
+}
+
+:root[data-surface="material-you"] body {
+  --accent: var(--my-primary, #9ec5ff);
+  --accent-rgb: var(--my-primary-rgb, 158, 197, 255);
+  --accent-soft: var(--my-primary-container, #2d4368);
+  --accent-glow: rgba(var(--my-primary-rgb, 158, 197, 255), 0.3);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"][data-surface-window="main"],
+:root[data-surface="material-you"][data-surface-window="main"] body,
+:root[data-surface="material-you"] .app-shell {
+  background: var(--my-bg, #101319);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .top-bar {
+  background: var(--my-surface-low, #161920);
+  border-bottom: none;
+}
+
+:root[data-surface="material-you"] .widget-card,
+:root[data-surface="material-you"] .game-card,
+:root[data-surface="material-you"] .dock-nav,
+:root[data-surface="material-you"] .widgets-drawer,
+:root[data-surface="material-you"] .ai-drawer,
+:root[data-surface="material-you"] .checklist-drawer,
+:root[data-surface="material-you"] .topbar-audio-mixer,
+:root[data-surface="material-you"] .topbar-more-menu,
+:root[data-surface="material-you"] .slate-modal-card,
+:root[data-surface="material-you"] .routine-modal,
+:root[data-surface="material-you"] .update-banner-toast,
+:root[data-surface="material-you"] .capture-shell,
+:root[data-surface="material-you"] .island-capsule,
+:root[data-surface="material-you"] .island-mixer-panel,
+:root[data-surface="material-you"] .island-devices-panel,
+:root[data-surface="material-you"] .re-popover {
+  background: var(--my-surface, #1d2028);
+  border: 1px solid transparent;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .island-capsule {
+  border-color: var(--my-outline-variant, rgba(235, 238, 245, 0.16));
+}
+
+:root[data-surface="material-you"] .widget-card,
+:root[data-surface="material-you"] .slate-modal-card,
+:root[data-surface="material-you"] .routine-modal,
+:root[data-surface="material-you"] .topbar-audio-mixer,
+:root[data-surface="material-you"] .topbar-more-menu,
+:root[data-surface="material-you"] .capture-shell {
+  border-radius: 24px;
+}
+
+:root[data-surface="material-you"] .widgets-drawer {
+  background: var(--my-surface-low, #161920);
+  border-radius: 0 24px 24px 0;
+  border-right: none;
+}
+
+:root[data-surface="material-you"] .ai-drawer {
+  background: var(--my-surface-low, #161920);
+  border-radius: 24px 0 0 24px;
+  border-left: none;
+}
+
+:root[data-surface="material-you"] .music-bar,
+:root[data-surface="material-you"] .topbar-tools-pill,
+:root[data-surface="material-you"] .widgets-drawer-header,
+:root[data-surface="material-you"] .widgets-drawer-footer,
+:root[data-surface="material-you"] .ai-drawer-header,
+:root[data-surface="material-you"] .qp-header,
+:root[data-surface="material-you"] .widget-header,
+:root[data-surface="material-you"] .note-toolbar,
+:root[data-surface="material-you"] .note-rich-footer,
+:root[data-surface="material-you"] .slate-setting-item,
+:root[data-surface="material-you"] .routine-context-sec,
+:root[data-surface="material-you"] .routine-target-list,
+:root[data-surface="material-you"] .widgets-add-tile,
+:root[data-surface="material-you"] .widgets-open-item,
+:root[data-surface="material-you"] .audio-mixer-mode-pills,
+:root[data-surface="material-you"] .audio-mixer-row,
+:root[data-surface="material-you"] .island-mixer-row,
+:root[data-surface="material-you"] .island-device-row,
+:root[data-surface="material-you"] .qp-tabs {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .widgets-add-tile,
+:root[data-surface="material-you"] .widgets-open-item,
+:root[data-surface="material-you"] .slate-setting-item,
+:root[data-surface="material-you"] .audio-mixer-row,
+:root[data-surface="material-you"] .game-card,
+:root[data-surface="material-you"] .clip-card {
+  border-radius: 16px;
+}
+
+:root[data-surface="material-you"] .dock-active-pill,
+:root[data-surface="material-you"] .audio-mixer-pill.is-active,
+:root[data-surface="material-you"] .topbar-routine-group,
+:root[data-surface="material-you"] .games-filter-pill.active,
+:root[data-surface="material-you"] .qp-tab-btn.is-active,
+:root[data-surface="material-you"] .widgets-open-item.is-focused {
+  background: var(--my-primary-container, #2d4368);
+  border-color: transparent;
+  color: var(--my-on-primary-container, #dce8ff);
+  box-shadow: none;
+}
+
+:root[data-surface="material-you"] .dock-btn.active,
+:root[data-surface="material-you"] .dock-btn.active:hover {
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .topbar-routine-group {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .topbar-routine-run,
+:root[data-surface="material-you"] .topbar-routine-cfg {
+  color: var(--my-on-primary-container, #dce8ff);
+  border-left-color: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-surface="material-you"] .topbar-routine-run.is-launched {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .slate-btn,
+:root[data-surface="material-you"] .widgets-footer-btn,
+:root[data-surface="material-you"] .grid-add-btn,
+:root[data-surface="material-you"] .games-filter-pill,
+:root[data-surface="material-you"] .topbar-pill-btn,
+:root[data-surface="material-you"] .top-ai-btn,
+:root[data-surface="material-you"] .music-bar,
+:root[data-surface="material-you"] .topbar-tools-pill,
+:root[data-surface="material-you"] .audio-mixer-mode-pills,
+:root[data-surface="material-you"] .audio-mixer-pill,
+:root[data-surface="material-you"] .qp-tabs {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .slate-btn,
+:root[data-surface="material-you"] .widgets-footer-btn,
+:root[data-surface="material-you"] .grid-add-btn {
+  background: var(--my-secondary-container, #2d3340);
+  color: var(--my-on-secondary-container, #dce2ef);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .slate-btn:hover,
+:root[data-surface="material-you"] .widgets-footer-btn:hover,
+:root[data-surface="material-you"] .widgets-add-tile:hover,
+:root[data-surface="material-you"] .dock-btn:not(.active):hover,
+:root[data-surface="material-you"] .cp-item:hover {
+  background: var(--my-surface-highest, #303645);
+}
+
+:root[data-surface="material-you"] .slate-btn-primary,
+:root[data-surface="material-you"] .routine-done-btn,
+:root[data-surface="material-you"] .routine-modal .shelf-link-submit,
+:root[data-surface="material-you"] .game-play-btn,
+:root[data-surface="material-you"] .capture-save-btn,
+:root[data-surface="material-you"] .island-toast-btn.is-primary {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+:root[data-surface="material-you"] .routine-target-item,
+:root[data-surface="material-you"] .routine-quick-chip,
+:root[data-surface="material-you"] .routine-modal .shelf-action-btn {
+  background: var(--my-secondary-container, #2d3340);
+  color: var(--my-on-secondary-container, #dce2ef);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .routine-quick-chip:hover,
+:root[data-surface="material-you"] .routine-modal .shelf-action-btn:hover {
+  background: var(--my-surface-highest, #303645);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .routine-modal .shelf-action-btn,
+:root[data-surface="material-you"] .routine-modal .shelf-link-submit,
+:root[data-surface="material-you"] .routine-done-btn {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .routine-context-sec,
+:root[data-surface="material-you"] .routine-target-list {
+  border-radius: 18px;
+}
+
+:root[data-surface="material-you"] .routine-check-row {
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .routine-check-row input[type="checkbox"] {
+  accent-color: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] .routine-select option {
+  background: var(--my-surface-high, #252933);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .slate-switch input:checked + .slate-switch-track {
+  background: var(--my-primary, #9ec5ff);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .slate-switch input:checked + .slate-switch-track::after {
+  background: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .slate-setting-desc,
+:root[data-surface="material-you"] .widgets-section-label,
+:root[data-surface="material-you"] .audio-mixer-subhead,
+:root[data-surface="material-you"] #track-artist,
+:root[data-surface="material-you"] .cp-item-sub,
+:root[data-surface="material-you"] #island-artist {
+  color: var(--my-text-muted, #a7adb9);
+}
+
+:root[data-surface="material-you"] .audio-mixer-divider {
+  background: var(--my-outline-variant, rgba(235, 238, 245, 0.1));
+}
+
+:root[data-surface="material-you"] .slate-input,
+:root[data-surface="material-you"] .slate-select,
+:root[data-surface="material-you"] .routine-select,
+:root[data-surface="material-you"] .routine-modal .shelf-link-input,
+:root[data-surface="material-you"] .todo-input,
+:root[data-surface="material-you"] .note-textarea,
+:root[data-surface="material-you"] .capture-input {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+  color: var(--my-text, #eceef4);
+}
+
+/* --- 3. Native Fluent (Pure CSS Win11 Mica / WinUI 3 — Zero DWM Hacks) - */
+:root[data-surface="native-fluent"] {
+  color-scheme: dark;
+  --surface-card: #2b2b2d;
+  --surface-elevated: #343438;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.16);
+  --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+:root[data-surface="native-fluent"][data-surface-window="main"],
+:root[data-surface="native-fluent"][data-surface-window="main"] body {
+  background: #202020;
+  color: #f3f4f6;
+}
+
+/* Subtle 5% tonal Mica wash driven by Windows accent / wallpaper seed */
+:root[data-surface="native-fluent"] .app-shell {
+  background:
+    radial-gradient(ellipse 85% 60% at 22% 0%, rgba(var(--my-primary-rgb, 108, 140, 255), 0.055) 0%, transparent 72%),
+    radial-gradient(ellipse 70% 55% at 88% 100%, rgba(var(--my-primary-rgb, 108, 140, 255), 0.04) 0%, transparent 72%),
+    #202020;
+  color: #f3f4f6;
+}
+
+:root[data-surface="native-fluent"] .top-bar {
+  background: #242426;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="native-fluent"] .widget-card,
+:root[data-surface="native-fluent"] .game-card,
+:root[data-surface="native-fluent"] .slate-modal-card,
+:root[data-surface="native-fluent"] .routine-modal,
+:root[data-surface="native-fluent"] .topbar-more-menu,
+:root[data-surface="native-fluent"] .topbar-audio-mixer,
+:root[data-surface="native-fluent"] .widgets-drawer,
+:root[data-surface="native-fluent"] .ai-drawer,
+:root[data-surface="native-fluent"] .checklist-drawer,
+:root[data-surface="native-fluent"] .update-banner-toast,
+:root[data-surface="native-fluent"] .capture-shell,
+:root[data-surface="native-fluent"] .re-popover,
+:root[data-surface="native-fluent"] .island-mixer-panel,
+:root[data-surface="native-fluent"] .island-devices-panel {
+  background: #2b2b2d;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-surface="native-fluent"] .dock-nav,
+:root[data-surface="native-fluent"] .island-capsule {
+  background: rgba(43, 43, 45, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+:root[data-surface="native-fluent"] .dock-active-pill {
+  background: rgba(var(--accent-rgb), 0.38);
+  border-color: rgba(var(--accent-rgb), 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+:root[data-surface="native-fluent"] .widgets-drawer {
+  border-radius: 0 10px 10px 0;
+  border-left: none;
+}
+
+:root[data-surface="native-fluent"] .ai-drawer {
+  border-radius: 10px 0 0 10px;
+  border-right: none;
+}
+
+:root[data-surface="native-fluent"] .widgets-add-tile,
+:root[data-surface="native-fluent"] .widgets-open-item,
+:root[data-surface="native-fluent"] .widgets-footer-btn,
+:root[data-surface="native-fluent"] .audio-mixer-row,
+:root[data-surface="native-fluent"] .slate-setting-item,
+:root[data-surface="native-fluent"] .routine-context-sec,
+:root[data-surface="native-fluent"] .routine-target-list,
+:root[data-surface="native-fluent"] .routine-target-item,
+:root[data-surface="native-fluent"] .routine-select,
+:root[data-surface="native-fluent"] .routine-modal .shelf-action-btn,
+:root[data-surface="native-fluent"] .routine-modal .shelf-link-input,
+:root[data-surface="native-fluent"] .topbar-routine-group {
+  background: #343438;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+}
+
+:root[data-surface="native-fluent"] .routine-select option {
+  background: #2b2b2d;
+  color: #f3f4f6;
+}
+
+:root[data-surface="native-fluent"] .routine-done-btn,
+:root[data-surface="native-fluent"] .routine-modal .shelf-link-submit {
+  background: #4c8bf5;
+  color: #ffffff;
+  border-radius: 6px;
+}
+
+:root[data-surface="native-fluent"] .routine-check-row input[type="checkbox"] {
+  accent-color: #4c8bf5;
+}
+
+:root[data-surface="native-fluent"] .topbar-routine-run {
+  color: #f3f4f6;
+}
+
+:root[data-surface="native-fluent"] .topbar-routine-run.is-launched {
+  background: rgba(96, 165, 250, 0.28);
+  color: #dbeafe;
+}
+
+:root[data-surface="native-fluent"] .slate-btn,
+:root[data-surface="native-fluent"] .slate-input,
+:root[data-surface="native-fluent"] .slate-select,
+:root[data-surface="native-fluent"] .grid-add-btn {
+  border-radius: 6px;
+}
+
+/* --- 4. Soft Paper (Muted Warm Parchment — Comfortable Low-Glare) ------ */
+:root[data-surface="soft-paper"] {
+  color-scheme: light;
+  --accent: #4e6e5d;
+  --accent-rgb: 78, 110, 93;
+  --accent-soft: rgba(78, 110, 93, 0.2);
+  --accent-glow: rgba(78, 110, 93, 0.24);
+  --surface-card: #dcd6c9;
+  --surface-elevated: #c6bfaf;
+  --border-subtle: rgba(38, 35, 31, 0.14);
+  --border-hover: rgba(38, 35, 31, 0.26);
+  --specular-top: none;
+  --paper-bg: #cfc8ba;
+  --paper-card: #dcd6c9;
+  --paper-elev: #c6bfaf;
+  --paper-hover: #bcb4a2;
+  --paper-ink: #26231f;
+  --paper-muted: #575148;
+  --paper-border: rgba(38, 35, 31, 0.14);
+  --paper-accent: #4e6e5d;
+  --paper-on-accent: #f3efe6;
+}
+
+:root[data-surface="soft-paper"] * {
+  scrollbar-color: rgba(38, 35, 31, 0.24) transparent;
+}
+:root[data-surface="soft-paper"] *::-webkit-scrollbar-thumb {
+  background: rgba(38, 35, 31, 0.24);
+}
+:root[data-surface="soft-paper"] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(38, 35, 31, 0.38);
+}
+
+:root[data-surface="soft-paper"][data-surface-window="main"],
+:root[data-surface="soft-paper"][data-surface-window="main"] body,
+:root[data-surface="soft-paper"] .app-shell {
+  color-scheme: light;
+  --accent: #4e6e5d;
+  --accent-rgb: 78, 110, 93;
+  --accent-soft: rgba(78, 110, 93, 0.2);
+  background: var(--paper-bg);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .top-bar {
+  background: #d5cec0;
+  border-bottom: 1px solid var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .brand,
+:root[data-surface="soft-paper"] #track-title,
+:root[data-surface="soft-paper"] .games-toolbar-title,
+:root[data-surface="soft-paper"] .game-title,
+:root[data-surface="soft-paper"] .widget-title,
+:root[data-surface="soft-paper"] .widgets-drawer-title,
+:root[data-surface="soft-paper"] .widgets-open-name,
+:root[data-surface="soft-paper"] .audio-mixer-title,
+:root[data-surface="soft-paper"] .audio-mixer-master-name,
+:root[data-surface="soft-paper"] .audio-mixer-app-pick,
+:root[data-surface="soft-paper"] .slate-modal-title,
+:root[data-surface="soft-paper"] .routine-modal-title,
+:root[data-surface="soft-paper"] .routine-field-label,
+:root[data-surface="soft-paper"] .routine-check-row,
+:root[data-surface="soft-paper"] .routine-target-name,
+:root[data-surface="soft-paper"] .slate-setting-title,
+:root[data-surface="soft-paper"] .checklist-drawer-title,
+:root[data-surface="soft-paper"] .cp-item-title,
+:root[data-surface="soft-paper"] #island-title,
+:root[data-surface="soft-paper"] .island-toast-title,
+:root[data-surface="soft-paper"] .island-mixer-title,
+:root[data-surface="soft-paper"] .island-device-name,
+:root[data-surface="soft-paper"] .island-mixer-pick,
+:root[data-surface="soft-paper"] .wlayout-card-name,
+:root[data-surface="soft-paper"] .slate-hk-label,
+:root[data-surface="soft-paper"] #system-clock {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] #track-artist,
+:root[data-surface="soft-paper"] .slate-setting-desc,
+:root[data-surface="soft-paper"] .slate-section-label,
+:root[data-surface="soft-paper"] .routine-context-title,
+:root[data-surface="soft-paper"] .routine-quick-hint,
+:root[data-surface="soft-paper"] .routine-target-empty,
+:root[data-surface="soft-paper"] .slate-empty-note,
+:root[data-surface="soft-paper"] .widgets-section-label,
+:root[data-surface="soft-paper"] .widgets-open-empty,
+:root[data-surface="soft-paper"] .widgets-open-badge,
+:root[data-surface="soft-paper"] .audio-mixer-subhead,
+:root[data-surface="soft-paper"] .audio-mixer-pct,
+:root[data-surface="soft-paper"] .audio-mixer-empty,
+:root[data-surface="soft-paper"] .games-empty-note,
+:root[data-surface="soft-paper"] .grid-empty-hint,
+:root[data-surface="soft-paper"] .cp-item-sub,
+:root[data-surface="soft-paper"] #island-artist,
+:root[data-surface="soft-paper"] .island-toast-subtitle,
+:root[data-surface="soft-paper"] .island-mixer-pct,
+:root[data-surface="soft-paper"] .note-rich-stats {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .music-bar,
+:root[data-surface="soft-paper"] .topbar-tools-pill,
+:root[data-surface="soft-paper"] .dock-nav,
+:root[data-surface="soft-paper"] .qp-tabs,
+:root[data-surface="soft-paper"] .audio-mixer-mode-pills,
+:root[data-surface="soft-paper"] .ai-provider-tabs {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] .topbar-routine-group {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] .topbar-routine-run,
+:root[data-surface="soft-paper"] .topbar-routine-cfg {
+  color: var(--paper-ink);
+  border-left-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .topbar-routine-run:hover,
+:root[data-surface="soft-paper"] .topbar-routine-cfg:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .topbar-routine-run.is-launched {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .dock-btn,
+:root[data-surface="soft-paper"] .top-icon-btn,
+:root[data-surface="soft-paper"] .topbar-pill-btn,
+:root[data-surface="soft-paper"] .topbar-sys-btn,
+:root[data-surface="soft-paper"] .top-ai-btn,
+:root[data-surface="soft-paper"] .keep-awake-btn,
+:root[data-surface="soft-paper"] .top-mic-btn,
+:root[data-surface="soft-paper"] .top-close-btn,
+:root[data-surface="soft-paper"] .audio-device-btn,
+:root[data-surface="soft-paper"] .audio-mute-btn,
+:root[data-surface="soft-paper"] .audio-mixer-toggle-btn,
+:root[data-surface="soft-paper"] .audio-mixer-mute,
+:root[data-surface="soft-paper"] .audio-mixer-pill,
+:root[data-surface="soft-paper"] .audio-mixer-hidden-toggle,
+:root[data-surface="soft-paper"] .track-controls button,
+:root[data-surface="soft-paper"] .dock-add,
+:root[data-surface="soft-paper"] .widget-ctrl-btn,
+:root[data-surface="soft-paper"] .widgets-open-rename,
+:root[data-surface="soft-paper"] .widgets-open-close,
+:root[data-surface="soft-paper"] .ai-action-btn,
+:root[data-surface="soft-paper"] .ai-provider-tab,
+:root[data-surface="soft-paper"] .slate-modal-close,
+:root[data-surface="soft-paper"] .checklist-drawer-close,
+:root[data-surface="soft-paper"] .topbar-more-item,
+:root[data-surface="soft-paper"] .qp-tab-btn,
+:root[data-surface="soft-paper"] .re-tb-btn,
+:root[data-surface="soft-paper"] .note-tool-btn,
+:root[data-surface="soft-paper"] .note-mode-btn {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .top-mic-btn:hover:not(:disabled):not(.is-muted) {
+  background: rgba(45, 138, 78, 0.16);
+  border-color: rgba(45, 138, 78, 0.42);
+  color: #1f6b3a;
+}
+
+:root[data-surface="soft-paper"] .top-mic-btn.is-muted {
+  background: rgba(185, 28, 28, 0.16);
+  border-color: rgba(185, 28, 28, 0.42);
+  color: #b91c1c;
+}
+
+:root[data-surface="soft-paper"] .top-mic-btn.is-muted:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.24);
+  border-color: rgba(185, 28, 28, 0.56);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .island-capsule {
+  border-color: rgba(38, 35, 31, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+}
+
+:root[data-surface="soft-paper"] .dock-btn:not(.active):hover,
+:root[data-surface="soft-paper"] .top-icon-btn:hover,
+:root[data-surface="soft-paper"] .topbar-pill-btn:hover,
+:root[data-surface="soft-paper"] .topbar-sys-btn:hover,
+:root[data-surface="soft-paper"] .topbar-more-item:hover,
+:root[data-surface="soft-paper"] .widget-ctrl-btn:hover,
+:root[data-surface="soft-paper"] .audio-mixer-mute:hover,
+:root[data-surface="soft-paper"] .audio-mixer-app-pick:hover,
+:root[data-surface="soft-paper"] .widgets-add-tile:hover,
+:root[data-surface="soft-paper"] .widgets-footer-btn:hover,
+:root[data-surface="soft-paper"] .re-tb-btn:hover,
+:root[data-surface="soft-paper"] .note-tool-btn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .audio-mixer-pill.is-active,
+:root[data-surface="soft-paper"] .ai-provider-tab.active,
+:root[data-surface="soft-paper"] .qp-tab-btn.is-active {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: 0 2px 6px rgba(38, 35, 31, 0.1);
+}
+
+:root[data-surface="soft-paper"] .dock-active-pill {
+  background: var(--paper-accent);
+  border-color: transparent;
+  box-shadow: 0 2px 6px rgba(38, 35, 31, 0.14);
+}
+
+:root[data-surface="soft-paper"] .dock-btn.active,
+:root[data-surface="soft-paper"] .dock-btn.active:hover {
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .widget-card,
+:root[data-surface="soft-paper"] .game-card,
+:root[data-surface="soft-paper"] .slate-modal-card,
+:root[data-surface="soft-paper"] .routine-modal,
+:root[data-surface="soft-paper"] .topbar-more-menu,
+:root[data-surface="soft-paper"] .topbar-audio-mixer,
+:root[data-surface="soft-paper"] .widgets-drawer,
+:root[data-surface="soft-paper"] .ai-drawer,
+:root[data-surface="soft-paper"] .checklist-drawer,
+:root[data-surface="soft-paper"] .update-banner-toast,
+:root[data-surface="soft-paper"] .re-popover,
+:root[data-surface="soft-paper"] .capture-shell,
+:root[data-surface="soft-paper"] .island-capsule,
+:root[data-surface="soft-paper"] .island-mixer-panel,
+:root[data-surface="soft-paper"] .island-devices-panel,
+:root[data-surface="soft-paper"] .clip-card,
+:root[data-surface="soft-paper"] .wlayout-card {
+  background: var(--paper-card);
+  color: var(--paper-ink);
+  border-color: var(--paper-border);
+  box-shadow: 0 8px 22px rgba(38, 35, 31, 0.12);
+}
+
+:root[data-surface="soft-paper"] .widget-header,
+:root[data-surface="soft-paper"] .widgets-drawer-header,
+:root[data-surface="soft-paper"] .widgets-drawer-footer,
+:root[data-surface="soft-paper"] .ai-drawer-header,
+:root[data-surface="soft-paper"] .qp-header,
+:root[data-surface="soft-paper"] .checklist-drawer-head,
+:root[data-surface="soft-paper"] .note-toolbar,
+:root[data-surface="soft-paper"] .note-rich-footer,
+:root[data-surface="soft-paper"] .note-code-head {
+  background: #d3ccbe;
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .note-shell,
+:root[data-surface="soft-paper"] .note-textarea,
+:root[data-surface="soft-paper"] .note-md-preview,
+:root[data-surface="soft-paper"] .checklist-drawer-body,
+:root[data-surface="soft-paper"] .qp-search-input,
+:root[data-surface="soft-paper"] .ai-drawer-local {
+  background: var(--paper-card);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .note-tab,
+:root[data-surface="soft-paper"] .note-code-block,
+:root[data-surface="soft-paper"] .slate-setting-item,
+:root[data-surface="soft-paper"] .routine-context-sec,
+:root[data-surface="soft-paper"] .routine-target-list,
+:root[data-surface="soft-paper"] .routine-target-item,
+:root[data-surface="soft-paper"] .routine-quick-chip,
+:root[data-surface="soft-paper"] .routine-modal .shelf-action-btn,
+:root[data-surface="soft-paper"] .slate-hk-row,
+:root[data-surface="soft-paper"] .slate-hk-recorder,
+:root[data-surface="soft-paper"] .slate-notif-sources-box,
+:root[data-surface="soft-paper"] .slate-backup-preview,
+:root[data-surface="soft-paper"] .widgets-add-tile,
+:root[data-surface="soft-paper"] .widgets-open-item,
+:root[data-surface="soft-paper"] .widgets-footer-btn,
+:root[data-surface="soft-paper"] .audio-mixer-row,
+:root[data-surface="soft-paper"] .audio-mixer-hidden-row,
+:root[data-surface="soft-paper"] .audio-mixer-unhide-btn,
+:root[data-surface="soft-paper"] .island-mixer-row,
+:root[data-surface="soft-paper"] .island-device-row,
+:root[data-surface="soft-paper"] .games-filter-pill,
+:root[data-surface="soft-paper"] .grid-add-btn,
+:root[data-surface="soft-paper"] .slate-btn,
+:root[data-surface="soft-paper"] .cp-kbd,
+:root[data-surface="soft-paper"] .island-toast-btn {
+  background: var(--paper-elev);
+  color: var(--paper-ink);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .audio-mixer-row.is-master,
+:root[data-surface="soft-paper"] .audio-mixer-row.is-target,
+:root[data-surface="soft-paper"] .widgets-open-item.is-focused {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: rgba(78, 110, 93, 0.34);
+}
+
+:root[data-surface="soft-paper"] .note-tab.active,
+:root[data-surface="soft-paper"] .games-filter-pill.active,
+:root[data-surface="soft-paper"] .slate-btn:hover,
+:root[data-surface="soft-paper"] .grid-add-btn:hover,
+:root[data-surface="soft-paper"] .cp-item.is-selected,
+:root[data-surface="soft-paper"] .cp-item:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-input,
+:root[data-surface="soft-paper"] .slate-select,
+:root[data-surface="soft-paper"] .routine-select,
+:root[data-surface="soft-paper"] .routine-modal .shelf-link-input,
+:root[data-surface="soft-paper"] .todo-input,
+:root[data-surface="soft-paper"] .note-search-input,
+:root[data-surface="soft-paper"] .dock-new-space-input,
+:root[data-surface="soft-paper"] .re-link-input,
+:root[data-surface="soft-paper"] .capture-input,
+:root[data-surface="soft-paper"] .capture-space-select,
+:root[data-surface="soft-paper"] .clip-search-input,
+:root[data-surface="soft-paper"] .ai-local-input {
+  background: var(--paper-elev);
+  color: var(--paper-ink);
+  border-color: rgba(38, 35, 31, 0.2);
+}
+
+:root[data-surface="soft-paper"] .slate-btn-primary,
+:root[data-surface="soft-paper"] .routine-done-btn,
+:root[data-surface="soft-paper"] .routine-modal .shelf-link-submit,
+:root[data-surface="soft-paper"] .game-play-btn,
+:root[data-surface="soft-paper"] .capture-save-btn,
+:root[data-surface="soft-paper"] .island-toast-btn.is-primary {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .routine-select option {
+  background: var(--paper-card);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .routine-check-row input[type="checkbox"] {
+  accent-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .routine-quick-chip:hover,
+:root[data-surface="soft-paper"] .routine-modal .shelf-action-btn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+  border-color: rgba(38, 35, 31, 0.24);
+}
+
+:root[data-surface="soft-paper"] .routine-chip {
+  background: rgba(168, 62, 52, 0.14);
+  border-color: rgba(168, 62, 52, 0.34);
+  color: #6f221b;
+}
+
+:root[data-surface="soft-paper"] .routine-modal-backdrop {
+  background: rgba(38, 35, 31, 0.36);
+}
+
+:root[data-surface="soft-paper"] .slate-switch-track {
+  background: rgba(38, 35, 31, 0.18);
+  border-color: rgba(38, 35, 31, 0.16);
+}
+
+:root[data-surface="soft-paper"] .slate-switch-track::after {
+  background: #eae4d8;
+}
+
+:root[data-surface="soft-paper"] .slate-switch input:checked + .slate-switch-track {
+  background: var(--paper-accent);
+  border-color: transparent;
+}
+
+:root[data-surface="soft-paper"] .slate-switch input:checked + .slate-switch-track::after {
+  background: #f3efe6;
+}
+
+:root[data-surface="soft-paper"] .audio-mixer-divider {
+  background: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .slate-modal-overlay {
+  background: rgba(38, 35, 31, 0.36);
+}
+
+:root[data-surface="soft-paper"] .grid-empty-hint {
+  border-color: rgba(38, 35, 31, 0.22);
+}
+
+:root[data-surface="soft-paper"] .island-toast-badge {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-muted);
+}
+
+/* --- 5. Settings UI: 2x2 Surface Engine Preview Grid & Scope Switch ---- */
+.surface-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.surface-scope-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.surface-scope-switch[hidden] {
+  display: none !important;
+}
+
+.surface-scope-btn {
+  padding: 3px 9px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, opacity 120ms ease, color 120ms ease;
+}
+
+.surface-scope-btn:hover {
+  opacity: 0.95;
+}
+
+.surface-scope-btn.is-active {
+  opacity: 1;
+  background: var(--accent, #6366f1);
+  color: #ffffff;
+}
+
+:root[data-surface="material-you"] .surface-scope-switch {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .surface-scope-btn.is-active {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="soft-paper"] .surface-scope-switch {
+  background: #c6bfaf;
+  border-color: rgba(38, 35, 31, 0.14);
+}
+
+:root[data-surface="soft-paper"] .surface-scope-btn.is-active {
+  background: #4e6e5d;
+  color: #f3efe6;
+}
+
+.surface-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.surface-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
+}
+
+:root[data-surface="soft-paper"] .surface-card {
+  border-color: rgba(38, 35, 31, 0.14);
+  background: rgba(38, 35, 31, 0.04);
+}
+
+.surface-card:hover {
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.5);
+  transform: translateY(-1px);
+}
+
+.surface-card.is-active {
+  border-color: var(--accent, #6366f1);
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.14);
+  box-shadow: 0 0 0 1px var(--accent, #6366f1);
+}
+
+.surface-preview {
+  position: relative;
+  height: 52px;
+  border-radius: 7px;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 10px 1fr;
+  gap: 4px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.surface-preview-bar {
+  grid-column: 1 / -1;
+  border-radius: 3px;
+}
+
+.surface-preview-tile {
+  border-radius: 4px;
+}
+
+.surface-preview.is-slate-noir {
+  background: #060608;
+}
+.surface-preview.is-slate-noir .surface-preview-bar,
+.surface-preview.is-slate-noir .surface-preview-tile {
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.surface-preview.is-material-you {
+  background: var(--my-bg, #101319);
+  border-color: transparent;
+}
+.surface-preview.is-material-you .surface-preview-bar {
+  background: var(--my-surface-high, #252933);
+  border-radius: 999px;
+}
+.surface-preview.is-material-you .surface-preview-tile {
+  background: var(--my-surface, #1d2028);
+  border-radius: 8px;
+}
+.surface-preview.is-material-you .surface-preview-tile:last-child {
+  background: var(--my-primary-container, #2d4368);
+}
+
+.surface-preview.is-native-fluent {
+  background: linear-gradient(160deg, #27272b 0%, #202020 100%);
+}
+.surface-preview.is-native-fluent .surface-preview-bar,
+.surface-preview.is-native-fluent .surface-preview-tile {
+  background: #343438;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.surface-preview.is-soft-paper {
+  background: #cfc8ba;
+  border-color: rgba(38, 35, 31, 0.16);
+}
+.surface-preview.is-soft-paper .surface-preview-bar {
+  background: #c6bfaf;
+  border: 1px solid rgba(38, 35, 31, 0.14);
+}
+.surface-preview.is-soft-paper .surface-preview-tile {
+  background: #dcd6c9;
+  border: 1px solid rgba(38, 35, 31, 0.14);
+}
+
+.surface-card-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.surface-card-desc {
+  font-size: 10px;
+  opacity: 0.72;
+  line-height: 1.25;
+}
+
+.surface-my-bar {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="soft-paper"] .surface-my-bar {
+  background: #c6bfaf;
+  border-color: rgba(38, 35, 31, 0.14);
+}
+
+.surface-my-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.surface-my-info {
+  font-size: 11.5px;
+  margin-right: auto;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.surface-my-source {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.surface-my-color-input {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}

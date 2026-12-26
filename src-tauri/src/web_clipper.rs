@@ -669,29 +669,7 @@ const PICKER_INIT_SCRIPT: &str = r#"
 "#;
 
 pub fn normalize_picker_url(raw: &str) -> Result<tauri::Url, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Введите URL сайта".to_string());
-    }
-
-    let with_scheme = if trimmed.len() >= 7
-        && (trimmed[..7].eq_ignore_ascii_case("http://")
-            || (trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://")))
-    {
-        trimmed.to_string()
-    } else {
-        format!("https://{trimmed}")
-    };
-
-    let parsed = with_scheme
-        .parse::<tauri::Url>()
-        .map_err(|e| format!("Некорректный URL: {e}"))?;
-
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return Err("Поддерживаются только http:// и https:// адреса".to_string());
-    }
-
-    Ok(parsed)
+    crate::web_panels::normalize_panel_url(raw)
 }
 
 #[tauri::command(async)]
@@ -723,8 +701,15 @@ pub fn open_clipper_picker(
     let app_nav = app.clone();
     let widget_id_nav = widget_id;
 
+    let lang = crate::settings::app_effective_language(&app);
+    let picker_title = match lang.as_str() {
+        "en" => "Slate — Pick block",
+        "uk" => "Slate — Вибір блоку",
+        _ => "Slate — Выбор фрагмента",
+    };
+
     let mut picker_builder = tauri::WebviewWindowBuilder::new(&app, PICKER_LABEL, tauri::WebviewUrl::External(parsed_url))
-        .title("Slate — Выбор фрагмента")
+        .title(picker_title)
         .inner_size(1150.0, 780.0)
         .center()
         .background_color(tauri::window::Color(18, 20, 28, 255))
@@ -784,10 +769,13 @@ pub fn open_clipper_picker(
             let app_close = app_nav.clone();
             tauri::async_runtime::spawn(async move {
                 if let Some(win) = app_close.get_webview_window(PICKER_LABEL) {
+                    let _ = win.hide();
                     let _ = win.destroy();
                 } else if let Some(win) = app_close.get_window(PICKER_LABEL) {
+                    let _ = win.hide();
                     let _ = win.destroy();
                 }
+                crate::web_panels::invalidate_main_window(&app_close);
             });
 
             false

@@ -27,6 +27,7 @@ impl Default for AppTrayState {
 
 pub fn hide_main_window_to_tray(app: &tauri::AppHandle) {
     crate::media_audio::set_main_visible_flag(false);
+    crate::web_panels::hide_all_panels_sync(app);
     let _ = app.emit("slate://main-sleep", ());
     if let Some(main_win) = app.get_window("main") {
         let _ = main_win.hide();

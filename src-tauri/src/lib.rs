@@ -299,6 +299,7 @@ pub fn run() {
             web_panels::reload_web_panel,
             web_panels::remove_web_panel,
             web_panels::set_web_panel_dark_mode,
+            web_panels::set_web_panel_theme,
             web_panels::set_web_panel_zoom,
             web_panels::set_web_panel_locked,
             web_panels::close_web_panels_except,

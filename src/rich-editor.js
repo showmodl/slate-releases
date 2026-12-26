@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { createChromeIconSvg } from './ui-icons.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MEDIA_ID_RE = /^[a-zA-Z0-9_-]{1,74}\.(webp|png|jpg|jpeg)$/i;
@@ -733,11 +734,11 @@ export function createRichEditor(container, options = {}) {
   const bubbleEditBtn = document.createElement('button');
   bubbleEditBtn.type = 'button';
   bubbleEditBtn.className = 're-link-bubble-btn';
-  bubbleEditBtn.textContent = '✎';
+  bubbleEditBtn.replaceChildren(createChromeIconSvg('rename', 12));
   const bubbleDelBtn = document.createElement('button');
   bubbleDelBtn.type = 'button';
   bubbleDelBtn.className = 're-link-bubble-btn is-danger';
-  bubbleDelBtn.textContent = '×';
+  bubbleDelBtn.replaceChildren(createChromeIconSvg('close', 12));
   linkBubble.append(bubbleUrl, bubbleEditBtn, bubbleDelBtn);
 
   const statusEl = document.createElement('div');

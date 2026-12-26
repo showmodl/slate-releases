@@ -8,6 +8,7 @@ mod island;
 mod keep_awake;
 mod launcher;
 mod media_audio;
+mod media_tools;
 mod mic_mute;
 mod note_media;
 mod notifications;
@@ -190,6 +191,7 @@ pub fn run() {
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
                 *guard = initial_settings.clone();
             }
+            surface::apply_initial_surface(app.handle(), &initial_settings);
             app.state::<system_app::AppTrayState>()
                 .minimize_to_tray
                 .store(initial_settings.close_to_tray, Ordering::SeqCst);
@@ -229,7 +231,6 @@ pub fn run() {
                 settings::schedule_borderless_settle(app.handle().clone());
                 let _ = app.emit("slate://main-wake", ());
             }
-            surface::apply_initial_surface(app.handle(), &initial_settings);
             media_audio::start_audio_poller();
             Ok(())
         })
@@ -445,6 +446,17 @@ pub fn run() {
             drop_studio::drop_pick_files,
             drop_studio::drop_pick_save_dir,
             drop_studio::drop_open_save_dir,
+            media_tools::media_default_dirs,
+            media_tools::media_pick_images,
+            media_tools::media_pick_pdfs,
+            media_tools::media_pick_output_dir,
+            media_tools::media_open_folder,
+            media_tools::img_inspect_files,
+            media_tools::img_convert_batch,
+            media_tools::pdf_inspect_files,
+            media_tools::pdf_images_to_pdf,
+            media_tools::pdf_merge,
+            media_tools::pdf_extract_pages,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update

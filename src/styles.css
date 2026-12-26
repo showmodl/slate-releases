@@ -1379,8 +1379,8 @@ body, html {
 }
 
 #btn-add-custom-game {
-  padding: 7px 14px;
-  border-radius: 10px;
+  padding: 7px 15px;
+  border-radius: 999px;
   border: 1px solid rgba(var(--accent-rgb), 0.52);
   background: rgba(var(--accent-rgb), 0.22);
   box-shadow: var(--specular-top);
@@ -1542,7 +1542,7 @@ body, html {
 .game-card-action-btn {
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(12, 13, 18, 0.84);
   backdrop-filter: blur(8px);
@@ -1639,19 +1639,19 @@ body, html {
 
 .game-play-btn {
   width: 100%;
-  padding: 7px;
-  border-radius: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
   border: none;
-  background: rgba(99, 102, 241, 0.2);
-  color: #a5b4fc;
+  background: rgba(var(--accent-rgb), 0.22);
+  color: #f3f4f6;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background 0.14s ease, color 0.14s ease, filter 0.14s ease;
 }
 
 .game-card:hover .game-play-btn {
-  background: #6366f1;
+  background: var(--accent, #6366f1);
   color: #ffffff;
 }
 body.slate-dragging,
@@ -1759,9 +1759,9 @@ body.slate-resizing * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
   color: #9ca3af;
   cursor: pointer;
   font-size: 13px;

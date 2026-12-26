@@ -1,4 +1,5 @@
 import { getLang, t, onLanguageChange, getAllTranslations } from './i18n.js';
+import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 
 const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
 
@@ -490,14 +491,14 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
  * ========================================================================== */
 
 function getShelfIcon(item) {
-  if (item.kind === 'url' || item.kind === 'link' || isHttpUrl(item.path)) return '🌐';
-  if (item.kind === 'folder' || item.isDir) return '📁';
+  if (item.kind === 'url' || item.kind === 'link' || isHttpUrl(item.path)) return 'globe';
+  if (item.kind === 'folder' || item.isDir) return 'folder';
   const ext = String(item.ext || '').toLowerCase();
-  if (item.kind === 'app' || EXE_EXTS.has(ext)) return '⚙';
-  if (DOC_EXTS.has(ext)) return '📄';
-  if (CODE_EXTS.has(ext)) return '💻';
-  if (IMG_EXTS.has(ext)) return '🖼';
-  return '📎';
+  if (item.kind === 'app' || EXE_EXTS.has(ext)) return 'app';
+  if (DOC_EXTS.has(ext)) return 'file';
+  if (CODE_EXTS.has(ext)) return 'code';
+  if (IMG_EXTS.has(ext)) return 'image';
+  return 'paperclip';
 }
 
 function normalizeLinkOrPathInput(raw) {
@@ -669,19 +670,25 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   pickFileBtn.type = 'button';
   pickFileBtn.className = 'shelf-action-btn';
   pickFileBtn.title = t('shelf.addFileTitle');
-  pickFileBtn.textContent = t('shelf.addFile');
+  const pickFileLbl = document.createElement('span');
+  pickFileLbl.textContent = t('shelf.addFile').replace(/^\+\s*/, '');
+  pickFileBtn.append(createChromeIconSvg('file', 12), pickFileLbl);
 
   const pickFolderBtn = document.createElement('button');
   pickFolderBtn.type = 'button';
   pickFolderBtn.className = 'shelf-action-btn';
   pickFolderBtn.title = t('shelf.addFolderTitle');
-  pickFolderBtn.textContent = t('shelf.addFolder');
+  const pickFolderLbl = document.createElement('span');
+  pickFolderLbl.textContent = t('shelf.addFolder').replace(/^\+\s*/, '');
+  pickFolderBtn.append(createChromeIconSvg('folder', 12), pickFolderLbl);
 
   const toggleLinkBtn = document.createElement('button');
   toggleLinkBtn.type = 'button';
   toggleLinkBtn.className = 'shelf-action-btn';
   toggleLinkBtn.title = t('shelf.addLinkTitle');
-  toggleLinkBtn.textContent = t('shelf.addLink');
+  const toggleLinkLbl = document.createElement('span');
+  toggleLinkLbl.textContent = t('shelf.addLink').replace(/^\+\s*/, '');
+  toggleLinkBtn.append(createChromeIconSvg('link', 12), toggleLinkLbl);
 
   toolbarEl.append(pickFileBtn, pickFolderBtn, toggleLinkBtn);
 
@@ -725,8 +732,14 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
   listEl.className = 'shelf-list';
 
   const emptyEl = document.createElement('div');
-  emptyEl.className = 'shelf-empty-hint';
-  emptyEl.textContent = t('shelf.emptyAll');
+  emptyEl.className = 'slate-empty-state shelf-empty-hint';
+  const emptyIcon = document.createElement('div');
+  emptyIcon.className = 'slate-empty-icon';
+  emptyIcon.replaceChildren(createWidgetIconSvg('shelf', 18));
+  const emptyText = document.createElement('div');
+  emptyText.className = 'slate-empty-text';
+  emptyText.textContent = t('shelf.emptyAll');
+  emptyEl.append(emptyIcon, emptyText);
 
   dropzoneEl.append(listEl, emptyEl);
   bodyEl.append(toolbarEl, linkForm, tabsBarEl, dropzoneEl);
@@ -1092,7 +1105,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'shelf-tab-edit';
-        editBtn.textContent = '✎';
+        editBtn.replaceChildren(createChromeIconSvg('rename', 10));
         editBtn.title = t('shelf.renameCatTitle');
         editBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1104,7 +1117,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'shelf-tab-close';
-      closeBtn.textContent = '×';
+      closeBtn.replaceChildren(createChromeIconSvg('close', 10));
       closeBtn.title = t('shelf.deleteCatTitle');
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1214,7 +1227,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     listEl.style.display = isEmpty ? 'none' : 'flex';
     emptyEl.hidden = !isEmpty;
     emptyEl.style.display = isEmpty ? 'flex' : 'none';
-    emptyEl.textContent =
+    emptyText.textContent =
       activeCat === 'all' ? t('shelf.emptyAll') : t('shelf.emptyCategory');
 
     if (isEmpty) return;
@@ -1235,7 +1248,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
         img.src = item.icon;
         iconWrap.appendChild(img);
       } else {
-        iconWrap.textContent = getShelfIcon(item);
+        iconWrap.replaceChildren(createChromeIconSvg(getShelfIcon(item), 15));
         hydrateMissingItemIcon(item, iconWrap);
       }
 
@@ -1250,7 +1263,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       newWinBtn.type = 'button';
       newWinBtn.className = 'shelf-item-btn is-new';
       newWinBtn.title = t('shelf.openNewWindowTitle');
-      newWinBtn.textContent = '+';
+      newWinBtn.replaceChildren(createChromeIconSvg('plus', 11));
       newWinBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1262,7 +1275,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       editBtn.type = 'button';
       editBtn.className = 'shelf-item-btn is-edit';
       editBtn.title = t('shelf.renameOrCatTitle');
-      editBtn.textContent = '✎';
+      editBtn.replaceChildren(createChromeIconSvg('rename', 11));
       editBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1274,7 +1287,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       delBtn.type = 'button';
       delBtn.className = 'shelf-item-btn is-del';
       delBtn.title = t('shelf.removeFromShelfTitle');
-      delBtn.textContent = '×';
+      delBtn.replaceChildren(createChromeIconSvg('close', 11));
       delBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -1471,11 +1484,11 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
   const refreshLang = () => {
     pickFileBtn.title = t('shelf.addFileTitle');
-    pickFileBtn.textContent = t('shelf.addFile');
+    pickFileLbl.textContent = t('shelf.addFile').replace(/^\+\s*/, '');
     pickFolderBtn.title = t('shelf.addFolderTitle');
-    pickFolderBtn.textContent = t('shelf.addFolder');
+    pickFolderLbl.textContent = t('shelf.addFolder').replace(/^\+\s*/, '');
     toggleLinkBtn.title = t('shelf.addLinkTitle');
-    toggleLinkBtn.textContent = t('shelf.addLink');
+    toggleLinkLbl.textContent = t('shelf.addLink').replace(/^\+\s*/, '');
     titleInput.placeholder = t('shelf.nameOptionalPlaceholder');
     targetInput.placeholder = t('shelf.targetPlaceholder');
     submitBtn.textContent = t('common.ok');
@@ -1994,13 +2007,19 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
 
   let inFlight = false;
   let lastStats = null;
+  const setFillLoad = (fillEl, pct) => {
+    fillEl.style.width = `${pct}%`;
+    fillEl.classList.toggle('is-load-warm', pct >= 75 && pct < 90);
+    fillEl.classList.toggle('is-load-hot', pct >= 90);
+  };
+
   const renderStats = (stats) => {
     if (!stats || typeof stats !== 'object' || !bodyEl.isConnected) return;
     lastStats = stats;
 
     const cpuPct = Math.round(clamp(Number(stats.cpuUsage) || 0, 0, 100));
     cpu.val.textContent = `${cpuPct}%`;
-    cpu.fill.style.width = `${cpuPct}%`;
+    setFillLoad(cpu.fill, cpuPct);
     setTempBadge(cpu.temp, stats.cpuTemp);
 
     const ramUsed = Number(stats.ramUsedGb) || 0;
@@ -2011,7 +2030,7 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
       total: ramTotal.toFixed(1),
       percent: ramPct
     });
-    ram.fill.style.width = `${ramPct}%`;
+    setFillLoad(ram.fill, ramPct);
 
     const hasGpu = Boolean(stats.gpuName) || typeof stats.gpuUsage === 'number';
     gpuSection.hidden = !hasGpu;
@@ -2023,10 +2042,10 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
       if (typeof stats.gpuUsage === 'number') {
         const gPct = Math.round(clamp(stats.gpuUsage, 0, 100));
         gpu.val.textContent = `${gPct}%`;
-        gpu.fill.style.width = `${gPct}%`;
+        setFillLoad(gpu.fill, gPct);
       } else {
         gpu.val.textContent = '—';
-        gpu.fill.style.width = '0%';
+        setFillLoad(gpu.fill, 0);
       }
       setTempBadge(gpu.temp, stats.gpuTemp);
 
@@ -2038,7 +2057,7 @@ export function renderMonitorBody(bodyEl, widget, _state, helpers) {
           used: stats.vramUsedGb.toFixed(1),
           total: stats.vramTotalGb.toFixed(1)
         });
-        vram.fill.style.width = `${vPct}%`;
+        setFillLoad(vram.fill, vPct);
       }
     }
   };
@@ -2163,13 +2182,15 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
 
   const addToggleBtn = document.createElement('button');
   addToggleBtn.type = 'button';
-  addToggleBtn.className = 'shelf-action-btn deadlines-add-btn';
+  addToggleBtn.className = 'shelf-action-btn deadlines-add-btn is-primary';
   addToggleBtn.textContent = t('deadlines.addBtn');
 
   const notifBtn = document.createElement('button');
   notifBtn.type = 'button';
   notifBtn.className = 'shelf-action-btn deadlines-notif-btn';
-  notifBtn.textContent = t('deadlines.notificationsBtn');
+  const notifBtnLbl = document.createElement('span');
+  notifBtnLbl.textContent = t('deadlines.notificationsBtn');
+  notifBtn.append(createChromeIconSvg('bell', 13), notifBtnLbl);
   notifBtn.title = t('deadlines.notificationsTitle');
 
   toolbar.append(addToggleBtn, notifBtn);
@@ -2320,11 +2341,12 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   const spoilerBtn = document.createElement('button');
   spoilerBtn.type = 'button';
   spoilerBtn.className = 'deadlines-spoiler-btn';
+  const spoilerIcon = createChromeIconSvg('bell', 12);
   const spoilerLabel = document.createElement('span');
   spoilerLabel.className = 'deadlines-spoiler-label';
   const spoilerCaret = document.createElement('span');
   spoilerCaret.className = 'deadlines-spoiler-caret';
-  spoilerBtn.append(spoilerLabel, spoilerCaret);
+  spoilerBtn.append(spoilerIcon, spoilerLabel, spoilerCaret);
 
   const customBox = document.createElement('div');
   customBox.className = 'deadlines-custom-box';
@@ -2560,8 +2582,14 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
     if (sorted.length === 0) {
       stopTick();
       const empty = document.createElement('div');
-      empty.className = 'shelf-empty';
-      empty.textContent = t('deadlines.emptyList');
+      empty.className = 'slate-empty-state deadlines-empty';
+      const emptyIcon = document.createElement('div');
+      emptyIcon.className = 'slate-empty-icon';
+      emptyIcon.replaceChildren(createWidgetIconSvg('deadlines', 18));
+      const emptyText = document.createElement('div');
+      emptyText.className = 'slate-empty-text';
+      emptyText.textContent = t('deadlines.emptyList');
+      empty.append(emptyIcon, emptyText);
       listEl.appendChild(empty);
       return;
     }
@@ -2621,8 +2649,8 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       const hasNotif = eff.remindBeforeMinutes > 0 || eff.notifyOnExpire;
       const bellBtn = document.createElement('button');
       bellBtn.type = 'button';
-      bellBtn.className = 'shelf-row-btn';
-      bellBtn.textContent = hasNotif ? '🔔' : '🔕';
+      bellBtn.className = `shelf-row-btn${hasNotif ? ' is-bell-on' : ''}`;
+      bellBtn.replaceChildren(createChromeIconSvg(hasNotif ? 'bell' : 'bell-off', 12));
       bellBtn.title = hasNotif ? t('deadlines.notifOnTitle') : t('deadlines.notifOffTitle');
       bellBtn.addEventListener('click', () => {
         const curDefaults = loadDeadlineNotifyDefaults(widget.data);
@@ -2658,14 +2686,14 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'shelf-row-btn';
-      editBtn.textContent = '✎';
+      editBtn.replaceChildren(createChromeIconSvg('rename', 12));
       editBtn.title = t('deadlines.editTitle');
       editBtn.addEventListener('click', () => openFormFor(item));
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'shelf-row-btn shelf-row-del';
-      delBtn.textContent = '✕';
+      delBtn.replaceChildren(createChromeIconSvg('close', 12));
       delBtn.title = t('deadlines.deleteTitle');
       delBtn.addEventListener('click', () => {
         widget.data.items = widget.data.items.filter((x) => x.id !== item.id);
@@ -2784,7 +2812,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
   };
   const refreshLang = () => {
     addToggleBtn.textContent = t('deadlines.addBtn');
-    notifBtn.textContent = t('deadlines.notificationsBtn');
+    notifBtnLbl.textContent = t('deadlines.notificationsBtn');
     notifBtn.title = t('deadlines.notificationsTitle');
     masterSpan.textContent = t('deadlines.notifyMasterLabel');
     defBeforeLbl.textContent = t('deadlines.remindBeforeLabel');

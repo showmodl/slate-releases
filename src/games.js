@@ -1,6 +1,7 @@
 const { invoke } = window.__TAURI__.core;
 
 import { t, applyTranslations, onLanguageChange } from './i18n.js';
+import { createChromeIconSvg } from './ui-icons.js';
 
 const CUSTOM_GAMES_KEY = 'slate_custom_games';
 let gamesInitialized = false;
@@ -176,8 +177,8 @@ function initGames() {
     const customActions = game.isCustom
       ? `
         <div class="game-card-actions">
-          <button type="button" class="game-card-action-btn" data-action="edit" title="${escapeHtml(t('games.editGameTitle'))}">✎</button>
-          <button type="button" class="game-card-action-btn is-del" data-action="delete" title="${escapeHtml(t('games.deleteGameTitle'))}">×</button>
+          <button type="button" class="game-card-action-btn" data-action="edit" title="${escapeHtml(t('games.editGameTitle'))}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+          <button type="button" class="game-card-action-btn is-del" data-action="delete" title="${escapeHtml(t('games.deleteGameTitle'))}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
       `
       : '';
@@ -282,7 +283,7 @@ function initGames() {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'slate-modal-close';
-    closeBtn.textContent = '✕';
+    closeBtn.replaceChildren(createChromeIconSvg('close', 14));
     head.append(h2, closeBtn);
 
     const body = document.createElement('div');

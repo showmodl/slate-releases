@@ -1388,7 +1388,9 @@
   .ptimer-mode-tabs,
   .games-filter-bar,
   .note-mode-switch,
-  .web-seg-group
+  .web-seg-group,
+  .shelf-toolbar,
+  .deadlines-toolbar
 ) {
   border-radius: 999px;
 }
@@ -1410,9 +1412,19 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ) {
   border-radius: 999px;
+}
+
+:root[data-surface] :is(
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
+) {
+  background: transparent;
+  border-color: transparent;
 }
 
 /* Slate Noir */
@@ -1430,7 +1442,9 @@
   .ptimer-mode-tabs,
   .games-filter-bar,
   .note-mode-switch,
-  .web-seg-group
+  .web-seg-group,
+  .shelf-toolbar,
+  .deadlines-toolbar
 ) {
   background: #13131a;
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -1452,7 +1466,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ) {
   color: #9ca3af;
 }
@@ -1473,7 +1489,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):not(.is-active):not(.active):hover {
   background: rgba(255, 255, 255, 0.07);
   color: #f4f4f5;
@@ -1495,7 +1513,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):is(.is-active, .active),
 :root[data-surface="slate-noir"] .island-mixer-auto-btn.is-active {
   background: rgba(var(--accent-rgb, 99, 102, 241), 0.34);
@@ -1519,7 +1539,9 @@
   .ptimer-mode-tabs,
   .games-filter-bar,
   .note-mode-switch,
-  .web-seg-group
+  .web-seg-group,
+  .shelf-toolbar,
+  .deadlines-toolbar
 ) {
   background: var(--my-surface-high, #252b37);
   border: 1px solid var(--my-outline-variant, rgba(255, 255, 255, 0.1));
@@ -1541,7 +1563,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ) {
   color: var(--my-on-surface-variant, #c2c7d4);
 }
@@ -1562,7 +1586,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):not(.is-active):not(.active):hover {
   background: var(--my-surface-highest, #303645);
   color: var(--my-on-surface, #e6e9f2);
@@ -1584,7 +1610,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):is(.is-active, .active),
 :root[data-surface="material-you"] .island-mixer-auto-btn.is-active {
   background: var(--my-primary-container, #2d4368);
@@ -1609,7 +1637,9 @@
   .ptimer-mode-tabs,
   .games-filter-bar,
   .note-mode-switch,
-  .web-seg-group
+  .web-seg-group,
+  .shelf-toolbar,
+  .deadlines-toolbar
 ) {
   background: #222225;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1631,7 +1661,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ) {
   color: rgba(243, 244, 246, 0.68);
 }
@@ -1652,7 +1684,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):not(.is-active):not(.active):hover {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
@@ -1674,7 +1708,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):is(.is-active, .active),
 :root[data-surface="native-fluent"] .island-mixer-auto-btn.is-active {
   background: rgba(var(--accent-rgb, 99, 102, 241), 0.38);
@@ -1698,7 +1734,9 @@
   .ptimer-mode-tabs,
   .games-filter-bar,
   .note-mode-switch,
-  .web-seg-group
+  .web-seg-group,
+  .shelf-toolbar,
+  .deadlines-toolbar
 ) {
   background: var(--paper-elev);
   border: 1px solid var(--paper-border);
@@ -1720,7 +1758,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ) {
   color: var(--paper-muted);
 }
@@ -1741,7 +1781,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):not(.is-active):not(.active):hover {
   background: var(--paper-hover);
   color: var(--paper-ink);
@@ -1763,7 +1805,9 @@
   .note-mode-btn,
   .web-seg-btn,
   .shelf-tab,
-  .slate-tour-ver-pill
+  .slate-tour-ver-pill,
+  .shelf-toolbar > .shelf-action-btn,
+  .deadlines-toolbar > .deadlines-notif-btn
 ):is(.is-active, .active),
 :root[data-surface="soft-paper"] .island-mixer-auto-btn.is-active {
   background: var(--paper-accent);
@@ -2042,4 +2086,481 @@
   background: var(--paper-card);
   border-color: var(--paper-accent);
   color: var(--paper-ink);
+}
+
+/* --- 9. Pass B — Unified Windows & Modals across All 4 Shells ---------- */
+/* Slate Noir */
+:root[data-surface="slate-noir"] :is(
+  .mon-row,
+  .shelf-item,
+  .todo-item,
+  .deadlines-form,
+  .deadlines-settings-panel,
+  .re-toolbar
+) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] :is(.re-surface-wrap, .deadlines-dt-input, .deadlines-select, .todo-input) {
+  background: #0a0a0e;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+/* Material You (tonal separation, no harsh 1px borders) */
+:root[data-surface="material-you"] :is(
+  .mon-row,
+  .shelf-item,
+  .todo-item,
+  .deadlines-form,
+  .deadlines-settings-panel,
+  .re-toolbar,
+  .re-surface-wrap,
+  .wlayout-card
+) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] :is(.deadline-item, .deadlines-dt-input, .deadlines-select, .todo-input) {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] :is(.deadline-item.is-warn) {
+  background: rgba(245, 158, 11, 0.16);
+}
+
+:root[data-surface="material-you"] :is(.deadline-item.is-critical) {
+  background: rgba(239, 68, 68, 0.18);
+}
+
+:root[data-surface="material-you"] :is(.deadlines-add-btn.is-primary, .todo-add-btn) {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .deadlines-toolbar > .deadlines-add-btn.is-primary:hover {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+  filter: brightness(1.06);
+}
+
+:root[data-surface="material-you"] :is(.mon-fill, .todo-progress-fill):not(.is-load-warm):not(.is-load-hot) {
+  background: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] :is(
+  .shelf-edit-popover .shelf-action-btn,
+  .deadlines-form .shelf-action-btn,
+  .deadlines-settings-panel .shelf-action-btn
+) {
+  background: var(--my-secondary-container, #2d3340);
+  border-color: transparent;
+  color: var(--my-on-secondary-container, #dce2ef);
+}
+
+:root[data-surface="material-you"] :is(
+  .shelf-edit-popover .shelf-action-btn,
+  .deadlines-form .shelf-action-btn,
+  .deadlines-settings-panel .shelf-action-btn
+):hover {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+/* Native Fluent */
+:root[data-surface="native-fluent"] :is(
+  .mon-row,
+  .shelf-item,
+  .todo-item,
+  .deadlines-form,
+  .deadlines-settings-panel,
+  .re-toolbar
+) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+
+:root[data-surface="native-fluent"] :is(.re-surface-wrap, .deadlines-dt-input, .deadlines-select, .todo-input) {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Soft Paper (warm parchment contrast across all 6 windows & modals) */
+:root[data-surface="soft-paper"] :is(
+  .mon-row,
+  .shelf-item,
+  .todo-item,
+  .deadlines-form,
+  .deadlines-settings-panel,
+  .re-toolbar,
+  .shelf-link-form,
+  .shelf-context-menu,
+  .shelf-edit-popover
+) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(
+  .re-surface-wrap,
+  .deadlines-dt-input,
+  .deadlines-select,
+  .todo-input,
+  .shelf-link-input,
+  .shelf-edit-select
+) {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  color-scheme: light;
+}
+
+:root[data-surface="soft-paper"] :is(
+  .mon-val,
+  .shelf-item-name,
+  .todo-text,
+  .deadline-title,
+  .deadlines-check-label,
+  .re-content,
+  .re-content h1,
+  .re-content h2,
+  .re-content h3,
+  .re-content pre code
+) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(
+  .mon-label,
+  .deadline-meta,
+  .deadlines-field-label,
+  .todo-progress-count,
+  .todo-badge,
+  .todo-chev,
+  .shelf-row-btn,
+  .shelf-item-btn,
+  .todo-del-btn
+) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.mon-bar, .todo-progress-track) {
+  background: rgba(38, 35, 31, 0.14);
+}
+
+:root[data-surface="soft-paper"] :is(.mon-fill, .todo-progress-fill):not(.is-load-warm):not(.is-load-hot) {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .mon-temp.is-cool {
+  background: rgba(45, 138, 78, 0.14);
+  color: #1f6b3a;
+}
+
+:root[data-surface="soft-paper"] .mon-temp.is-warm {
+  background: rgba(180, 83, 9, 0.14);
+  color: #92400e;
+}
+
+:root[data-surface="soft-paper"] .mon-temp.is-hot {
+  background: rgba(185, 28, 28, 0.14);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] :is(.deadlines-add-btn.is-primary, .todo-add-btn) {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .deadlines-toolbar > .deadlines-add-btn.is-primary:hover {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+  filter: brightness(1.06);
+}
+
+:root[data-surface="soft-paper"] :is(
+  .shelf-edit-popover .shelf-action-btn,
+  .deadlines-form .shelf-action-btn,
+  .deadlines-settings-panel .shelf-action-btn,
+  .deadline-threshold-pill
+) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(
+  .shelf-edit-popover .shelf-action-btn,
+  .deadlines-form .shelf-action-btn,
+  .deadlines-settings-panel .shelf-action-btn,
+  .shelf-item,
+  .todo-item.is-clickable
+):hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.deadline-item) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .deadline-item.is-warn {
+  background: rgba(180, 83, 9, 0.11);
+  border-color: rgba(180, 83, 9, 0.38);
+}
+
+:root[data-surface="soft-paper"] .deadline-item.is-critical {
+  background: rgba(185, 28, 28, 0.12);
+  border-color: rgba(185, 28, 28, 0.42);
+}
+
+:root[data-surface="soft-paper"] .deadline-countdown {
+  background: var(--paper-card);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .deadline-item.is-warn .deadline-countdown {
+  color: #92400e;
+}
+
+:root[data-surface="soft-paper"] :is(.deadline-item.is-critical, .deadline-item.is-expired) .deadline-countdown {
+  color: #991b1b;
+  background: rgba(185, 28, 28, 0.12);
+  border-color: rgba(185, 28, 28, 0.32);
+}
+
+:root[data-surface="soft-paper"] .shelf-row-btn.is-bell-on {
+  color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.shelf-row-btn, .shelf-item-btn, .todo-del-btn):hover {
+  background: rgba(38, 35, 31, 0.1);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .shelf-dropzone {
+  background: rgba(78, 110, 93, 0.06);
+  border-color: rgba(78, 110, 93, 0.35);
+}
+
+:root[data-surface="soft-paper"] .shelf-dropzone.is-drag-over {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .re-tb-btn.is-active {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .re-content blockquote {
+  border-left-color: var(--paper-accent);
+  background: rgba(78, 110, 93, 0.1);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .re-content code {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: #2f4f3e;
+}
+
+:root[data-surface="soft-paper"] .re-content pre {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .re-content a {
+  color: #365947;
+  text-decoration-color: rgba(54, 89, 71, 0.45);
+}
+
+:root[data-surface="soft-paper"] .re-content hr {
+  background: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .re-content:empty::before {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .note-tab {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .note-tab.active {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.note-tab-rename, .note-tab-add) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-modal-close {
+  background: transparent;
+  border-color: transparent;
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .slate-modal-close:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-empty-icon {
+  background: rgba(78, 110, 93, 0.14);
+  color: var(--paper-accent);
+  opacity: 1;
+}
+
+:root[data-surface="soft-paper"] .slate-empty-text {
+  color: var(--paper-muted);
+  opacity: 1;
+}
+
+:root[data-surface] .slate-modal-head,
+:root[data-surface] .slate-modal-title {
+  background: transparent !important;
+  border: none;
+}
+
+:root[data-surface] .slate-modal-close {
+  border-radius: 999px;
+}
+
+/* --- 10. Media Tools (Image Converter & PDF Tools) across 4 shells ------- */
+:root[data-surface="slate-noir"] :is(.mt-panel, .mt-controls-box, .mt-dir-row) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] :is(.mt-item-row, .mt-doc-card, .mt-text-input) {
+  background: #0a0a0e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="material-you"] :is(.mt-panel, .mt-controls-box, .mt-dir-row) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] :is(.mt-item-row, .mt-doc-card, .mt-text-input) {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .mt-dropzone {
+  background: rgba(var(--my-primary-rgb, 158, 197, 255), 0.1);
+  border-color: rgba(var(--my-primary-rgb, 158, 197, 255), 0.4);
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .mt-dropzone:hover,
+:root[data-surface="material-you"] .mt-dropzone.is-drag-over {
+  background: rgba(var(--my-primary-rgb, 158, 197, 255), 0.18);
+  border-color: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] .mt-primary-btn {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] :is(.mt-mini-btn, .mt-icon-btn) {
+  border-radius: 999px;
+  color: var(--my-on-surface, #e6e9f2);
+}
+
+:root[data-surface="native-fluent"] :is(.mt-panel, .mt-controls-box, .mt-dir-row) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] :is(.mt-item-row, .mt-doc-card, .mt-text-input) {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="native-fluent"] .mt-dropzone {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] :is(.mt-panel, .mt-controls-box, .mt-dir-row) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.mt-item-row, .mt-doc-card, .mt-text-input) {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .mt-dropzone {
+  background: rgba(78, 110, 93, 0.08);
+  border-color: rgba(78, 110, 93, 0.42);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .mt-dropzone:hover,
+:root[data-surface="soft-paper"] .mt-dropzone.is-drag-over {
+  background: rgba(78, 110, 93, 0.16);
+  border-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.mt-mini-btn, .mt-icon-btn, .mt-item-name, .mt-section-title, .mt-dir-path, .mt-check-row, .mt-slider-val) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.mt-item-sub, .mt-dir-label, .mt-param-label, .mt-slider-hint, .mt-empty) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.mt-mini-btn, .mt-icon-btn):hover:not(:disabled) {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .mt-primary-btn {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .mt-result-card {
+  background: rgba(54, 89, 71, 0.12);
+  border-color: rgba(54, 89, 71, 0.34);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .mt-result-title {
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .mt-feedback {
+  background: rgba(185, 28, 28, 0.1);
+  border-color: rgba(185, 28, 28, 0.3);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .mt-icon-btn.is-danger:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.14);
+  color: #991b1b;
 }

@@ -1,4 +1,5 @@
 import { t, onLanguageChange } from './i18n.js';
+import { createChromeIconSvg } from './ui-icons.js';
 
 export const WINDOW_LAYOUTS_KEY = 'slate_window_layouts';
 export const HIDE_AFTER_LAYOUT_KEY = 'slate_window_layouts_hide_after';
@@ -661,14 +662,16 @@ export function openWindowLayoutsModal() {
               render();
             });
 
-            const editBtn = el('button', 'slate-btn slate-btn-sm wlayout-icon-btn', '✎');
+            const editBtn = el('button', 'slate-btn slate-btn-sm wlayout-icon-btn');
             editBtn.type = 'button';
             editBtn.title = t('layouts.editTitle');
+            editBtn.replaceChildren(createChromeIconSvg('rename', 13));
             editBtn.addEventListener('click', () => openEditEditor(preset));
 
-            const delBtn = el('button', 'slate-btn slate-btn-danger slate-btn-sm wlayout-icon-btn', '×');
+            const delBtn = el('button', 'slate-btn slate-btn-danger slate-btn-sm wlayout-icon-btn');
             delBtn.type = 'button';
             delBtn.title = t('layouts.deleteTitle');
+            delBtn.replaceChildren(createChromeIconSvg('close', 13));
             delBtn.addEventListener('click', () => {
               saveWindowLayouts(loadWindowLayouts().filter((p) => p.id !== preset.id));
               render();

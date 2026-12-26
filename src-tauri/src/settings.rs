@@ -1113,6 +1113,64 @@ pub fn set_app_language(
     Ok(lang)
 }
 
+pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettingsInput) -> AppSettings {
+    let mut full = AppSettings {
+        launch_at_startup: settings.launch_at_startup,
+        start_minimized: settings.start_minimized,
+        close_to_tray: settings.close_to_tray,
+        target_monitor: settings.target_monitor,
+        toggle_hotkey: prev.toggle_hotkey.clone(),
+        minimize_on_game_launch: settings.minimize_on_game_launch,
+        hidden_audio_apps: settings
+            .hidden_audio_apps
+            .unwrap_or_else(|| prev.hidden_audio_apps.clone()),
+        language: match settings.language {
+            Some(raw) => normalize_language(Some(&raw)).or_else(|| prev.language.clone()),
+            None => prev.language.clone(),
+        },
+        notification_sound_mode: settings
+            .notification_sound_mode
+            .unwrap_or_else(|| prev.notification_sound_mode.clone()),
+        startup_greeting_enabled: settings
+            .startup_greeting_enabled
+            .unwrap_or(prev.startup_greeting_enabled),
+        onboarding_completed: settings
+            .onboarding_completed
+            .unwrap_or(prev.onboarding_completed),
+        last_seen_version: settings
+            .last_seen_version
+            .or_else(|| prev.last_seen_version.clone()),
+        hotkeys: prev.hotkeys.clone(),
+        disable_hotkeys_in_fullscreen_games: settings
+            .disable_hotkeys_in_fullscreen_games
+            .unwrap_or(prev.disable_hotkeys_in_fullscreen_games),
+        clipboard_auto_paste: settings
+            .clipboard_auto_paste
+            .unwrap_or(prev.clipboard_auto_paste),
+        island_notifications_enabled: settings
+            .island_notifications_enabled
+            .unwrap_or(prev.island_notifications_enabled),
+        island_suppress_native_toasts: settings
+            .island_suppress_native_toasts
+            .unwrap_or(prev.island_suppress_native_toasts),
+        blocked_notification_sources: settings
+            .blocked_notification_sources
+            .unwrap_or_else(|| prev.blocked_notification_sources.clone()),
+        surface_shell: settings
+            .surface_shell
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| prev.surface_shell.clone()),
+        surface_lite_in_game_mode: settings
+            .surface_lite_in_game_mode
+            .unwrap_or(prev.surface_lite_in_game_mode),
+        material_you_seed: settings
+            .material_you_seed
+            .or_else(|| prev.material_you_seed.clone()),
+    };
+    normalize_settings(&mut full);
+    full
+}
+
 #[tauri::command]
 pub fn update_app_settings(
     app: tauri::AppHandle,
@@ -1120,91 +1178,15 @@ pub fn update_app_settings(
     tray_state: tauri::State<'_, crate::system_app::AppTrayState>,
     settings: UpdateAppSettingsInput,
 ) -> Result<AppSettings, String> {
-    let (
-        prev_hidden,
-        prev_hotkey,
-        prev_monitor,
-        prev_lang,
-        prev_sound_mode,
-        prev_greeting,
-        prev_onboarding,
-        prev_last_seen,
-        prev_hotkeys,
-        prev_disable_in_games,
-        prev_clipboard_auto_paste,
-        prev_island_notif_enabled,
-        prev_island_suppress_native,
-        prev_blocked_sources,
-        prev_surface_shell,
-        prev_surface_lite,
-        prev_material_you_seed,
-    ) = {
-        let guard = state
-            .0
-            .lock()
-            .map_err(|_| "SettingsState lock poisoned".to_string())?;
-        (
-            guard.hidden_audio_apps.clone(),
-            guard.toggle_hotkey.clone(),
-            guard.target_monitor.clone(),
-            guard.language.clone(),
-            guard.notification_sound_mode.clone(),
-            guard.startup_greeting_enabled,
-            guard.onboarding_completed,
-            guard.last_seen_version.clone(),
-            guard.hotkeys.clone(),
-            guard.disable_hotkeys_in_fullscreen_games,
-            guard.clipboard_auto_paste,
-            guard.island_notifications_enabled,
-            guard.island_suppress_native_toasts,
-            guard.blocked_notification_sources.clone(),
-            guard.surface_shell.clone(),
-            guard.surface_lite_in_game_mode,
-            guard.material_you_seed.clone(),
-        )
-    };
-    let prev_effective_lang = normalize_language(prev_lang.as_deref())
+    let prev = state
+        .0
+        .lock()
+        .map_err(|_| "SettingsState lock poisoned".to_string())?
+        .clone();
+    let prev_effective_lang = normalize_language(prev.language.as_deref())
         .unwrap_or_else(|| detect_os_language().to_string());
 
-    let mut full = AppSettings {
-        launch_at_startup: settings.launch_at_startup,
-        start_minimized: settings.start_minimized,
-        close_to_tray: settings.close_to_tray,
-        target_monitor: settings.target_monitor,
-        toggle_hotkey: prev_hotkey,
-        minimize_on_game_launch: settings.minimize_on_game_launch,
-        hidden_audio_apps: settings.hidden_audio_apps.unwrap_or_else(|| prev_hidden.clone()),
-        language: match settings.language {
-            Some(raw) => normalize_language(Some(&raw)).or(prev_lang),
-            None => prev_lang,
-        },
-        notification_sound_mode: settings.notification_sound_mode.unwrap_or(prev_sound_mode),
-        startup_greeting_enabled: settings.startup_greeting_enabled.unwrap_or(prev_greeting),
-        onboarding_completed: settings.onboarding_completed.unwrap_or(prev_onboarding),
-        last_seen_version: settings.last_seen_version.or(prev_last_seen),
-        hotkeys: prev_hotkeys,
-        disable_hotkeys_in_fullscreen_games: settings
-            .disable_hotkeys_in_fullscreen_games
-            .unwrap_or(prev_disable_in_games),
-        clipboard_auto_paste: settings
-            .clipboard_auto_paste
-            .unwrap_or(prev_clipboard_auto_paste),
-        island_notifications_enabled: settings
-            .island_notifications_enabled
-            .unwrap_or(prev_island_notif_enabled),
-        island_suppress_native_toasts: settings
-            .island_suppress_native_toasts
-            .unwrap_or(prev_island_suppress_native),
-        blocked_notification_sources: settings
-            .blocked_notification_sources
-            .unwrap_or_else(|| prev_blocked_sources.clone()),
-        surface_shell: settings.surface_shell.unwrap_or(prev_surface_shell),
-        surface_lite_in_game_mode: settings
-            .surface_lite_in_game_mode
-            .unwrap_or(prev_surface_lite),
-        material_you_seed: settings.material_you_seed.or(prev_material_you_seed),
-    };
-    normalize_settings(&mut full);
+    let full = merge_app_settings(&prev, settings);
     save_settings_atomic(&app, &full)?;
     sync_autostart_registry(full.launch_at_startup, full.start_minimized)?;
     tray_state
@@ -1213,10 +1195,11 @@ pub fn update_app_settings(
     crate::notifications::set_capture_enabled_flag(full.island_notifications_enabled);
     crate::notifications::sync_windows_dnd_for_settings(&app, &full);
 
-    let blacklist_changed = prev_hidden != full.hidden_audio_apps;
-    let monitor_changed = prev_monitor != full.target_monitor;
-    let auto_paste_changed = prev_clipboard_auto_paste != full.clipboard_auto_paste;
-    let blocked_sources_changed = prev_blocked_sources != full.blocked_notification_sources;
+    let blacklist_changed = prev.hidden_audio_apps != full.hidden_audio_apps;
+    let monitor_changed = prev.target_monitor != full.target_monitor;
+    let auto_paste_changed = prev.clipboard_auto_paste != full.clipboard_auto_paste;
+    let blocked_sources_changed =
+        prev.blocked_notification_sources != full.blocked_notification_sources;
     let next_effective_lang = normalize_language(full.language.as_deref())
         .unwrap_or_else(|| detect_os_language().to_string());
     let lang_changed = prev_effective_lang != next_effective_lang;
@@ -1233,8 +1216,8 @@ pub fn update_app_settings(
         let _ = app.emit("slate://audio-blacklist-changed", &full.hidden_audio_apps);
     }
     if auto_paste_changed
-        || prev_island_notif_enabled != full.island_notifications_enabled
-        || prev_island_suppress_native != full.island_suppress_native_toasts
+        || prev.island_notifications_enabled != full.island_notifications_enabled
+        || prev.island_suppress_native_toasts != full.island_suppress_native_toasts
         || blocked_sources_changed
     {
         let _ = app.emit("slate://settings-changed", &full);
@@ -1617,5 +1600,51 @@ mod tests {
         assert_eq!(with_legacy_clip.hotkeys.toggle_mic_mute, "Control+Shift+M");
         assert_eq!(with_legacy_clip.hotkeys.screen_ocr, "Alt+Shift+O");
         assert!(!with_legacy_clip.disable_hotkeys_in_fullscreen_games);
+    }
+
+    #[test]
+    fn roundtrips_surface_shell_and_seed_without_fallback() {
+        let mut my = AppSettings::default();
+        my.surface_shell = "material-you".to_string();
+        my.material_you_seed = Some("#3B82F6".to_string());
+        let my_json = serde_json::to_string(&my).unwrap();
+        let mut my_back: AppSettings = serde_json::from_str(&my_json).unwrap();
+        normalize_settings(&mut my_back);
+        assert_eq!(my_back.surface_shell, "material-you");
+        assert_eq!(my_back.material_you_seed.as_deref(), Some("#3B82F6"));
+
+        let mut paper = AppSettings::default();
+        paper.surface_shell = "soft-paper".to_string();
+        paper.material_you_seed = None;
+        let paper_json = serde_json::to_string(&paper).unwrap();
+        let mut paper_back: AppSettings = serde_json::from_str(&paper_json).unwrap();
+        normalize_settings(&mut paper_back);
+        assert_eq!(paper_back.surface_shell, "soft-paper");
+        assert_eq!(paper_back.material_you_seed, None);
+
+        let mut from_camel: AppSettings =
+            serde_json::from_str(r##"{"surfaceShell":"material-you","materialYouSeed":"#14b8a6"}"##)
+                .unwrap();
+        normalize_settings(&mut from_camel);
+        assert_eq!(from_camel.surface_shell, "material-you");
+        assert_eq!(from_camel.material_you_seed.as_deref(), Some("#14B8A6"));
+    }
+
+    #[test]
+    fn partial_update_preserves_surface_shell_and_seed() {
+        let mut prev = AppSettings::default();
+        prev.surface_shell = "soft-paper".to_string();
+        prev.material_you_seed = Some("#14B8A6".to_string());
+
+        let omitted = super::UpdateAppSettingsInput::default();
+        let merged_omitted = super::merge_app_settings(&prev, omitted);
+        assert_eq!(merged_omitted.surface_shell, "soft-paper");
+        assert_eq!(merged_omitted.material_you_seed.as_deref(), Some("#14B8A6"));
+
+        let mut empty_shell = super::UpdateAppSettingsInput::default();
+        empty_shell.surface_shell = Some("   ".to_string());
+        let merged_empty = super::merge_app_settings(&prev, empty_shell);
+        assert_eq!(merged_empty.surface_shell, "soft-paper");
+        assert_eq!(merged_empty.material_you_seed.as_deref(), Some("#14B8A6"));
     }
 }

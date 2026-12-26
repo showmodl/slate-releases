@@ -11,7 +11,12 @@ const VALID_SHELL_IDS = new Set(SHELLS.map((s) => s.id));
 
 let currentState = null;
 let globalShell = 'slate-noir';
-let initialized = false;
+let surfaceReady = false;
+let initPromise = null;
+let activeWindowKind = 'main';
+let hasSpaceSync = false;
+let activeSpaceOverride = null;
+let pendingSpaceStatusCb = null;
 const listeners = new Set();
 
 // Coalescing serial queue so rapid clicks across shell cards never overlap IPC writes.
@@ -172,25 +177,52 @@ async function runSerializedSurfaceOp(op) {
   }
 }
 
-export function applySurfaceState(state) {
-  if (!state || typeof state !== 'object') return;
-  currentState = state;
-  const safeGlobal = normalizeSurfaceShell(state.globalShell);
-  if (safeGlobal) globalShell = safeGlobal;
-  const safeShell = normalizeSurfaceShell(state.shell) || globalShell || 'slate-noir';
-  document.documentElement.dataset.surface = safeShell;
-  applyMaterial3Tokens(state.resolvedSeedHex, state.tokens);
+function notifyListeners() {
   listeners.forEach((cb) => {
     try {
-      cb(state);
+      cb(currentState);
     } catch {
       // ignore listener errors
     }
   });
 }
 
+export function applySurfaceState(state, { fromEvent = false } = {}) {
+  if (!state || typeof state !== 'object') return;
+  const safeGlobal = normalizeSurfaceShell(state.globalShell);
+  if (safeGlobal) globalShell = safeGlobal;
+  const incomingShell = normalizeSurfaceShell(state.shell) || globalShell || 'slate-noir';
+
+  if (fromEvent && activeWindowKind === 'main' && queueBusy) {
+    applyMaterial3Tokens(state.resolvedSeedHex, state.tokens);
+    return;
+  }
+
+  let effectiveShell = incomingShell;
+  if (fromEvent && activeWindowKind === 'main' && surfaceReady && hasSpaceSync) {
+    const expected = activeSpaceOverride || globalShell || 'slate-noir';
+    if (incomingShell !== expected) {
+      effectiveShell = expected;
+    }
+  }
+
+  currentState = { ...state, shell: effectiveShell };
+  document.documentElement.dataset.surface = effectiveShell;
+  applyMaterial3Tokens(state.resolvedSeedHex, state.tokens);
+  notifyListeners();
+}
+
 export function syncSurfaceForSpace(spaceShellOverride, { onStatus } = {}) {
-  const effective = normalizeSurfaceShell(spaceShellOverride) || globalShell || 'slate-noir';
+  activeSpaceOverride = normalizeSurfaceShell(spaceShellOverride);
+  hasSpaceSync = true;
+  if (!surfaceReady) {
+    if (onStatus) pendingSpaceStatusCb = onStatus;
+    if (activeSpaceOverride) {
+      document.documentElement.dataset.surface = activeSpaceOverride;
+    }
+    return;
+  }
+  const effective = activeSpaceOverride || globalShell || 'slate-noir';
   document.documentElement.dataset.surface = effective;
   if (currentState?.shell !== effective) {
     runSerializedSurfaceOp({
@@ -199,13 +231,7 @@ export function syncSurfaceForSpace(spaceShellOverride, { onStatus } = {}) {
       onStatus,
     });
   } else {
-    listeners.forEach((cb) => {
-      try {
-        cb(currentState);
-      } catch {
-        // ignore listener errors
-      }
-    });
+    notifyListeners();
   }
 }
 
@@ -243,26 +269,58 @@ function initRangeProgressSync() {
   }
 }
 
-export async function initSurface({ windowKind = 'main' } = {}) {
-  if (initialized) return currentState;
-  initialized = true;
-  document.documentElement.dataset.surfaceWindow = windowKind;
-  initRangeProgressSync();
+export function initSurface({ windowKind = 'main' } = {}) {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    activeWindowKind = windowKind;
+    document.documentElement.dataset.surfaceWindow = windowKind;
+    initRangeProgressSync();
 
-  try {
-    const initial = await invoke('surface_get_state');
-    if (initial) applySurfaceState(initial);
-  } catch {
-    document.documentElement.dataset.surface = 'slate-noir';
-  }
+    let initial = null;
+    try {
+      initial = await invoke('surface_get_state');
+      if (initial && typeof initial === 'object') {
+        const safeGlobal = normalizeSurfaceShell(initial.globalShell);
+        if (safeGlobal) globalShell = safeGlobal;
+        currentState = initial;
+        applyMaterial3Tokens(initial.resolvedSeedHex, initial.tokens);
+      }
+    } catch {
+      // fallback below
+    }
 
-  window.__TAURI__?.event
-    ?.listen?.('surface-changed', (ev) => {
-      if (ev?.payload) applySurfaceState(ev.payload);
-    })
-    ?.catch?.(() => {});
+    window.__TAURI__?.event
+      ?.listen?.('surface-changed', (ev) => {
+        if (ev?.payload) applySurfaceState(ev.payload, { fromEvent: true });
+      })
+      ?.catch?.(() => {});
 
-  return currentState;
+    surfaceReady = true;
+
+    if (windowKind === 'main' && hasSpaceSync) {
+      const effective = activeSpaceOverride || globalShell || 'slate-noir';
+      document.documentElement.dataset.surface = effective;
+      if (currentState?.shell !== effective) {
+        const cb = pendingSpaceStatusCb;
+        pendingSpaceStatusCb = null;
+        runSerializedSurfaceOp({
+          kind: 'runtime',
+          args: { shell: effective },
+          onStatus: cb,
+        });
+      } else {
+        pendingSpaceStatusCb = null;
+        notifyListeners();
+      }
+    } else if (initial) {
+      applySurfaceState(initial);
+    } else {
+      document.documentElement.dataset.surface = activeSpaceOverride || globalShell || 'slate-noir';
+    }
+
+    return currentState;
+  })();
+  return initPromise;
 }
 
 function sourceLabelKey(src) {
@@ -320,6 +378,10 @@ export function mountSurfaceSettingsSection(container, options = {}) {
     if (hasPerSpaceScope) {
       const ov = normalizeSurfaceShell(getSpaceSurfaceShell());
       if (ov) return ov;
+      return normalizeSurfaceShell(currentState?.globalShell)
+        || globalShell
+        || normalizeSurfaceShell(currentState?.shell)
+        || 'slate-noir';
     }
     return normalizeSurfaceShell(currentState?.shell) || globalShell || 'slate-noir';
   };
@@ -334,6 +396,8 @@ export function mountSurfaceSettingsSection(container, options = {}) {
     if (hasPerSpaceScope) {
       clearAllSpaceSurfaceShells();
     }
+    activeSpaceOverride = null;
+    hasSpaceSync = true;
     globalShell = shellId;
     document.documentElement.dataset.surface = shellId;
     runSerializedSurfaceOp({
@@ -353,6 +417,11 @@ export function mountSurfaceSettingsSection(container, options = {}) {
 
   scopeSpaceBtn.addEventListener('click', () => {
     scopeMode = 'space';
+    if (hasPerSpaceScope && !normalizeSurfaceShell(getSpaceSurfaceShell())) {
+      const cur = getDisplayedShell();
+      setSpaceSurfaceShell(cur);
+      syncSurfaceForSpace(cur, { onStatus });
+    }
     render();
   });
 
@@ -416,9 +485,13 @@ export function mountSurfaceSettingsSection(container, options = {}) {
   colorInput.type = 'color';
   colorInput.className = 'surface-my-color-input';
   colorInput.addEventListener('change', () => {
+    const displayed = getDisplayedShell();
+    const args = hasPerSpaceScope && scopeMode === 'space'
+      ? { shell: globalShell, seed: colorInput.value, runtimeShell: displayed }
+      : { shell: displayed, seed: colorInput.value };
     runSerializedSurfaceOp({
       kind: 'set',
-      args: { shell: getDisplayedShell(), seed: colorInput.value },
+      args,
       onStatus,
     });
   });
@@ -427,9 +500,13 @@ export function mountSurfaceSettingsSection(container, options = {}) {
   resetSeedBtn.type = 'button';
   resetSeedBtn.className = 'slate-btn slate-btn-sm';
   resetSeedBtn.addEventListener('click', () => {
+    const displayed = getDisplayedShell();
+    const args = hasPerSpaceScope && scopeMode === 'space'
+      ? { shell: globalShell, seed: '', runtimeShell: displayed }
+      : { shell: displayed, seed: '' };
     runSerializedSurfaceOp({
       kind: 'set',
-      args: { shell: getDisplayedShell(), seed: '' },
+      args,
       onStatus,
     });
   });
@@ -482,7 +559,9 @@ export function mountSurfaceSettingsSection(container, options = {}) {
   listeners.add(onState);
   const unsubLang = onLanguageChange(() => render());
 
-  if (!currentState) {
+  if (!currentState && initPromise) {
+    initPromise.then(() => render());
+  } else if (!currentState) {
     invoke('surface_get_state')
       .then((st) => {
         if (st) applySurfaceState(st);

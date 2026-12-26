@@ -25,6 +25,16 @@ import {
   renderDropStudioBody,
   cleanupDropStudioWidget
 } from './drop-studio.js';
+import {
+  normalizeImageConverterData,
+  renderImageConverterBody,
+  cleanupImageConverterWidget
+} from './image-converter.js';
+import {
+  normalizePdfToolsData,
+  renderPdfToolsBody,
+  cleanupPdfToolsWidget
+} from './pdf-tools.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 
 const LEGACY_ROW_HEIGHT = 72;
@@ -53,7 +63,9 @@ const WIDGET_TITLE_KEYS = {
   pomodoro: 'drawer.widgetPomodoro',
   monitor: 'drawer.widgetMonitor',
   deadlines: 'drawer.widgetDeadlines',
-  'drop-studio': 'drawer.widgetDropStudio'
+  'drop-studio': 'drawer.widgetDropStudio',
+  'image-converter': 'drawer.widgetImageConverter',
+  'pdf-tools': 'drawer.widgetPdfTools'
 };
 
 const STARTER_TITLE_KEYS = [
@@ -96,7 +108,9 @@ const WIDGET_META = {
   pomodoro: { titleKey: 'drawer.widgetPomodoro', icon: '⏱', width: 330, height: 350, minW: DEFAULT_MIN_W, minH: 260, colSpan: 4, rowSpan: 4 },
   monitor: { titleKey: 'drawer.widgetMonitor', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 },
   deadlines: { titleKey: 'drawer.widgetDeadlines', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 },
-  'drop-studio': { titleKey: 'drawer.widgetDropStudio', icon: '📡', width: 430, height: 520, minW: 340, minH: 340, colSpan: 5, rowSpan: 6 }
+  'drop-studio': { titleKey: 'drawer.widgetDropStudio', icon: '📡', width: 430, height: 520, minW: 340, minH: 340, colSpan: 5, rowSpan: 6 },
+  'image-converter': { titleKey: 'drawer.widgetImageConverter', icon: '', width: 440, height: 530, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 },
+  'pdf-tools': { titleKey: 'drawer.widgetPdfTools', icon: '', width: 440, height: 540, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -928,6 +942,12 @@ function normalizeWidgetData(type, rawData) {
   if (type === 'drop-studio') {
     return normalizeDropStudioData(rawData);
   }
+  if (type === 'image-converter') {
+    return normalizeImageConverterData(rawData);
+  }
+  if (type === 'pdf-tools') {
+    return normalizePdfToolsData(rawData);
+  }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
   const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
   const messages = Array.isArray(rawData?.messages)
@@ -1346,12 +1366,12 @@ function renderNoteBody(bodyEl, widget, state) {
   const renameTabBtn = document.createElement('button');
   renameTabBtn.type = 'button';
   renameTabBtn.className = 'note-tab-rename';
-  renameTabBtn.textContent = '✎';
+  renameTabBtn.replaceChildren(createChromeIconSvg('rename', 12));
   renameTabBtn.title = t('note.renameTabTitle');
   const addTabBtn = document.createElement('button');
   addTabBtn.type = 'button';
   addTabBtn.className = 'note-tab-add';
-  addTabBtn.textContent = '+';
+  addTabBtn.replaceChildren(createChromeIconSvg('plus', 13));
   addTabBtn.title = t('note.newTabTitle');
   const toggleToolbarBtn = document.createElement('button');
   toggleToolbarBtn.type = 'button';
@@ -1712,12 +1732,45 @@ function renderChecklistBody(bodyEl, widget, state) {
   const addBtn = document.createElement('button');
   addBtn.type = 'submit';
   addBtn.className = 'todo-add-btn';
-  addBtn.textContent = '+';
+  addBtn.setAttribute('aria-label', t('checklist.newTaskPlaceholder'));
+  addBtn.replaceChildren(createChromeIconSvg('plus', 15));
 
   form.append(input, addBtn);
 
+  const progressRow = document.createElement('div');
+  progressRow.className = 'todo-progress-row';
+  const progressTrack = document.createElement('div');
+  progressTrack.className = 'todo-progress-track';
+  const progressFill = document.createElement('div');
+  progressFill.className = 'todo-progress-fill';
+  progressTrack.appendChild(progressFill);
+  const progressCount = document.createElement('span');
+  progressCount.className = 'todo-progress-count';
+  progressRow.append(progressTrack, progressCount);
+
   const list = document.createElement('ul');
   list.className = 'todo-list';
+
+  const emptyEl = document.createElement('div');
+  emptyEl.className = 'slate-empty-state todo-empty';
+  const emptyIcon = document.createElement('div');
+  emptyIcon.className = 'slate-empty-icon';
+  emptyIcon.replaceChildren(createWidgetIconSvg('checklist', 18));
+  const emptyText = document.createElement('div');
+  emptyText.className = 'slate-empty-text';
+  emptyText.textContent = t('checklist.emptyList');
+  emptyEl.append(emptyIcon, emptyText);
+
+  const syncProgress = () => {
+    const items = Array.isArray(widget.data.items) ? widget.data.items : [];
+    const total = items.length;
+    const done = items.filter((x) => x.done).length;
+    progressRow.hidden = total === 0;
+    list.hidden = total === 0;
+    emptyEl.hidden = total > 0;
+    progressCount.textContent = `${done} / ${total}`;
+    progressFill.style.width = total > 0 ? `${Math.round((done / total) * 100)}%` : '0%';
+  };
 
   const refreshBadges = (li, item) => {
     const badges = li.querySelector('.todo-badges');
@@ -1757,6 +1810,7 @@ function renderChecklistBody(bodyEl, widget, state) {
     checkbox.addEventListener('change', () => {
       item.done = checkbox.checked;
       li.classList.toggle('done', item.done);
+      syncProgress();
       saveWidgets(state.spaceId, state.widgets);
     });
 
@@ -1770,19 +1824,20 @@ function renderChecklistBody(bodyEl, widget, state) {
     const chev = document.createElement('span');
     chev.className = 'todo-chev';
     chev.setAttribute('aria-hidden', 'true');
-    chev.textContent = '›';
+    chev.replaceChildren(createChromeIconSvg('chevron-right', 13));
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'todo-del-btn';
     delBtn.setAttribute('aria-label', t('checklist.deleteTaskAria'));
-    delBtn.textContent = '×';
+    delBtn.replaceChildren(createChromeIconSvg('close', 12));
     delBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (isChecklistDrawerOpenFor(widget.id, item.id)) closeChecklistItemDrawer({ immediate: true });
       const mediaIds = extractMediaIdsFromHtml(item.noteHtml);
       widget.data.items = widget.data.items.filter((x) => x !== item);
       li.remove();
+      syncProgress();
       saveWidgets(state.spaceId, state.widgets);
       if (mediaIds.length > 0) deleteOrphanedNoteMedia(mediaIds);
     });
@@ -1801,6 +1856,7 @@ function renderChecklistBody(bodyEl, widget, state) {
           item.done = done;
           checkbox.checked = done;
           li.classList.toggle('done', done);
+          syncProgress();
         },
         onTitle: (text) => {
           item.text = text;
@@ -1821,7 +1877,11 @@ function renderChecklistBody(bodyEl, widget, state) {
   };
 
   widget.data.items.forEach(appendItemRow);
-  state.checklistAppendMap?.set(widget.id, appendItemRow);
+  syncProgress();
+  state.checklistAppendMap?.set(widget.id, (item) => {
+    appendItemRow(item);
+    syncProgress();
+  });
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1830,12 +1890,15 @@ function renderChecklistBody(bodyEl, widget, state) {
     const item = { id: generateId(), text, done: false, noteHtml: '', updatedAt: 0 };
     widget.data.items.push(item);
     appendItemRow(item);
+    syncProgress();
     input.value = '';
     saveWidgets(state.spaceId, state.widgets);
   });
 
   state.langSyncMap?.set(widget.id, () => {
     input.placeholder = t('checklist.newTaskPlaceholder');
+    addBtn.setAttribute('aria-label', t('checklist.newTaskPlaceholder'));
+    emptyText.textContent = t('checklist.emptyList');
     list.querySelectorAll('.todo-del-btn').forEach((btn) => {
       btn.setAttribute('aria-label', t('checklist.deleteTaskAria'));
     });
@@ -1844,7 +1907,7 @@ function renderChecklistBody(bodyEl, widget, state) {
       if (it) refreshBadges(li, it);
     });
   });
-  bodyEl.append(form, list);
+  bodyEl.append(form, progressRow, list, emptyEl);
 }
 
 function renderAiBody(bodyEl, widget, state) {
@@ -2941,6 +3004,10 @@ function createWidgetCard(widget, state) {
     renderDeadlinesBody(bodyEl, widget, state, extraHelpers);
   } else if (widget.type === 'drop-studio') {
     renderDropStudioBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'image-converter') {
+    renderImageConverterBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'pdf-tools') {
+    renderPdfToolsBody(bodyEl, widget, state, extraHelpers);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -4581,6 +4648,8 @@ window.addEventListener('slate:workspace-removed', (e) => {
       state.noteCleanupMap?.get(widget.id)?.();
       cleanupWidgetResources(widget.id);
       cleanupDropStudioWidget(widget.id);
+      cleanupImageConverterWidget(widget.id);
+      cleanupPdfToolsWidget(widget.id);
       if (
         widget.type === 'ai' ||
         widget.type === 'webclip' ||
@@ -4648,6 +4717,8 @@ window.addEventListener('slate:widget-removed', (e) => {
   if (widgetId) {
     cleanupWidgetResources(widgetId);
     cleanupDropStudioWidget(widgetId);
+    cleanupImageConverterWidget(widgetId);
+    cleanupPdfToolsWidget(widgetId);
     removeWebPanel(widgetId);
   }
 });

@@ -46,7 +46,7 @@ pub struct SurfaceStatePayload {
 }
 
 struct SurfaceCache {
-    active_runtime_shell: String,
+    active_runtime_shell: Option<String>,
     resolved_seed_hex: String,
     seed_source: String,
     extracted_once: bool,
@@ -55,12 +55,16 @@ struct SurfaceCache {
 impl Default for SurfaceCache {
     fn default() -> Self {
         Self {
-            active_runtime_shell: SHELL_SLATE_NOIR.to_string(),
+            active_runtime_shell: None,
             resolved_seed_hex: DEFAULT_FALLBACK_SEED.to_string(),
             seed_source: "default".to_string(),
             extracted_once: false,
         }
     }
+}
+
+fn resolve_cached_runtime_shell(active_runtime_shell: Option<&str>, global_shell: &str) -> String {
+    normalize_surface_shell(active_runtime_shell.unwrap_or(global_shell)).to_string()
 }
 
 pub struct SurfaceState(Mutex<SurfaceCache>);
@@ -556,7 +560,7 @@ pub fn apply_initial_surface(app: &tauri::AppHandle, settings: &AppSettings) {
 
     if let Some(surface_state) = app.try_state::<SurfaceState>() {
         if let Ok(mut cache) = surface_state.0.lock() {
-            cache.active_runtime_shell = shell.clone();
+            cache.active_runtime_shell = Some(shell.clone());
             cache.resolved_seed_hex = resolved_seed;
             cache.seed_source = source;
             cache.extracted_once = false;
@@ -583,7 +587,11 @@ pub fn apply_initial_surface(app: &tauri::AppHandle, settings: &AppSettings) {
 
                 let runtime_shell = app_bg
                     .try_state::<SurfaceState>()
-                    .and_then(|s| s.0.lock().ok().map(|c| c.active_runtime_shell.clone()))
+                    .and_then(|s| {
+                        s.0.lock()
+                            .ok()
+                            .map(|c| resolve_cached_runtime_shell(c.active_runtime_shell.as_deref(), &global_shell))
+                    })
                     .unwrap_or_else(|| global_shell.clone());
 
                 if runtime_shell != SHELL_MATERIAL_YOU || !still_auto_my {
@@ -626,7 +634,7 @@ pub async fn surface_get_state(app: tauri::AppHandle) -> SurfaceStatePayload {
         .and_then(|s| {
             s.0.lock().ok().map(|c| {
                 (
-                    normalize_surface_shell(&c.active_runtime_shell).to_string(),
+                    resolve_cached_runtime_shell(c.active_runtime_shell.as_deref(), &global_shell),
                     c.resolved_seed_hex.clone(),
                     c.seed_source.clone(),
                 )
@@ -704,7 +712,7 @@ pub async fn surface_apply_runtime(
         {
             let surface_state = app.state::<SurfaceState>();
             if let Ok(mut cache) = surface_state.0.lock() {
-                cache.active_runtime_shell = effective_shell;
+                cache.active_runtime_shell = Some(effective_shell);
                 cache.resolved_seed_hex = resolved_seed;
                 cache.seed_source = source;
                 cache.extracted_once = extracted_now;
@@ -723,9 +731,15 @@ pub async fn surface_set_shell(
     app: tauri::AppHandle,
     shell: String,
     seed: Option<String>,
+    runtime_shell: Option<String>,
 ) -> Result<SurfaceStatePayload, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let next_shell = normalize_surface_shell(&shell).to_string();
+        let effective_runtime = runtime_shell
+            .as_deref()
+            .map(normalize_surface_shell)
+            .unwrap_or(&next_shell)
+            .to_string();
 
         let mut updated = {
             let state = app.state::<SettingsState>();
@@ -768,11 +782,12 @@ pub async fn surface_set_shell(
         let (resolved_seed, source, extracted_now) =
             if let Some(ref manual) = updated.material_you_seed {
                 (manual.clone(), "manual".to_string(), prev_extracted)
-            } else if next_shell == SHELL_MATERIAL_YOU && (!prev_extracted || prev_source == "manual")
+            } else if effective_runtime == SHELL_MATERIAL_YOU
+                && (!prev_extracted || prev_source == "manual")
             {
                 let (hex, src) = win_surface::extract_seed();
                 (hex, src.to_string(), true)
-            } else if next_shell == SHELL_NATIVE_FLUENT && !prev_extracted {
+            } else if effective_runtime == SHELL_NATIVE_FLUENT && !prev_extracted {
                 let (hex, src) = win_surface::read_windows_accent_or_default();
                 (hex, src.to_string(), prev_extracted)
             } else if prev_source == "manual" {
@@ -782,18 +797,18 @@ pub async fn surface_set_shell(
             };
 
         let (payload, my_bg) = build_payload(
-            &next_shell,
+            &effective_runtime,
             &next_shell,
             updated.material_you_seed.clone(),
             resolved_seed.clone(),
             source.clone(),
         );
-        apply_main_surface(&app, &next_shell, my_bg, false);
+        apply_main_surface(&app, &effective_runtime, my_bg, false);
 
         {
             let surface_state = app.state::<SurfaceState>();
             if let Ok(mut cache) = surface_state.0.lock() {
-                cache.active_runtime_shell = next_shell;
+                cache.active_runtime_shell = Some(effective_runtime);
                 cache.resolved_seed_hex = resolved_seed;
                 cache.seed_source = source;
                 cache.extracted_once = extracted_now;
@@ -839,7 +854,7 @@ pub async fn surface_refresh_wallpaper_color(
             surface_state
                 .0
                 .lock()
-                .map(|c| normalize_surface_shell(&c.active_runtime_shell).to_string())
+                .map(|c| resolve_cached_runtime_shell(c.active_runtime_shell.as_deref(), &global_shell))
                 .unwrap_or_else(|_| global_shell.clone())
         };
         let (payload, my_bg) =
@@ -898,6 +913,24 @@ mod tests {
         );
         assert_eq!(
             resolve_effective_shell(SHELL_NATIVE_FLUENT, Some("invalid")),
+            SHELL_NATIVE_FLUENT
+        );
+    }
+
+    #[test]
+    fn test_surface_cache_uninitialized_falls_back_to_global_shell() {
+        let cache = SurfaceCache::default();
+        assert!(cache.active_runtime_shell.is_none());
+        assert_eq!(
+            resolve_cached_runtime_shell(cache.active_runtime_shell.as_deref(), SHELL_MATERIAL_YOU),
+            SHELL_MATERIAL_YOU
+        );
+        assert_eq!(
+            resolve_cached_runtime_shell(cache.active_runtime_shell.as_deref(), SHELL_SOFT_PAPER),
+            SHELL_SOFT_PAPER
+        );
+        assert_eq!(
+            resolve_cached_runtime_shell(Some(SHELL_NATIVE_FLUENT), SHELL_SOFT_PAPER),
             SHELL_NATIVE_FLUENT
         );
     }

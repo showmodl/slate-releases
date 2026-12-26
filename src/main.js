@@ -1,6 +1,7 @@
 import { ensureGamesInitialized } from './games.js';
 import { initAiDrawer } from './ai-drawer.js';
 import { initWidgetsDrawer } from './widgets-drawer.js';
+import { createChromeIconSvg } from './ui-icons.js';
 import {
   formatDeadlineCountdown,
   evaluateDeadlineScheduleItem,
@@ -2411,7 +2412,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'slate-modal-close';
-    closeBtn.textContent = '✕';
+    closeBtn.replaceChildren(createChromeIconSvg('close', 14));
     closeBtn.title = t('common.close');
 
     const body = document.createElement('div');
@@ -3843,9 +3844,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const persistCfg = async (patch, successKey) => {
           const prevCfg = { ...currentCfg };
           const nextCfg = { ...currentCfg, ...patch };
+          const {
+            surface_shell: _ss,
+            surfaceShell: _ssCamel,
+            material_you_seed: _mys,
+            materialYouSeed: _mysCamel,
+            ...safeCfg
+          } = nextCfg;
           statusEl.textContent = '';
           try {
-            const saved = await tauriInvoke('update_app_settings', { settings: nextCfg });
+            const saved = await tauriInvoke('update_app_settings', { settings: safeCfg });
             currentCfg = saved || nextCfg;
             syncControls();
             lastStatusKey = successKey;

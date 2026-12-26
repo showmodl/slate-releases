@@ -78,6 +78,25 @@
           <input type="range" id="top-volume" min="0" max="100" value="50" title="Volume" data-i18n-title="topbar.volumeTitle" />
           <button type="button" id="btn-audio-mixer" class="audio-mixer-toggle-btn" title="App volume mixer" data-i18n-title="topbar.audioMixerTitle" aria-expanded="false">▾</button>
           <button id="btn-audio-device" class="audio-device-btn" title="Switch output device" data-i18n-title="topbar.switchOutputTitle">🎧</button>
+          <button
+            type="button"
+            id="btn-keep-awake"
+            class="keep-awake-btn"
+            title="Keep Awake: Off"
+            data-i18n-title="keepAwake.inactiveTooltip"
+            aria-label="Keep Awake"
+            data-i18n-aria="keepAwake.title"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17 8h1a4 4 0 0 1 0 8h-1" />
+              <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+              <line x1="6" y1="2" x2="6" y2="4" />
+              <line x1="10" y1="2" x2="10" y2="4" />
+              <line x1="14" y1="2" x2="14" y2="4" />
+            </svg>
+            <span class="keep-awake-dot" aria-hidden="true"></span>
+            <span id="keep-awake-label" class="keep-awake-label" hidden></span>
+          </button>
         </div>
       </div>
       <div class="top-actions">
@@ -305,6 +324,7 @@
         </div>
       </div>
 
+      <div id="ai-ocr-hint" class="ai-ocr-hint" hidden></div>
       <div id="ai-drawer-body" class="ai-drawer-body">
         <div id="ai-drawer-webhost" class="ai-drawer-webhost">
           <div class="ai-webhost-skeleton">

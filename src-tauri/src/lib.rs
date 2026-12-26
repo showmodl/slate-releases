@@ -4,6 +4,7 @@ mod file_search;
 mod games;
 mod hotkeys;
 mod island;
+mod keep_awake;
 mod launcher;
 mod media_audio;
 mod mic_mute;
@@ -169,6 +170,7 @@ pub fn run() {
         )
         .manage(settings::SettingsState::default())
         .manage(web_panels::WebPanelState::default())
+        .manage(keep_awake::KeepAwakeState::default())
         .manage(sys_monitor::MonitorState::default())
         .manage(system_app::AppTrayState::default())
         .manage(power_timer::PowerTimerState::default())
@@ -346,6 +348,8 @@ pub fn run() {
             island::hide_dynamic_island_after_toast,
             island::drain_pending_island_notifications,
             island::drain_pending_system_notifications,
+            keep_awake::keep_awake_set,
+            keep_awake::keep_awake_get,
             notifications::get_seen_notification_sources,
             notifications::block_notification_source,
             notifications::unblock_notification_source,
@@ -413,6 +417,7 @@ pub fn run() {
             ocr::complete_screen_ocr,
             ocr::ocr_clipboard_image,
             ocr::ocr_image_bytes,
+            ocr::ai_panel_inject_text,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update
@@ -430,6 +435,7 @@ pub fn run() {
                     }
                 }
                 tauri::RunEvent::Exit => {
+                    keep_awake::shutdown_keep_awake(app_handle);
                     notifications::restore_windows_dnd_on_exit(app_handle);
                     clipboard::stop_clipboard_listener();
                     system_app::cleanup_tray(app_handle);

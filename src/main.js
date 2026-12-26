@@ -89,6 +89,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const mixerHiddenListEl = document.getElementById('mixer-hidden-list');
   const musicPlayerEl = document.getElementById('music-player');
   const audioDevBtn = document.getElementById('btn-audio-device');
+  const keepAwakeBtn = document.getElementById('btn-keep-awake');
+  const keepAwakeLabelEl = document.getElementById('keep-awake-label');
+  const KEEP_AWAKE_CYCLE = ['off', '30m', '1h', '2h', 'indefinite'];
+  let lastKeepAwakeState = { active: false, mode: 'off', expiresAtMs: null };
+  let keepAwakeTickTimer = null;
   const topbarMoreBtn = document.getElementById('topbar-more-btn');
   const topbarMoreMenuEl = document.getElementById('topbar-more-menu');
   const themeBtn = document.getElementById('btn-space-theme');
@@ -4926,12 +4931,92 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     syncDockPill(false);
     syncTopRoutineTooltip(activeSpaceId);
+    renderKeepAwakeTopUi();
+  });
+
+  const formatKeepAwakeShort = (st) => {
+    if (!st?.active) return '';
+    if (!st.expiresAtMs) return t('keepAwake.indefinite');
+    const mins = Math.ceil(Math.max(0, Number(st.expiresAtMs) - Date.now()) / 60000);
+    if (mins <= 1) return t('keepAwake.lessThanMin');
+    if (mins < 60) return t('keepAwake.minsShort', { m: mins });
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m === 0 ? t('keepAwake.hoursExact', { h }) : t('keepAwake.hoursShort', { h, m });
+  };
+
+  const stopKeepAwakeTick = () => {
+    if (keepAwakeTickTimer !== null) {
+      clearInterval(keepAwakeTickTimer);
+      keepAwakeTickTimer = null;
+    }
+  };
+
+  const syncKeepAwakeTick = () => {
+    const needTick =
+      lastKeepAwakeState.active &&
+      typeof lastKeepAwakeState.expiresAtMs === 'number' &&
+      !isMainSleeping &&
+      document.visibilityState === 'visible';
+    if (!needTick) {
+      stopKeepAwakeTick();
+      return;
+    }
+    if (keepAwakeTickTimer === null) {
+      keepAwakeTickTimer = setInterval(() => renderKeepAwakeTopUi(), 30000);
+    }
+  };
+
+  const renderKeepAwakeTopUi = (nextState) => {
+    if (nextState && typeof nextState === 'object') {
+      lastKeepAwakeState = {
+        active: Boolean(nextState.active),
+        mode: String(nextState.mode || (nextState.active ? 'indefinite' : 'off')),
+        expiresAtMs: typeof nextState.expiresAtMs === 'number' ? nextState.expiresAtMs : null,
+      };
+    }
+    const active = Boolean(lastKeepAwakeState.active);
+    const rem = active ? formatKeepAwakeShort(lastKeepAwakeState) : '';
+    const tip = active
+      ? t('keepAwake.activeTooltip', { remaining: rem })
+      : t('keepAwake.inactiveTooltip');
+    if (keepAwakeBtn) {
+      keepAwakeBtn.classList.toggle('is-active', active);
+      keepAwakeBtn.title = tip;
+      keepAwakeBtn.setAttribute('aria-label', tip);
+    }
+    if (keepAwakeLabelEl) {
+      keepAwakeLabelEl.hidden = !active;
+      keepAwakeLabelEl.textContent = rem;
+    }
+    syncKeepAwakeTick();
+  };
+
+  keepAwakeBtn?.addEventListener('click', () => {
+    const curMode = lastKeepAwakeState.active ? lastKeepAwakeState.mode : 'off';
+    const curIdx = KEEP_AWAKE_CYCLE.indexOf(curMode);
+    const nextMode = KEEP_AWAKE_CYCLE[(curIdx + 1) % KEEP_AWAKE_CYCLE.length];
+    tauriInvoke('keep_awake_set', { mode: nextMode })
+      .then((st) => renderKeepAwakeTopUi(st))
+      .catch(() => {});
   });
 
   // Keep all Tauri event subscriptions alive during sleep so Quick Capture,
   // audio blacklist sync, and cross-window events continue working in tray.
-  window.__TAURI__?.event?.listen?.('slate://main-sleep', () => setMainSleeping(true));
-  window.__TAURI__?.event?.listen?.('slate://main-wake', () => setMainSleeping(false));
+  window.__TAURI__?.event?.listen?.('slate://main-sleep', () => {
+    setMainSleeping(true);
+    stopKeepAwakeTick();
+  });
+  window.__TAURI__?.event?.listen?.('slate://main-wake', () => {
+    setMainSleeping(false);
+    renderKeepAwakeTopUi();
+  });
+  window.__TAURI__?.event?.listen?.('keep-awake-changed', (ev) => {
+    if (ev?.payload) renderKeepAwakeTopUi(ev.payload);
+  });
+  tauriInvoke('keep_awake_get')
+    .then((st) => renderKeepAwakeTopUi(st))
+    .catch(() => {});
   window.__TAURI__?.event?.listen?.('slate://palette-action', async (ev) => {
     const actionType = ev?.payload?.type;
     const actionId = ev?.payload?.id;

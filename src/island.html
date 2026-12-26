@@ -237,6 +237,78 @@
       cursor: not-allowed;
       transform: none;
     }
+    .island-awake-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: #fbbf24;
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.85);
+    }
+    .island-awake-dot[hidden] {
+      display: none !important;
+    }
+    .island-awake-btn {
+      width: auto;
+      min-width: 26px;
+      padding: 0 6px;
+      gap: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .island-awake-btn:hover {
+      background: rgba(251, 191, 36, 0.18);
+      border-color: rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+    }
+    .island-awake-btn.is-active {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: rgba(251, 191, 36, 0.58);
+      color: #fde68a;
+    }
+    .island-awake-btn.is-expanded {
+      box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4);
+    }
+    .island-awake-rem {
+      font-size: 10px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    .island-awake-rem[hidden] {
+      display: none !important;
+    }
+    .island-awake-chips {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: nowrap;
+    }
+    .island-awake-chip {
+      flex: 1 1 0;
+      height: 28px;
+      padding: 0 6px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.045);
+      color: #d1d5db;
+      font-size: 11px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .island-awake-chip:hover {
+      background: rgba(255, 255, 255, 0.11);
+      color: #ffffff;
+    }
+    .island-awake-chip.is-active {
+      background: rgba(245, 158, 11, 0.24);
+      border-color: rgba(251, 191, 36, 0.62);
+      color: #fef3c7;
+      font-weight: 600;
+    }
     .island-bottom {
       display: flex;
       align-items: center;
@@ -1012,6 +1084,26 @@
     .island-capsule.island-toast-ocr-ok .island-toast-progress-bar {
       background: linear-gradient(90deg, #7dd3fc, #38bdf8);
     }
+    .island-capsule.island-toast-ocr-ok .island-toast-actions {
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .island-capsule.island-toast-ocr-ok .island-toast-btn {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 11.5px;
+    }
+    .island-capsule.island-toast-keep-awake {
+      border-color: rgba(251, 191, 36, 0.5);
+    }
+    .island-capsule.island-toast-keep-awake .island-toast-icon {
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.2);
+    }
+    .island-capsule.island-toast-keep-awake .island-toast-progress-bar {
+      background: linear-gradient(90deg, #fde68a, #f59e0b);
+    }
     .island-capsule.island-toast-ocr-empty {
       border-color: rgba(245, 158, 11, 0.45);
     }
@@ -1228,6 +1320,7 @@
       <div class="island-main" id="island-main">
         <div class="island-top">
           <div class="island-eq" id="island-dot" aria-hidden="true"><span></span><span></span><span></span></div>
+          <span class="island-awake-dot" id="island-awake-dot" hidden></span>
           <div class="island-track">
             <span class="island-title" id="island-title" data-i18n="island.nothingPlaying">Nothing playing</span>
             <span class="island-artist" id="island-artist">Windows Media</span>
@@ -1307,6 +1400,24 @@
               <line x1="12" x2="12" y1="19" y2="22" />
             </svg>
           </button>
+          <button
+            type="button"
+            class="island-btn island-awake-btn"
+            id="island-awake-btn"
+            title="Keep Awake: Off"
+            data-i18n-title="keepAwake.inactiveTooltip"
+            aria-label="Keep Awake"
+            data-i18n-aria="keepAwake.title"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17 8h1a4 4 0 0 1 0 8h-1" />
+              <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+              <line x1="6" y1="2" x2="6" y2="4" />
+              <line x1="10" y1="2" x2="10" y2="4" />
+              <line x1="14" y1="2" x2="14" y2="4" />
+            </svg>
+            <span class="island-awake-rem" id="island-awake-rem" hidden></span>
+          </button>
         </div>
       </div>
 
@@ -1337,6 +1448,23 @@
               <span class="island-mixer-title" data-i18n="island.outputDeviceHeader">Output device</span>
             </div>
             <div class="island-devices-list" id="island-devices-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="island-accordion" id="island-awake-wrap">
+        <div class="island-accordion-inner">
+          <div class="island-devices-panel" id="island-awake-panel">
+            <div class="island-mixer-head">
+              <span class="island-mixer-title" data-i18n="keepAwake.title">Keep Awake</span>
+            </div>
+            <div class="island-awake-chips" id="island-awake-chips">
+              <button type="button" class="island-awake-chip" data-awake-mode="off" data-i18n="keepAwake.off">Off</button>
+              <button type="button" class="island-awake-chip" data-awake-mode="30m" data-i18n="keepAwake.m30">30m</button>
+              <button type="button" class="island-awake-chip" data-awake-mode="1h" data-i18n="keepAwake.h1">1h</button>
+              <button type="button" class="island-awake-chip" data-awake-mode="2h" data-i18n="keepAwake.h2">2h</button>
+              <button type="button" class="island-awake-chip" data-awake-mode="indefinite" data-i18n="keepAwake.indefinite">∞</button>
+            </div>
           </div>
         </div>
       </div>

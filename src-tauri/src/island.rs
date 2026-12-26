@@ -20,6 +20,28 @@ static PENDING_NOTIFICATIONS: OnceLock<Mutex<Vec<IslandNotificationPayload>>> = 
 static PENDING_SYS_NOTIFICATIONS: OnceLock<
     Mutex<Vec<crate::notifications::SystemNotificationPayload>>,
 > = OnceLock::new();
+static LAST_OCR_CONTEXT: OnceLock<Mutex<Option<OcrToastContext>>> = OnceLock::new();
+
+#[derive(Clone, Debug)]
+struct OcrToastContext {
+    text: String,
+    detected_url: Option<String>,
+}
+
+fn ocr_context_slot() -> &'static Mutex<Option<OcrToastContext>> {
+    LAST_OCR_CONTEXT.get_or_init(|| Mutex::new(None))
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum IslandInputMode {
@@ -64,6 +86,10 @@ pub struct IslandNotificationPayload {
     pub interactive: bool,
     #[serde(default)]
     pub actions: Vec<IslandNotificationAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_url: Option<String>,
 }
 
 fn default_notif_kind() -> String {
@@ -711,6 +737,8 @@ pub fn push_power_warning(
                 primary: true,
             },
         ],
+        ocr_text: None,
+        detected_url: None,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -726,6 +754,8 @@ pub fn push_power_info(app: &tauri::AppHandle, info_code: &str) {
         sound: "normal".to_string(),
         interactive: false,
         actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -749,37 +779,104 @@ pub fn push_mic_status_toast(
         sound: "normal".to_string(),
         interactive: false,
         actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
     };
     let _ = push_notification_internal(app, payload);
 }
 
-pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, preview: String) {
-    let compact = preview.split_whitespace().collect::<Vec<&str>>().join(" ");
-    let subtitle = if compact.chars().count() > 65 {
-        let mut s: String = compact.chars().take(64).collect();
+pub fn push_keep_awake_finished_toast(app: &tauri::AppHandle) {
+    let payload = IslandNotificationPayload {
+        id: "keep-awake-done".to_string(),
+        kind: "keep_awake_done".to_string(),
+        title: String::new(),
+        subtitle: String::new(),
+        urgency: "calm".to_string(),
+        duration_ms: 3200,
+        sound: "normal".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
+pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, full_text: String) {
+    if !found {
+        if let Ok(mut slot) = ocr_context_slot().lock() {
+            *slot = None;
+        }
+        let payload = IslandNotificationPayload {
+            id: "ocr-result".to_string(),
+            kind: "ocr_empty".to_string(),
+            title: String::new(),
+            subtitle: String::new(),
+            urgency: "warn".to_string(),
+            duration_ms: 2400,
+            sound: "normal".to_string(),
+            interactive: false,
+            actions: Vec::new(),
+            ocr_text: None,
+            detected_url: None,
+        };
+        let _ = push_notification_internal(app, payload);
+        return;
+    }
+
+    let bounded_text = truncate_utf8_bytes(full_text.trim(), 16 * 1024);
+    let detected_url = crate::ocr::extract_first_url(&bounded_text);
+    if let Ok(mut slot) = ocr_context_slot().lock() {
+        *slot = Some(OcrToastContext {
+            text: bounded_text.clone(),
+            detected_url: detected_url.clone(),
+        });
+    }
+
+    let compact = bounded_text
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ");
+    let subtitle = if compact.chars().count() > 120 {
+        let mut s: String = compact.chars().take(119).collect();
         s.push('…');
         s
     } else {
         compact
     };
+
+    let mut actions = vec![
+        IslandNotificationAction {
+            id: "ocr_to_note".to_string(),
+            label: "To Notepad".to_string(),
+            primary: true,
+        },
+        IslandNotificationAction {
+            id: "ocr_to_ai".to_string(),
+            label: "To AI Panel".to_string(),
+            primary: false,
+        },
+    ];
+    if detected_url.is_some() {
+        actions.push(IslandNotificationAction {
+            id: "ocr_open_url".to_string(),
+            label: "Open link".to_string(),
+            primary: false,
+        });
+    }
+
     let payload = IslandNotificationPayload {
         id: "ocr-result".to_string(),
-        kind: if found {
-            "ocr_ok".to_string()
-        } else {
-            "ocr_empty".to_string()
-        },
+        kind: "ocr_ok".to_string(),
         title: String::new(),
         subtitle,
-        urgency: if found {
-            "calm".to_string()
-        } else {
-            "warn".to_string()
-        },
-        duration_ms: 2400,
+        urgency: "calm".to_string(),
+        duration_ms: 6000,
         sound: "normal".to_string(),
-        interactive: false,
-        actions: Vec::new(),
+        interactive: true,
+        actions,
+        ocr_text: Some(bounded_text),
+        detected_url,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -806,6 +903,8 @@ pub fn push_pomodoro_toast(
         sound: "normal".to_string(),
         interactive: false,
         actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
     };
     push_notification_internal(&app, payload)
 }
@@ -840,6 +939,8 @@ pub fn push_deadline_toast(
         },
         interactive: false,
         actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
     };
     push_notification_internal(&app, payload)
 }
@@ -929,6 +1030,68 @@ pub fn island_notification_action(
             }
             restore_prev_foreground_hwnd_if_needed(true);
             push_power_info(&app, "cancelled");
+        }
+        "ocr_to_note" => {
+            let maybe_text = ocr_context_slot()
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|c| c.text.clone()));
+            if let Some(text) = maybe_text.filter(|s| !s.trim().is_empty()) {
+                let _ = app.emit_to(
+                    "main",
+                    "slate:quick-capture",
+                    serde_json::json!({
+                        "text": text,
+                        "targetType": "note",
+                        "spaceId": serde_json::Value::Null
+                    }),
+                );
+            }
+            if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
+                apply_island_input_mode(&win, IslandInputMode::ClickThrough);
+            }
+            restore_prev_foreground_hwnd_if_needed(true);
+            let _ = push_notification_internal(
+                &app,
+                IslandNotificationPayload {
+                    id: "ocr-note-saved".to_string(),
+                    kind: "ocr_note_saved".to_string(),
+                    title: String::new(),
+                    subtitle: String::new(),
+                    urgency: "calm".to_string(),
+                    duration_ms: 1800,
+                    sound: "normal".to_string(),
+                    interactive: false,
+                    actions: Vec::new(),
+                    ocr_text: None,
+                    detected_url: None,
+                },
+            );
+        }
+        "ocr_to_ai" => {
+            let maybe_text = ocr_context_slot()
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|c| c.text.clone()))
+                .unwrap_or_default();
+            let _ = hide_dynamic_island_after_toast_internal(&app, false);
+            crate::system_app::show_main_window(&app);
+            let _ = app.emit_to(
+                "main",
+                "slate:open-ai-with-text",
+                serde_json::json!({ "text": maybe_text }),
+            );
+        }
+        "ocr_open_url" => {
+            let maybe_url = ocr_context_slot()
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|c| c.detected_url.clone()));
+            let _ = hide_dynamic_island_after_toast_internal(&app, false);
+            if let Some(url) = maybe_url {
+                use tauri_plugin_opener::OpenerExt;
+                let _ = app.opener().open_url(&url, None::<&str>);
+            }
         }
         _ => {}
     }

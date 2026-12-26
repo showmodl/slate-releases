@@ -192,6 +192,8 @@ export function initAiDrawer() {
   const localFormEl = document.getElementById('ai-local-form');
   const localInputEl = document.getElementById('ai-local-input');
   const localSendBtn = document.getElementById('ai-local-send');
+  const ocrHintEl = document.getElementById('ai-ocr-hint');
+  let ocrHintTimer = null;
 
   if (!drawerEl || !edgeTriggerEl || !webHostEl || !localEl) return;
 
@@ -200,6 +202,9 @@ export function initAiDrawer() {
   let localHistory = loadLocalHistory();
   let activeModelId = 'local-model';
   let isOpen = false;
+  let aiPanelHoldOpen = false;
+  let holdOpenAt = 0;
+  let ocrInjectTimer = null;
   let isResizing = false;
   let isModalOpen = false;
   let isGridDragging = false;
@@ -388,11 +393,24 @@ export function initAiDrawer() {
     }
   };
 
-  const openDrawer = () => {
+  const setHoldOpen = (active) => {
+    aiPanelHoldOpen = Boolean(active);
+    if (aiPanelHoldOpen) {
+      holdOpenAt = Date.now();
+      clearAutoCloseTimer();
+    }
+    drawerEl.classList.toggle('ai-panel--hold-open', aiPanelHoldOpen);
+  };
+
+  const openDrawer = ({ holdOpen = false } = {}) => {
     if (isModalOpen) return;
     clearTimeout(edgeOpenTimer);
     edgeOpenTimer = null;
     clearAutoCloseTimer();
+
+    if (holdOpen) {
+      setHoldOpen(true);
+    }
 
     if (isOpen) {
       syncDrawerWebView();
@@ -434,6 +452,11 @@ export function initAiDrawer() {
     edgeOpenTimer = null;
     clearAutoCloseTimer();
     clearOpenSync();
+    if (ocrInjectTimer !== null) {
+      clearTimeout(ocrInjectTimer);
+      ocrInjectTimer = null;
+    }
+    setHoldOpen(false);
 
     // Hide child WebView2 first so it never remains floating while drawer slides out
     hideAllCloudWebViews();
@@ -508,7 +531,7 @@ export function initAiDrawer() {
 
   // Unpinned auto-hide via pointer distance on parent window (safe for WebView2 hover)
   window.addEventListener('mousemove', (e) => {
-    if (!isOpen || state.pinned || isResizing || isModalOpen) {
+    if (!isOpen || state.pinned || aiPanelHoldOpen || isResizing || isModalOpen) {
       clearAutoCloseTimer();
       return;
     }
@@ -518,7 +541,7 @@ export function initAiDrawer() {
       if (autoCloseTimer === null) {
         autoCloseTimer = setTimeout(() => {
           autoCloseTimer = null;
-          if (isOpen && !state.pinned && !isResizing && !isModalOpen) {
+          if (isOpen && !state.pinned && !aiPanelHoldOpen && !isResizing && !isModalOpen) {
             closeDrawer();
           }
         }, 320);
@@ -532,7 +555,9 @@ export function initAiDrawer() {
   window.addEventListener('blur', clearAutoCloseTimer);
 
   document.addEventListener('pointerdown', (e) => {
-    if (!isOpen || state.pinned || isResizing || isModalOpen) return;
+    if (!isOpen || isResizing || isModalOpen) return;
+    if (state.pinned && !aiPanelHoldOpen) return;
+    if (aiPanelHoldOpen && Date.now() - holdOpenAt < 250) return;
     if (
       drawerEl.contains(e.target) ||
       edgeTriggerEl.contains(e.target) ||
@@ -540,7 +565,11 @@ export function initAiDrawer() {
     ) {
       return;
     }
-    closeDrawer();
+    if (state.pinned) {
+      setHoldOpen(false);
+    } else {
+      closeDrawer();
+    }
   });
 
   window.addEventListener(
@@ -553,7 +582,7 @@ export function initAiDrawer() {
         return;
       }
 
-      if (e.key === 'Escape' && isOpen && !state.pinned && !isModalOpen) {
+      if (e.key === 'Escape' && isOpen && (!state.pinned || aiPanelHoldOpen) && !isModalOpen) {
         e.preventDefault();
         closeDrawer();
       }
@@ -864,11 +893,61 @@ export function initAiDrawer() {
     renderLmStatus();
     const emptyEl = messagesEl.querySelector('.ai-local-empty');
     if (emptyEl) emptyEl.textContent = t('ai.localEmptyReady');
+    if (ocrHintEl && !ocrHintEl.hidden) {
+      ocrHintEl.textContent = t('ocr.aiPasteHint');
+    }
     messagesEl.querySelectorAll('.ai-code-copy').forEach((btn) => {
       if (btn.dataset.state === 'copied') btn.textContent = t('common.copied');
       else if (btn.dataset.state === 'error') btn.textContent = t('common.error');
       else btn.textContent = t('common.copy');
     });
   });
+
+  window.__TAURI__?.event?.listen?.('slate:open-ai-with-text', (ev) => {
+    const incomingText = typeof ev?.payload?.text === 'string' ? ev.payload.text.trim() : '';
+    openDrawer({ holdOpen: true });
+    if (state.provider === 'local' && localInputEl && incomingText) {
+      const existing = localInputEl.value.trim();
+      localInputEl.value = existing ? `${existing}\n${incomingText}` : incomingText;
+      autoResizeInput();
+      setTimeout(() => localInputEl.focus(), 60);
+      return;
+    }
+    const prov = PROVIDERS[state.provider];
+    if (incomingText && prov?.id) {
+      if (ocrInjectTimer !== null) clearTimeout(ocrInjectTimer);
+      ocrInjectTimer = setTimeout(async () => {
+        ocrInjectTimer = null;
+        if (!isOpen || state.provider !== Object.keys(PROVIDERS).find((k) => PROVIDERS[k]?.id === prov.id)) {
+          return;
+        }
+        const ok = await queueAiInvoke('ai_panel_inject_text', {
+          panelId: prov.id,
+          text: incomingText,
+        });
+        if (!ok) {
+          ocrInjectTimer = setTimeout(() => {
+            ocrInjectTimer = null;
+            if (isOpen) {
+              queueAiInvoke('ai_panel_inject_text', {
+                panelId: prov.id,
+                text: incomingText,
+              });
+            }
+          }, 350);
+        }
+      }, 220);
+    }
+    if (ocrHintEl) {
+      ocrHintEl.textContent = t('ocr.aiPasteHint');
+      ocrHintEl.hidden = false;
+      if (ocrHintTimer !== null) clearTimeout(ocrHintTimer);
+      ocrHintTimer = setTimeout(() => {
+        ocrHintTimer = null;
+        if (ocrHintEl) ocrHintEl.hidden = true;
+      }, 3500);
+    }
+  });
+
   if (portToggleBtn) portToggleBtn.textContent = `:${getAiPort()}`;
 }

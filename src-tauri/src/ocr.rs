@@ -401,6 +401,204 @@ pub fn assemble_ocr_lines(raw_lines: &[String]) -> (String, usize) {
     (lines.join("\n"), count)
 }
 
+const URL_ALLOWED_TLDS: &[&str] = &[
+    "com", "org", "net", "io", "dev", "ai", "gg", "me", "ua", "ru", "uk", "de", "pl", "co", "tv",
+    "app", "xyz", "info", "edu", "gov", "be", "ly", "to", "sh", "cc", "pro", "site", "online",
+    "store", "tech", "cloud", "news", "live", "wiki",
+];
+
+fn normalize_ocr_protocol_spaces(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let prev_is_alnum = i > 0 && bytes[i - 1].is_ascii_alphanumeric();
+        if !prev_is_alnum {
+            let matched_scheme = if i + 5 <= bytes.len()
+                && bytes[i..i + 5].eq_ignore_ascii_case(b"https")
+            {
+                Some(("https://", 5usize))
+            } else if i + 4 <= bytes.len() && bytes[i..i + 4].eq_ignore_ascii_case(b"http") {
+                Some(("http://", 4usize))
+            } else {
+                None
+            };
+
+            if let Some((canonical, scheme_len)) = matched_scheme {
+                let mut j = i + scheme_len;
+                while j < bytes.len() && bytes[j] == b' ' {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b':' {
+                    j += 1;
+                    while j < bytes.len() && bytes[j] == b' ' {
+                        j += 1;
+                    }
+                    if j + 2 <= bytes.len() && bytes[j] == b'/' && bytes[j + 1] == b'/' {
+                        j += 2;
+                        while j < bytes.len() && bytes[j] == b' ' {
+                            j += 1;
+                        }
+                        out.push_str(canonical);
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn trim_url_edge_punctuation(raw: &str) -> String {
+    let mut s = raw
+        .trim_start_matches(|c: char| matches!(c, '(' | '[' | '{' | '<' | '"' | '\'' | '«'))
+        .to_string();
+
+    while let Some(last) = s.chars().last() {
+        if matches!(
+            last,
+            '.' | ',' | ';' | ':' | '!' | '?' | ']' | '}' | '>' | '"' | '\'' | '»'
+        ) {
+            s.pop();
+            continue;
+        }
+        if last == ')' {
+            let opens = s.chars().filter(|&c| c == '(').count();
+            let closes = s.chars().filter(|&c| c == ')').count();
+            if closes > opens {
+                s.pop();
+                continue;
+            }
+        }
+        break;
+    }
+    s
+}
+
+fn is_valid_bare_domain_token(clean: &str) -> bool {
+    let host_port = clean.split(['/', '?', '#']).next().unwrap_or("");
+    if host_port.is_empty() {
+        return false;
+    }
+    let host = if let Some((h, port)) = host_port.split_once(':') {
+        if port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().ok().is_none_or(|p| p == 0)
+        {
+            return false;
+        }
+        h
+    } else {
+        host_port
+    };
+
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    let tld = labels.last().copied().unwrap_or("").to_ascii_lowercase();
+    if !URL_ALLOWED_TLDS.contains(&tld.as_str()) {
+        return false;
+    }
+
+    for label in &labels {
+        if label.is_empty() {
+            return false;
+        }
+        let bytes = label.as_bytes();
+        if !bytes[0].is_ascii_alphanumeric() || !bytes[bytes.len() - 1].is_ascii_alphanumeric() {
+            return false;
+        }
+        if !bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+        if bytes.iter().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn extract_first_url(text: &str) -> Option<String> {
+    let normalized = normalize_ocr_protocol_spaces(text);
+
+    // Priority 1: full http:// or https:// URL.
+    let bytes = normalized.as_bytes();
+    let mut i = 0usize;
+    while i + 7 <= bytes.len() {
+        let is_https = i + 8 <= bytes.len() && bytes[i..i + 8].eq_ignore_ascii_case(b"https://");
+        let is_http = !is_https && bytes[i..i + 7].eq_ignore_ascii_case(b"http://");
+        if is_https || is_http {
+            let prefix_len = if is_https { 8 } else { 7 };
+            let rest = &normalized[i + prefix_len..];
+            let end_rel = rest
+                .find(|c: char| {
+                    c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>')
+                })
+                .unwrap_or(rest.len());
+            let raw = trim_url_edge_punctuation(&rest[..end_rel]);
+            let scheme = if is_https { "https://" } else { "http://" };
+            let candidate = format!("{scheme}{raw}");
+            if let Ok(parsed) = tauri::Url::parse(&candidate) {
+                if let Some(host) = parsed.host_str() {
+                    if !host.is_empty()
+                        && (host.contains('.') || host.eq_ignore_ascii_case("localhost"))
+                    {
+                        return Some(candidate);
+                    }
+                }
+            }
+            i += prefix_len + end_rel;
+            continue;
+        }
+        i += 1;
+    }
+
+    // Priority 2: www.* URLs.
+    for token in normalized.split_whitespace() {
+        if token.contains('@') || token.contains('\\') {
+            continue;
+        }
+        let clean = trim_url_edge_punctuation(token);
+        if clean.len() >= 5 && clean[..4].eq_ignore_ascii_case("www.") {
+            let candidate = format!("https://{clean}");
+            if let Ok(parsed) = tauri::Url::parse(&candidate) {
+                if parsed.host_str().is_some_and(|h| h.contains('.')) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    // Priority 3: bare domain with allowlisted TLD (excludes emails, paths, versions).
+    for token in normalized.split_whitespace() {
+        if token.contains('@') || token.contains('\\') || token.contains("://") {
+            continue;
+        }
+        let clean = trim_url_edge_punctuation(token);
+        if !is_valid_bare_domain_token(&clean) {
+            continue;
+        }
+        let candidate = format!("https://{clean}");
+        if let Ok(parsed) = tauri::Url::parse(&candidate) {
+            if parsed.host_str().is_some_and(|h| h.contains('.')) {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
 #[cfg(windows)]
 mod win_ocr {
     use super::{
@@ -1085,6 +1283,136 @@ pub async fn ocr_image_bytes(
     Ok(res)
 }
 
+#[tauri::command]
+pub fn ai_panel_inject_text(
+    app: tauri::AppHandle,
+    panel_id: Option<String>,
+    text: String,
+) -> Result<bool, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+
+    let target_wv = if let Some(id) = panel_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        app.get_webview(id)
+    } else {
+        ["ai-drawer-gemini", "ai-drawer-chatgpt", "ai-drawer-claude"]
+            .iter()
+            .find_map(|id| app.get_webview(id))
+    };
+
+    let Some(wv) = target_wv else {
+        return Ok(false);
+    };
+
+    let text_json = serde_json::to_string(&text).map_err(|e| e.to_string())?;
+    let js = format!(
+        r#"
+(() => {{
+  const TEXT = {text_json};
+  const SELECTORS = [
+    'rich-textarea .ql-editor[contenteditable="true"]',
+    '#prompt-textarea',
+    'div.ProseMirror[contenteditable="true"]',
+    'textarea:not([disabled]):not([readonly])',
+    '[contenteditable="true"][role="textbox"]'
+  ];
+
+  function isVisible(el) {{
+    if (!el || !el.isConnected) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 10 && rect.height > 10;
+  }}
+
+  function findInput() {{
+    for (const sel of SELECTORS) {{
+      const nodes = document.querySelectorAll(sel);
+      for (const node of nodes) {{
+        if (isVisible(node)) return node;
+      }}
+    }}
+    return null;
+  }}
+
+  function insertIntoInput(el) {{
+    try {{ window.focus(); }} catch {{}}
+    try {{ el.focus(); }} catch {{}}
+
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'INPUT') {{
+      const before = String(el.value || '');
+      let inserted = false;
+      try {{
+        if (typeof el.setSelectionRange === 'function') {{
+          el.setSelectionRange(before.length, before.length);
+        }}
+        inserted = Boolean(document.execCommand('insertText', false, TEXT));
+      }} catch {{}}
+      if (!inserted || String(el.value || '') === before) {{
+        const proto = tag === 'TEXTAREA' ? window.HTMLTextAreaElement?.prototype : window.HTMLInputElement?.prototype;
+        const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
+        const nextVal = before ? (before.endsWith('\n') || before.endsWith(' ') ? before + TEXT : before + '\n' + TEXT) : TEXT;
+        if (setter) setter.call(el, nextVal);
+        else el.value = nextVal;
+        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+      }}
+      return true;
+    }}
+
+    if (el.isContentEditable) {{
+      const before = String(el.innerText || el.textContent || '');
+      try {{
+        const sel = window.getSelection();
+        if (sel) {{
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }}
+      }} catch {{}}
+      let inserted = false;
+      try {{
+        inserted = Boolean(document.execCommand('insertText', false, TEXT));
+      }} catch {{}}
+      if (!inserted || String(el.innerText || el.textContent || '') === before) {{
+        const p = document.createElement('p');
+        p.textContent = TEXT;
+        el.appendChild(p);
+      }}
+      try {{
+        el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: TEXT }}));
+      }} catch {{
+        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      }}
+      return true;
+    }}
+    return false;
+  }}
+
+  let attempt = 0;
+  function tryOnce() {{
+    attempt += 1;
+    const el = findInput();
+    if (el && insertIntoInput(el)) return;
+    if (attempt < 5) {{
+      setTimeout(tryOnce, 250);
+    }}
+  }}
+  tryOnce();
+}})();
+"#
+    );
+
+    let _ = wv.set_focus();
+    wv.eval(js).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1198,5 +1526,36 @@ mod tests {
         assert_eq!(inv.len(), padded.len());
         assert_eq!(&inv[0..4], &[235, 225, 215, 255]);
         assert_eq!(&inv[dst_inner..dst_inner + 4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn extracts_first_url_from_multiline_ocr_text() {
+        assert_eq!(
+            super::extract_first_url("Посмотри тут https://example.com/test?a=1.").as_deref(),
+            Some("https://example.com/test?a=1")
+        );
+        assert_eq!(
+            super::extract_first_url("https: //github.com/showmodl/slate").as_deref(),
+            Some("https://github.com/showmodl/slate")
+        );
+        assert_eq!(
+            super::extract_first_url("www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(),
+            Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            super::extract_first_url("github.com/showmodl/slate/releases").as_deref(),
+            Some("https://github.com/showmodl/slate/releases")
+        );
+        assert_eq!(
+            super::extract_first_url("t.me/telegram").as_deref(),
+            Some("https://t.me/telegram")
+        );
+        assert_eq!(
+            super::extract_first_url("Wiki: (https://en.wikipedia.org/wiki/Rust_(language)).").as_deref(),
+            Some("https://en.wikipedia.org/wiki/Rust_(language)")
+        );
+        assert_eq!(super::extract_first_url("напиши на test@gmail.com"), None);
+        assert_eq!(super::extract_first_url("файл main.rs версия v2.2.1"), None);
+        assert_eq!(super::extract_first_url("обычный текст"), None);
     }
 }

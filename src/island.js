@@ -33,6 +33,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const deviceBtn = document.getElementById('island-device-btn');
   const deviceLabelEl = document.getElementById('island-device-label');
   const micBtn = document.getElementById('island-mic-btn');
+  const awakeDotEl = document.getElementById('island-awake-dot');
+  const awakeBtn = document.getElementById('island-awake-btn');
+  const awakeRemEl = document.getElementById('island-awake-rem');
+  const awakeWrapEl = document.getElementById('island-awake-wrap');
+  const awakePanelEl = document.getElementById('island-awake-panel');
+  const awakeChipBtns = Array.from(document.querySelectorAll('.island-awake-chip'));
   const mixerWrapEl = document.getElementById('island-mixer-wrap');
   const mixerPanelEl = document.getElementById('island-mixer-panel');
   const mixerAutoBtn = document.getElementById('island-mixer-auto');
@@ -104,6 +110,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let draggingMixerProc = null;
   let isMixerOpen = false;
   let isDevicesOpen = false;
+  let isAwakeOpen = false;
   let showAllQuiet = false;
   let showHiddenApps = false;
   let frozenMixerOrder = null;
@@ -120,6 +127,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let hiddenAudioAppsSet = new Set();
   let cachedDevices = [];
   let lastMicStatus = { available: true, muted: false, deviceName: null };
+  let lastKeepAwakeState = { active: false, mode: 'off', expiresAtMs: null };
 
   const PAUSE_GRACE_MS = 1800;
   const UNFREEZE_DELAY_MS = 320;
@@ -386,7 +394,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const compactH = measureCompactHeight();
-    const activePanel = isMixerOpen ? mixerPanelEl : isDevicesOpen ? devicesPanelEl : null;
+    const activePanel = isMixerOpen
+      ? mixerPanelEl
+      : isDevicesOpen
+        ? devicesPanelEl
+        : isAwakeOpen
+          ? awakePanelEl
+          : null;
     const panelH = activePanel ? Math.max(activePanel.offsetHeight, activePanel.scrollHeight) : 0;
     const targetHeight = activePanel
       ? Math.min(460, Math.ceil(compactH + panelH + 12))
@@ -397,8 +411,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (islandSleeping || !isVisible) return;
       mixerWrapEl?.classList.toggle('is-open', isMixerOpen);
       devicesWrapEl?.classList.toggle('is-open', isDevicesOpen);
+      awakeWrapEl?.classList.toggle('is-open', isAwakeOpen);
       volTargetBtn?.classList.toggle('is-expanded', isMixerOpen);
       deviceBtn?.classList.toggle('is-expanded', isDevicesOpen);
+      awakeBtn?.classList.toggle('is-expanded', isAwakeOpen);
     };
 
     if (targetHeight >= currentWindowHeight) {
@@ -411,7 +427,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ACCORDION_MS + 12;
       windowShrinkTimer = setTimeout(() => {
         windowShrinkTimer = null;
-        if (islandSleeping || !isVisible || isMixerOpen || isDevicesOpen) return;
+        if (islandSleeping || !isVisible || isMixerOpen || isDevicesOpen || isAwakeOpen) return;
         const freshCompactH = measureCompactHeight();
         currentWindowHeight = freshCompactH;
         invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: freshCompactH }).catch(() => {});
@@ -642,6 +658,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const resolveToastActionLabel = (action, kind) => {
     if (action?.id === 'power_snooze_15') return t('power.snooze15');
     if (action?.id === 'power_cancel') return t('power.cancel');
+    if (action?.id === 'ocr_to_note') return t('ocr.actionToNote');
+    if (action?.id === 'ocr_to_ai') return t('ocr.actionToAi');
+    if (action?.id === 'ocr_open_url') return t('ocr.actionOpenUrl');
     if (action?.label && String(action.label).trim()) return String(action.label).trim();
     if (action?.id === 'accept_greeting') return t('toast.openSlate');
     if (action?.id === 'open_main') return t('toast.openSlate');
@@ -671,6 +690,60 @@ document.addEventListener('DOMContentLoaded', () => {
     return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
   };
 
+  const formatKeepAwakeRemaining = (st) => {
+    if (!st?.active) return '';
+    if (!st.expiresAtMs) return t('keepAwake.indefinite');
+    const diffMs = Math.max(0, Number(st.expiresAtMs) - Date.now());
+    const mins = Math.ceil(diffMs / 60000);
+    if (mins <= 1) return t('keepAwake.lessThanMin');
+    if (mins < 60) return t('keepAwake.minsShort', { m: mins });
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m === 0 ? t('keepAwake.hoursExact', { h }) : t('keepAwake.hoursShort', { h, m });
+  };
+
+  const applyKeepAwakeState = (st) => {
+    if (st && typeof st === 'object') {
+      lastKeepAwakeState = {
+        active: Boolean(st.active),
+        mode: String(st.mode || (st.active ? 'indefinite' : 'off')),
+        expiresAtMs: typeof st.expiresAtMs === 'number' ? st.expiresAtMs : null,
+      };
+    }
+    const active = Boolean(lastKeepAwakeState.active);
+    const rem = active ? formatKeepAwakeRemaining(lastKeepAwakeState) : '';
+    const tip = active
+      ? t('keepAwake.activeTooltip', { remaining: rem })
+      : t('keepAwake.inactiveTooltip');
+
+    if (awakeDotEl) {
+      awakeDotEl.hidden = !active;
+      awakeDotEl.title = tip;
+    }
+    if (awakeBtn) {
+      awakeBtn.classList.toggle('is-active', active);
+      awakeBtn.title = tip;
+      awakeBtn.setAttribute('aria-label', tip);
+    }
+    if (awakeRemEl) {
+      awakeRemEl.hidden = !active;
+      awakeRemEl.textContent = rem;
+    }
+    awakeChipBtns.forEach((chip) => {
+      const m = chip.dataset.awakeMode || 'off';
+      chip.classList.toggle('is-active', (!active && m === 'off') || (active && m === lastKeepAwakeState.mode));
+    });
+  };
+
+  const refreshKeepAwake = async () => {
+    try {
+      const st = await invoke('keep_awake_get');
+      applyKeepAwakeState(st);
+    } catch {
+      // ignore
+    }
+  };
+
   const renderActiveToastText = (item) => {
     if (!item || !toastViewEl) return;
     const urgency =
@@ -683,6 +756,7 @@ document.addEventListener('DOMContentLoaded', () => {
       'island-toast-mic-unmuted',
       'island-toast-ocr-ok',
       'island-toast-ocr-empty',
+      'island-toast-keep-awake',
       'island-toast-pomodoro',
       'island-toast-deadline-reminder',
       'island-toast-deadline-expired',
@@ -691,7 +765,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const kind = item.kind || 'info';
     const isMicToast = kind === 'mic_muted' || kind === 'mic_unmuted';
-    const isOcrToast = kind === 'ocr_ok' || kind === 'ocr_empty';
+    const isOcrToast = kind === 'ocr_ok' || kind === 'ocr_empty' || kind === 'ocr_note_saved';
+    const isKeepAwakeToast = kind === 'keep_awake_done';
     const isPomodoroToast =
       kind === 'pomodoro_focus' ||
       kind === 'pomodoro_short' ||
@@ -713,10 +788,21 @@ document.addEventListener('DOMContentLoaded', () => {
       title = muted ? t('mic.mutedTitle') : t('mic.unmutedTitle');
       subtitle = subtitle ? localizeAudioDeviceName(subtitle) : '';
     } else if (isOcrToast) {
-      const ok = kind === 'ocr_ok';
+      const ok = kind === 'ocr_ok' || kind === 'ocr_note_saved';
       capsule.classList.add(ok ? 'island-toast-ocr-ok' : 'island-toast-ocr-empty');
       badge = 'OCR';
-      title = ok ? t('ocr.toastCopied') : t('ocr.toastEmpty');
+      title =
+        kind === 'ocr_note_saved'
+          ? t('ocr.toastSavedToNote')
+          : ok
+            ? t('ocr.toastCopied')
+            : t('ocr.toastEmpty');
+    } else if (isKeepAwakeToast) {
+      capsule.classList.add('island-toast-keep-awake');
+      badge = t('keepAwake.toastBadge');
+      icon = '☕';
+      title = t('keepAwake.finishedToast');
+      subtitle = '';
     } else if (isPomodoroToast) {
       capsule.classList.add('island-toast-pomodoro');
       badge = 'POMODORO';
@@ -781,7 +867,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (isMicToast) {
         toastIconEl.replaceChildren(makeMicToastSvg(kind === 'mic_muted'));
       } else if (isOcrToast) {
-        toastIconEl.textContent = kind === 'ocr_ok' ? '✓' : '○';
+        toastIconEl.textContent = kind === 'ocr_ok' || kind === 'ocr_note_saved' ? '✓' : '○';
       } else if (isPomodoroToast) {
         toastIconEl.replaceChildren(makePomodoroToastSvg(kind === 'pomodoro_focus'));
       } else if (isDeadlineReminder || isDeadlineExpired) {
@@ -803,7 +889,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (toastActionsEl) {
       toastActionsEl.replaceChildren();
-      const rawActions = Array.isArray(item.actions) ? item.actions : [];
+      const rawActions = Array.isArray(item.actions) ? [...item.actions] : [];
+      const detectedUrl = item.detectedUrl || item.detected_url || '';
+      if (
+        kind === 'ocr_ok' &&
+        detectedUrl &&
+        !rawActions.some((a) => a?.id === 'ocr_open_url')
+      ) {
+        rawActions.push({ id: 'ocr_open_url', label: t('ocr.actionOpenUrl'), primary: false });
+      }
       if (isInteractive && rawActions.length > 0) {
         toastActionsEl.hidden = false;
         rawActions.forEach((act) => {
@@ -864,13 +958,16 @@ document.addEventListener('DOMContentLoaded', () => {
     isHiding = false;
     isMixerOpen = false;
     isDevicesOpen = false;
+    isAwakeOpen = false;
     isPointerInside = false;
 
     document.body.classList.remove('slate-sleeping');
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
+    awakeWrapEl?.classList.remove('is-open');
     volTargetBtn?.classList.remove('is-expanded');
     deviceBtn?.classList.remove('is-expanded');
+    awakeBtn?.classList.remove('is-expanded');
     capsule.classList.remove('island-hiding');
 
     setLayerDom('toast');
@@ -998,13 +1095,16 @@ document.addEventListener('DOMContentLoaded', () => {
     isHiding = false;
     isMixerOpen = false;
     isDevicesOpen = false;
+    isAwakeOpen = false;
     isPointerInside = false;
 
     document.body.classList.remove('slate-sleeping');
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
+    awakeWrapEl?.classList.remove('is-open');
     volTargetBtn?.classList.remove('is-expanded');
     deviceBtn?.classList.remove('is-expanded');
+    awakeBtn?.classList.remove('is-expanded');
     capsule.classList.remove('island-hiding');
 
     setLayerDom('sys-notif');
@@ -1268,6 +1368,30 @@ document.addEventListener('DOMContentLoaded', () => {
       invoke('island_notification_action', {
         actionId,
         kind: item?.kind || 'power_warning',
+      }).catch(() => {});
+      return;
+    }
+    if (actionId === 'ocr_to_note') {
+      toastClosing = true;
+      stopToastTimer();
+      activeToast = null;
+      returnToMediaAfterToast = false;
+      invoke('island_notification_action', {
+        actionId,
+        kind: item?.kind || 'ocr_ok',
+      }).catch(() => {});
+      return;
+    }
+    if (actionId === 'ocr_to_ai' || actionId === 'ocr_open_url') {
+      toastClosing = true;
+      stopToastTimer();
+      notificationQueue.length = 0;
+      activeToast = null;
+      returnToMediaAfterToast = false;
+      enterIslandSleep();
+      invoke('island_notification_action', {
+        actionId,
+        kind: item?.kind || 'ocr_ok',
       }).catch(() => {});
       return;
     }
@@ -2166,6 +2290,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lastMediaState = media;
       }
       if (mixer) lastMixerState = mixer;
+      if (lastKeepAwakeState.active) applyKeepAwakeState();
       renderCombined();
     } catch {
       // ignore transient error
@@ -2199,6 +2324,7 @@ document.addEventListener('DOMContentLoaded', () => {
     draggingMixerProc = null;
     isMixerOpen = false;
     isDevicesOpen = false;
+    isAwakeOpen = false;
     frozenMixerOrder = null;
     lastTrackSig = null;
     activeToast = null;
@@ -2213,8 +2339,10 @@ document.addEventListener('DOMContentLoaded', () => {
     playBtn?.classList.remove('is-playing');
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
+    awakeWrapEl?.classList.remove('is-open');
     volTargetBtn?.classList.remove('is-expanded');
     deviceBtn?.classList.remove('is-expanded');
+    awakeBtn?.classList.remove('is-expanded');
     capsule.classList.remove(
       'island-visible',
       'is-visible',
@@ -2257,6 +2385,7 @@ document.addEventListener('DOMContentLoaded', () => {
     draggingMixerProc = null;
     isMixerOpen = false;
     isDevicesOpen = false;
+    isAwakeOpen = false;
     lastTrackSig = null;
     document.body.classList.remove('slate-sleeping');
 
@@ -2265,8 +2394,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
+    awakeWrapEl?.classList.remove('is-open');
     volTargetBtn?.classList.remove('is-expanded');
     deviceBtn?.classList.remove('is-expanded');
+    awakeBtn?.classList.remove('is-expanded');
     capsule.classList.remove('island-hiding');
 
     const compactH = measureCompactHeight();
@@ -2297,6 +2428,7 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshMedia();
     refreshOutputs();
     refreshMicStatus();
+    refreshKeepAwake();
     pollTimer = setInterval(refreshMedia, POLL_MS);
     armAutoHideTimer();
   }
@@ -2319,6 +2451,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const onPointerLeaveIsland = () => {
     if (!isPointerInside) return;
     isPointerInside = false;
+    if (activeLayer === 'toast' && activeToast?.interactive && !toastClosing) {
+      if (activeToast.kind === 'ocr_ok') {
+        toastRemainingMs = 2000;
+      }
+      toastLastTick = 0;
+      return;
+    }
     if (activeLayer === 'sys-notif' && activeSysNotif && !toastClosing) {
       toastRemainingMs = Math.max(toastRemainingMs, 2200);
       toastLastTick = 0;
@@ -2420,6 +2559,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       clearUnfreezeTimer();
       isDevicesOpen = false;
+      isAwakeOpen = false;
       isMixerOpen = true;
       frozenMixerOrder = null;
       clearAutoHideTimer();
@@ -2435,6 +2575,7 @@ document.addEventListener('DOMContentLoaded', () => {
       armAutoHideTimer();
     } else {
       isMixerOpen = false;
+      isAwakeOpen = false;
       scheduleUnfreeze();
       isDevicesOpen = true;
       clearAutoHideTimer();
@@ -2442,6 +2583,40 @@ document.addEventListener('DOMContentLoaded', () => {
       await refreshOutputs();
       if (isDevicesOpen) updateAccordionLayout();
     }
+  });
+
+  awakeBtn?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (isAwakeOpen) {
+      isAwakeOpen = false;
+      updateAccordionLayout();
+      armAutoHideTimer();
+    } else {
+      isMixerOpen = false;
+      isDevicesOpen = false;
+      scheduleUnfreeze();
+      isAwakeOpen = true;
+      clearAutoHideTimer();
+      applyKeepAwakeState();
+      updateAccordionLayout();
+    }
+  });
+
+  awakeChipBtns.forEach((chip) => {
+    chip.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const mode = chip.dataset.awakeMode || 'off';
+      invoke('keep_awake_set', { mode })
+        .then((st) => applyKeepAwakeState(st))
+        .catch(() => {})
+        .finally(() => {
+          isAwakeOpen = false;
+          updateAccordionLayout();
+          if (!islandSleeping && isVisible && activeLayer === 'media') {
+            armAutoHideTimer();
+          }
+        });
+    });
   });
 
   mixerAutoBtn?.addEventListener('click', () => {
@@ -2554,6 +2729,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
     });
+    listen('keep-awake-changed', (event) => {
+      if (event?.payload) {
+        applyKeepAwakeState(event.payload);
+      }
+    });
   }
 
   micBtn?.addEventListener('click', (ev) => {
@@ -2594,6 +2774,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sysCloseBtn) sysCloseBtn.title = t('island.dismissTooltip');
       } else if (activeLayer === 'media') {
         applyMicStatus(lastMicStatus);
+        applyKeepAwakeState();
         renderHiddenSection();
         if (cachedDevices.length > 0) renderDevicesPanel(cachedDevices);
         if (lastMediaState || lastMixerState) {
@@ -2608,6 +2789,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (Array.isArray(list)) applyHiddenAudioApps(list);
     })
     .catch(() => {});
+
+  refreshKeepAwake();
 
   invoke('get_dynamic_island_visible')
     .then((visible) => {

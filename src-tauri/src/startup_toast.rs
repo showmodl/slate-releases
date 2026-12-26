@@ -56,6 +56,8 @@ pub fn show_deadline_toast(
                 primary: false,
             },
         ],
+        ocr_text: None,
+        detected_url: None,
     };
     crate::island::push_notification_internal(&app, payload)
 }

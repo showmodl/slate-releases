@@ -301,6 +301,61 @@ body, html {
   color: #ffffff;
 }
 
+.keep-awake-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    transform 160ms var(--ease-spring);
+}
+
+.keep-awake-btn:hover {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.keep-awake-btn.is-active {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fde68a;
+}
+
+.keep-awake-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fbbf24;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.9);
+  display: none;
+  flex-shrink: 0;
+}
+
+.keep-awake-btn.is-active .keep-awake-dot {
+  display: inline-block;
+}
+
+.keep-awake-label[hidden] {
+  display: none !important;
+}
+
 #top-volume {
   -webkit-appearance: none;
   appearance: none;
@@ -2245,6 +2300,20 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
   background: rgba(239, 68, 68, 0.22);
   border-color: rgba(239, 68, 68, 0.45);
   color: #fca5a5;
+}
+
+.ai-ocr-hint {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.14);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.32);
+}
+
+.ai-ocr-hint[hidden] {
+  display: none !important;
 }
 
 .ai-drawer-body {

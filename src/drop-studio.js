@@ -62,32 +62,22 @@ function makeIconSvg(kind, size = 15) {
     svg.appendChild(n);
   };
 
-  if (kind === 'wifi') {
-    add('path', { d: 'M5 12.55a11 11 0 0 1 14.08 0' });
-    add('path', { d: 'M1.42 9a16 16 0 0 1 21.16 0' });
-    add('path', { d: 'M8.53 16.11a6 6 0 0 1 6.95 0' });
-    add('circle', { cx: '12', cy: '20', r: '1', fill: 'currentColor' });
-  } else if (kind === 'upload') {
+  if (kind === 'upload') {
     add('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' });
     add('polyline', { points: '17 8 12 3 7 8' });
     add('line', { x1: '12', y1: '3', x2: '12', y2: '15' });
-  } else if (kind === 'folder') {
-    add('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' });
   } else if (kind === 'copy') {
     add('rect', { x: '9', y: '9', width: '13', height: '13', rx: '2', ry: '2' });
     add('path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' });
   } else if (kind === 'close') {
     add('line', { x1: '18', y1: '6', x2: '6', y2: '18' });
     add('line', { x1: '6', y1: '6', x2: '18', y2: '18' });
-  } else if (kind === 'image') {
-    add('rect', { x: '3', y: '3', width: '18', height: '18', rx: '2', ry: '2' });
-    add('circle', { cx: '8.5', cy: '8.5', r: '1.5' });
-    add('polyline', { points: '21 15 16 10 5 21' });
-  } else if (kind === 'pdf') {
-    add('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' });
-    add('polyline', { points: '14 2 14 8 20 8' });
-    add('line', { x1: '8', y1: '13', x2: '16', y2: '13' });
-    add('line', { x1: '8', y1: '17', x2: '13', y2: '17' });
+  } else if (kind === 'qr') {
+    add('rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' });
+    add('rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' });
+    add('rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' });
+    add('rect', { x: '14', y: '14', width: '3', height: '3' });
+    add('path', { d: 'M21 14h-1v4h-3v3h4z' });
   } else if (kind === 'file') {
     add('path', { d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' });
     add('polyline', { points: '14 2 14 8 20 8' });
@@ -143,9 +133,7 @@ async function readClipboardText() {
 }
 
 export function normalizeDropStudioData(rawData) {
-  const tab = rawData?.activeTab;
-  const activeTab = tab === 'images' || tab === 'pdf' ? tab : 'drop';
-  return { activeTab };
+  return { activeTab: rawData?.activeTab === 'receive' ? 'receive' : 'send' };
 }
 
 export function cleanupDropStudioWidget(widgetId) {
@@ -159,7 +147,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   cleanupDropStudioWidget(widget.id);
 
   if (!widget.data || typeof widget.data !== 'object') {
-    widget.data = { activeTab: 'drop' };
+    widget.data = { activeTab: 'send' };
   }
   let activeTab = normalizeDropStudioData(widget.data).activeTab;
   let status = {
@@ -177,6 +165,8 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     sharedText: '',
     receivedItems: [],
   };
+  let wasRunning = false;
+  let qrExpanded = true;
   let busy = false;
   let disposed = false;
   let statusTimer = null;
@@ -187,24 +177,8 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   const cardEl = bodyEl.closest('.widget-card');
   const root = el('div', 'ds-root');
 
-  const tabsBar = el('div', 'ds-tabs');
-  tabsBar.setAttribute('role', 'tablist');
-  const tabDropBtn = el('button', 'ds-tab-btn');
-  tabDropBtn.type = 'button';
-  tabDropBtn.dataset.dsTab = 'drop';
-  const tabImgBtn = el('button', 'ds-tab-btn');
-  tabImgBtn.type = 'button';
-  tabImgBtn.dataset.dsTab = 'images';
-  const tabPdfBtn = el('button', 'ds-tab-btn');
-  tabPdfBtn.type = 'button';
-  tabPdfBtn.dataset.dsTab = 'pdf';
-  tabsBar.append(tabDropBtn, tabImgBtn, tabPdfBtn);
-
-  const feedbackEl = el('div', 'ds-feedback');
-  feedbackEl.hidden = true;
-
-  // --- Tab 1: Slate Drop ---
-  const dropPanel = el('div', 'ds-panel ds-drop-panel');
+  // --- Compact Wi-Fi session control bar ---
+  const sessionBar = el('div', 'ds-session-bar');
 
   const topRow = el('div', 'ds-top-row');
   const toggleBtn = el('button', 'ds-primary-btn');
@@ -213,7 +187,13 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   const badgeDot = el('span', 'ds-status-dot');
   const badgeText = el('span', 'ds-status-text');
   badgeEl.append(badgeDot, badgeText);
-  topRow.append(toggleBtn, badgeEl);
+  const qrToggleBtn = el('button', 'ds-qr-toggle-btn');
+  qrToggleBtn.type = 'button';
+  qrToggleBtn.hidden = true;
+  qrToggleBtn.appendChild(makeIconSvg('qr', 13));
+  const qrToggleLabel = el('span');
+  qrToggleBtn.appendChild(qrToggleLabel);
+  topRow.append(toggleBtn, badgeEl, qrToggleBtn);
 
   const urlRow = el('div', 'ds-url-row');
   urlRow.hidden = true;
@@ -228,11 +208,11 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   const dirRow = el('div', 'ds-dir-row');
   const dirLabel = el('span', 'ds-dir-label');
   const dirPath = el('span', 'ds-dir-path');
-  const changeDirBtn = el('button', 'ds-mini-btn');
-  changeDirBtn.type = 'button';
   const openDirBtn = el('button', 'ds-mini-btn');
   openDirBtn.type = 'button';
-  dirRow.append(dirLabel, dirPath, changeDirBtn, openDirBtn);
+  const changeDirBtn = el('button', 'ds-mini-btn');
+  changeDirBtn.type = 'button';
+  dirRow.append(dirLabel, dirPath, openDirBtn, changeDirBtn);
 
   const qrCard = el('div', 'ds-qr-card');
   qrCard.hidden = true;
@@ -244,20 +224,47 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   qrInfo.append(qrHintEl, copyUrlBtn);
   qrCard.append(qrPlate, qrInfo);
 
-  // Send to phone section
-  const sendSection = el('section', 'ds-section');
-  const sendHead = el('div', 'ds-section-head');
-  const sendTitle = el('span', 'ds-section-title');
-  const pickFilesBtn = el('button', 'ds-mini-btn');
-  pickFilesBtn.type = 'button';
-  sendHead.append(sendTitle, pickFilesBtn);
+  sessionBar.append(topRow, urlRow, warnEl, dirRow, qrCard);
+
+  const feedbackEl = el('div', 'ds-feedback');
+  feedbackEl.hidden = true;
+
+  // --- 2-section unified pill switcher: To phone / From phone ---
+  const tabsBar = el('div', 'slate-pill-switch ds-tabs');
+  tabsBar.setAttribute('role', 'tablist');
+
+  const tabSendBtn = el('button', 'slate-pill-btn ds-tab-btn');
+  tabSendBtn.type = 'button';
+  tabSendBtn.dataset.dsTab = 'send';
+  tabSendBtn.setAttribute('role', 'tab');
+
+  const tabRxBtn = el('button', 'slate-pill-btn ds-tab-btn');
+  tabRxBtn.type = 'button';
+  tabRxBtn.dataset.dsTab = 'receive';
+  tabRxBtn.setAttribute('role', 'tab');
+  const tabRxLabel = el('span');
+  const tabRxBadge = el('span', 'ds-tab-badge');
+  tabRxBadge.hidden = true;
+  tabRxBtn.append(tabRxLabel, tabRxBadge);
+
+  tabsBar.append(tabSendBtn, tabRxBtn);
+
+  // --- Section 1: To phone ---
+  const sendPanel = el('section', 'ds-panel ds-send-panel');
+  sendPanel.setAttribute('role', 'tabpanel');
 
   const dropzone = el('div', 'ds-dropzone');
   dropzone.appendChild(makeIconSvg('upload', 15));
   const dropHintEl = el('span', 'ds-drop-hint');
   dropzone.appendChild(dropHintEl);
 
-  const sharedList = el('div', 'ds-list');
+  const sendHead = el('div', 'ds-section-head');
+  const sendTitle = el('span', 'ds-section-title');
+  const pickFilesBtn = el('button', 'ds-mini-btn');
+  pickFilesBtn.type = 'button';
+  sendHead.append(sendTitle, pickFilesBtn);
+
+  const sharedList = el('div', 'ds-list ds-list-flex');
 
   const textRow = el('div', 'ds-text-row');
   const textInput = el('input', 'ds-text-input');
@@ -268,35 +275,19 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   sendTextBtn.type = 'button';
   textRow.append(textInput, clipBtn, sendTextBtn);
 
-  sendSection.append(sendHead, dropzone, sharedList, textRow);
+  sendPanel.append(sendHead, dropzone, sharedList, textRow);
 
-  // Received from phone section
-  const rxSection = el('section', 'ds-section');
+  // --- Section 2: From phone ---
+  const rxPanel = el('section', 'ds-panel ds-receive-panel');
+  rxPanel.setAttribute('role', 'tabpanel');
+
   const rxHead = el('div', 'ds-section-head');
   const rxTitle = el('span', 'ds-section-title');
-  rxHead.append(rxTitle);
-  const rxList = el('div', 'ds-list');
-  rxSection.append(rxHead, rxList);
+  rxHead.appendChild(rxTitle);
+  const rxList = el('div', 'ds-list ds-list-flex');
+  rxPanel.append(rxHead, rxList);
 
-  dropPanel.append(topRow, urlRow, warnEl, dirRow, qrCard, sendSection, rxSection);
-
-  // --- Tab 2: Images stub ---
-  const imgPanel = el('div', 'ds-panel ds-stub-panel');
-  const imgIcon = el('div', 'ds-stub-icon');
-  imgIcon.appendChild(makeIconSvg('image', 28));
-  const imgTitle = el('div', 'ds-stub-title');
-  const imgDesc = el('div', 'ds-stub-desc');
-  imgPanel.append(imgIcon, imgTitle, imgDesc);
-
-  // --- Tab 3: PDF stub ---
-  const pdfPanel = el('div', 'ds-panel ds-stub-panel');
-  const pdfIcon = el('div', 'ds-stub-icon');
-  pdfIcon.appendChild(makeIconSvg('pdf', 28));
-  const pdfTitle = el('div', 'ds-stub-title');
-  const pdfDesc = el('div', 'ds-stub-desc');
-  pdfPanel.append(pdfIcon, pdfTitle, pdfDesc);
-
-  root.append(tabsBar, feedbackEl, dropPanel, imgPanel, pdfPanel);
+  root.append(sessionBar, feedbackEl, tabsBar, sendPanel, rxPanel);
   bodyEl.replaceChildren(root);
 
   const showFeedback = (msg, isErr = false) => {
@@ -344,19 +335,38 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     }
   };
 
+  const syncReceivedBadge = () => {
+    const count = Array.isArray(status.receivedItems) ? status.receivedItems.length : 0;
+    tabRxBadge.hidden = count <= 0;
+    tabRxBadge.textContent = count > 99 ? '99+' : String(count);
+  };
+
+  const syncQrVisibility = () => {
+    const canShow = Boolean(status.running && status.qrSvg);
+    qrToggleBtn.hidden = !canShow;
+    qrToggleBtn.classList.toggle('is-active', canShow && qrExpanded);
+    qrToggleBtn.setAttribute('aria-expanded', String(canShow && qrExpanded));
+    qrToggleLabel.textContent = qrExpanded ? t('dropStudio.hideQrBtn') : t('dropStudio.showQrBtn');
+    qrCard.hidden = !(canShow && qrExpanded);
+  };
+
   const syncTabUi = () => {
-    const isDrop = activeTab === 'drop';
-    const isImg = activeTab === 'images';
-    const isPdf = activeTab === 'pdf';
-    tabDropBtn.classList.toggle('is-active', isDrop);
-    tabImgBtn.classList.toggle('is-active', isImg);
-    tabPdfBtn.classList.toggle('is-active', isPdf);
-    tabDropBtn.setAttribute('aria-selected', String(isDrop));
-    tabImgBtn.setAttribute('aria-selected', String(isImg));
-    tabPdfBtn.setAttribute('aria-selected', String(isPdf));
-    dropPanel.hidden = !isDrop;
-    imgPanel.hidden = !isImg;
-    pdfPanel.hidden = !isPdf;
+    const isSend = activeTab === 'send';
+    tabSendBtn.classList.toggle('is-active', isSend);
+    tabRxBtn.classList.toggle('is-active', !isSend);
+    tabSendBtn.setAttribute('aria-selected', String(isSend));
+    tabRxBtn.setAttribute('aria-selected', String(!isSend));
+    sendPanel.hidden = !isSend;
+    rxPanel.hidden = isSend;
+  };
+
+  const setActiveTab = (nextTab) => {
+    const normalized = nextTab === 'receive' ? 'receive' : 'send';
+    if (normalized === activeTab) return;
+    activeTab = normalized;
+    widget.data.activeTab = activeTab;
+    syncTabUi();
+    helpers?.scheduleSave?.();
   };
 
   const renderSharedList = () => {
@@ -399,9 +409,10 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
 
   const renderReceivedList = () => {
     const items = Array.isArray(status.receivedItems) ? status.receivedItems : [];
+    syncReceivedBadge();
     rxList.replaceChildren();
     if (!items.length) {
-      rxList.appendChild(el('div', 'ds-empty', t('dropStudio.noReceived')));
+      rxList.appendChild(el('div', 'ds-empty ds-empty-centered', t('dropStudio.noReceived')));
       return;
     }
     for (const it of items) {
@@ -454,9 +465,8 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   };
 
   const syncStrings = () => {
-    tabDropBtn.textContent = t('dropStudio.tabDrop');
-    tabImgBtn.textContent = t('dropStudio.tabImages');
-    tabPdfBtn.textContent = t('dropStudio.tabPdf');
+    tabSendBtn.textContent = t('dropStudio.tabToPhone');
+    tabRxLabel.textContent = t('dropStudio.tabFromPhone');
     toggleBtn.textContent = status.running ? t('dropStudio.stopBtn') : t('dropStudio.startBtn');
     toggleBtn.classList.toggle('is-running', Boolean(status.running));
     badgeEl.classList.toggle('is-online', Boolean(status.running));
@@ -474,22 +484,25 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     clipBtn.textContent = t('dropStudio.fromClipboardBtn');
     sendTextBtn.textContent = t('dropStudio.sendTextBtn');
     rxTitle.textContent = t('dropStudio.receivedTitle');
-    imgTitle.textContent = t('dropStudio.imagesTitle');
-    imgDesc.textContent = t('dropStudio.imagesComingSoon');
-    pdfTitle.textContent = t('dropStudio.pdfTitle');
-    pdfDesc.textContent = t('dropStudio.pdfComingSoon');
+    syncQrVisibility();
   };
 
   const applyStatus = (next) => {
     if (!next || typeof next !== 'object') return;
+    const prevRunning = wasRunning;
     status = { ...status, ...next };
+    wasRunning = Boolean(status.running);
+    if (!prevRunning && wasRunning) {
+      qrExpanded = true;
+    }
+
     dirPath.textContent = status.saveDir || '';
     dirPath.title = status.saveDir || '';
     urlRow.hidden = !status.running || !status.url;
     urlBtn.textContent = status.url || '';
     urlBtn.title = t('dropStudio.copyUrlBtn');
     warnEl.hidden = !(status.running && status.loopbackWarning);
-    qrCard.hidden = !(status.running && status.qrSvg);
+
     if (status.running && status.qrSvg && status.qrSvg !== lastQrRendered) {
       const svgNode = parseSvgElement(status.qrSvg);
       if (svgNode) {
@@ -500,6 +513,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
       qrPlate.replaceChildren();
       lastQrRendered = '';
     }
+
     if (typeof status.sharedText === 'string' && document.activeElement !== textInput) {
       textInput.value = status.sharedText;
     }
@@ -516,7 +530,10 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     if (!invoke) return;
     try {
       const next = await invoke('drop_share_files', { paths: clean });
-      if (next && !disposed) applyStatus(next);
+      if (next && !disposed) {
+        applyStatus(next);
+        setActiveTab('send');
+      }
     } catch (err) {
       showFeedback(t('common.errorPrefix', { error: err }), true);
     }
@@ -536,27 +553,22 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     }
   };
 
-  // Register drag-drop target using shared global listener from widgets-extra.js
   registerExternalDropTarget(widget.id, {
     widget,
     cardEl,
     dropzoneEl: dropzone,
     addPaths: (paths) => {
-      if (activeTab === 'drop') sharePaths(paths);
+      sharePaths(paths);
     },
   });
 
-  // Tab clicks
-  for (const btn of [tabDropBtn, tabImgBtn, tabPdfBtn]) {
-    btn.addEventListener('click', () => {
-      const nextTab = btn.dataset.dsTab;
-      if (nextTab === activeTab) return;
-      activeTab = nextTab;
-      widget.data.activeTab = activeTab;
-      syncTabUi();
-      helpers?.scheduleSave?.();
-    });
-  }
+  tabSendBtn.addEventListener('click', () => setActiveTab('send'));
+  tabRxBtn.addEventListener('click', () => setActiveTab('receive'));
+
+  qrToggleBtn.addEventListener('click', () => {
+    qrExpanded = !qrExpanded;
+    syncQrVisibility();
+  });
 
   toggleBtn.addEventListener('click', async () => {
     if (busy) return;

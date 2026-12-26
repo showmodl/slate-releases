@@ -1253,9 +1253,10 @@ export default {
     scopeSpace: 'Только для «{name}»',
   },
   dropStudio: {
-    tabDrop: 'Slate Drop',
-    tabImages: 'Картинки',
-    tabPdf: 'PDF',
+    tabToPhone: 'На телефон',
+    tabFromPhone: 'С телефона',
+    showQrBtn: 'Показать QR',
+    hideQrBtn: 'Скрыть QR',
     startBtn: 'Запустить Wi-Fi обмен',
     stopBtn: 'Остановить',
     statusOffline: 'Выключено',
@@ -1284,9 +1285,5 @@ export default {
     copyBtn: 'Копировать',
     copiedStatus: 'Скопировано',
     clipboardEmpty: 'Буфер обмена пуст',
-    imagesTitle: 'Конвертер изображений',
-    imagesComingSoon: 'Конвертер изображений (WEBP / PNG / JPG, сжатие, EXIF) — скоро в Батче 3B.',
-    pdfTitle: 'Инструменты PDF',
-    pdfComingSoon: 'Инструменты PDF (склейка фото в PDF, извлечение страниц) — скоро в Батче 3B.',
   },
 };

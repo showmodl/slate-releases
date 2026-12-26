@@ -82,38 +82,40 @@
       align-items: center;
       gap: 3px;
       padding: 3px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
     }
     .qp-tab-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       height: 26px;
-      padding: 0 10px;
-      border-radius: 7px;
+      padding: 0 11px;
+      border-radius: 999px;
       border: 1px solid transparent;
       background: transparent;
-      color: rgba(255, 255, 255, 0.58);
+      color: rgba(255, 255, 255, 0.62);
       font-size: 12px;
       font-weight: 500;
       font-family: inherit;
+      white-space: nowrap;
       cursor: pointer;
-      transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease, filter 140ms ease;
     }
     .qp-tab-btn svg {
       flex-shrink: 0;
       opacity: 0.78;
     }
-    .qp-tab-btn:hover {
+    .qp-tab-btn:not(.is-active):hover {
       color: #f3f4f6;
-      background: rgba(255, 255, 255, 0.04);
+      background: rgba(255, 255, 255, 0.07);
     }
     .qp-tab-btn.is-active {
-      background: rgba(var(--accent-rgb), 0.18);
-      border-color: rgba(var(--accent-rgb), 0.35);
+      background: rgba(var(--accent-rgb), 0.34);
+      border-color: rgba(var(--accent-rgb), 0.58);
       color: #ffffff;
+      font-weight: 600;
     }
     .qp-tab-btn.is-active svg {
       opacity: 1;
@@ -271,22 +273,22 @@
     }
     .capture-types {
       height: 32px;
-      padding: 2px;
-      border-radius: 9px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.07);
+      padding: 2px 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
       display: inline-flex;
       align-items: center;
       gap: 2px;
       flex-shrink: 0;
     }
     .capture-type-btn {
-      height: 26px;
-      padding: 0 9px;
-      border-radius: 6px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 999px;
       border: 1px solid transparent;
       background: transparent;
-      color: rgba(255, 255, 255, 0.56);
+      color: rgba(255, 255, 255, 0.62);
       font-size: 11.5px;
       font-weight: 500;
       font-family: inherit;
@@ -294,13 +296,15 @@
       white-space: nowrap;
       transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
-    .capture-type-btn:hover {
+    .capture-type-btn:not(.active):hover {
       color: #f3f4f6;
+      background: rgba(255, 255, 255, 0.07);
     }
     .capture-type-btn.active {
-      background: rgba(var(--accent-rgb), 0.18);
-      border-color: rgba(var(--accent-rgb), 0.34);
+      background: rgba(var(--accent-rgb), 0.34);
+      border-color: rgba(var(--accent-rgb), 0.58);
       color: #ffffff;
+      font-weight: 600;
     }
     .capture-space-select {
       height: 32px;
@@ -432,21 +436,21 @@
     .clip-filters {
       height: 34px;
       padding: 3px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
       display: inline-flex;
       align-items: center;
-      gap: 2px;
+      gap: 3px;
       flex-shrink: 0;
     }
     .clip-pill {
       height: 26px;
-      padding: 0 9px;
-      border-radius: 7px;
+      padding: 0 11px;
+      border-radius: 999px;
       border: 1px solid transparent;
       background: transparent;
-      color: rgba(255, 255, 255, 0.56);
+      color: rgba(255, 255, 255, 0.62);
       font-size: 11.5px;
       font-weight: 500;
       font-family: inherit;
@@ -454,13 +458,15 @@
       white-space: nowrap;
       transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
-    .clip-pill:hover {
+    .clip-pill:not(.is-active):hover {
       color: #f3f4f6;
+      background: rgba(255, 255, 255, 0.07);
     }
     .clip-pill.is-active {
       color: #ffffff;
-      border-color: rgba(var(--accent-rgb), 0.35);
-      background: rgba(var(--accent-rgb), 0.18);
+      font-weight: 600;
+      border-color: rgba(var(--accent-rgb), 0.58);
+      background: rgba(var(--accent-rgb), 0.34);
     }
     .clip-toolbar-actions {
       display: inline-flex;

@@ -1253,9 +1253,10 @@ export default {
     scopeSpace: 'Only for "{name}"',
   },
   dropStudio: {
-    tabDrop: 'Slate Drop',
-    tabImages: 'Images',
-    tabPdf: 'PDF',
+    tabToPhone: 'To phone',
+    tabFromPhone: 'From phone',
+    showQrBtn: 'Show QR',
+    hideQrBtn: 'Hide QR',
     startBtn: 'Start Wi-Fi share',
     stopBtn: 'Stop',
     statusOffline: 'Offline',
@@ -1284,9 +1285,5 @@ export default {
     copyBtn: 'Copy',
     copiedStatus: 'Copied',
     clipboardEmpty: 'Clipboard is empty',
-    imagesTitle: 'Image Converter',
-    imagesComingSoon: 'WEBP / PNG / JPG conversion, compression and EXIF cleanup — coming soon in Batch 3B.',
-    pdfTitle: 'PDF Tools',
-    pdfComingSoon: 'Merge images to PDF and extract pages — coming soon in Batch 3B.',
   },
 };

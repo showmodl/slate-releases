@@ -4477,7 +4477,8 @@ document.addEventListener('DOMContentLoaded', () => {
         bgLbl.textContent = t('theme.backgroundLabel');
 
         const bgTabs = document.createElement('div');
-        bgTabs.className = 'slate-row';
+        bgTabs.className = 'slate-pill-switch theme-bg-switch';
+        bgTabs.setAttribute('role', 'tablist');
         const modeBtns = new Map();
 
         const gradGrid = document.createElement('div');
@@ -4532,7 +4533,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const syncBgUi = () => {
           modeBtns.forEach((b, k) => {
-            b.classList.toggle('slate-btn-primary', theme.bgType === k);
+            const active = theme.bgType === k;
+            b.classList.toggle('is-active', active);
+            b.setAttribute('aria-selected', String(active));
           });
           gradGrid.hidden = theme.bgType !== 'gradient';
           imageRow.hidden = theme.bgType !== 'image';
@@ -4546,7 +4549,8 @@ document.addEventListener('DOMContentLoaded', () => {
         ].forEach((m) => {
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'slate-btn slate-btn-sm';
+          btn.className = 'slate-pill-btn';
+          btn.setAttribute('role', 'tab');
           btn.textContent = m.label;
           btn.addEventListener('click', () => {
             theme.bgType = m.id;

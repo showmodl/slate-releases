@@ -435,26 +435,40 @@ body.slate-resizing .widget-card,
 
 .note-mode-switch {
   display: inline-flex;
+  align-items: center;
+  gap: 2px;
   padding: 2px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  flex-shrink: 0;
 }
 
 .note-mode-btn {
   height: 22px;
-  padding: 0 8px;
-  border: none;
-  border-radius: 5px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: #9ca3af;
   font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.note-mode-btn.active {
-  background: rgba(var(--accent-rgb, 99, 102, 241), 0.28);
+.note-mode-btn:not(.active):not(.is-active):hover {
+  color: #f3f4f6;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.note-mode-btn.active,
+.note-mode-btn.is-active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.34);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.58);
   color: #ffffff;
+  font-weight: 600;
 }
 
 .note-fmt-group {
@@ -1252,32 +1266,38 @@ body.slate-resizing {
 .web-seg-group {
   display: inline-flex;
   align-items: center;
-  border-radius: 7px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(255, 255, 255, 0.03);
-  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
   flex-shrink: 0;
 }
 
 .web-seg-btn {
-  height: 22px;
-  padding: 0 7px;
-  border: none;
+  height: 21px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: #9ca3af;
   font-size: 10.5px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
-.web-seg-btn:hover {
+.web-seg-btn:not(.is-active):not(.active):hover {
   color: #f3f4f6;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.07);
 }
 
-.web-seg-btn.is-active {
+.web-seg-btn.is-active,
+.web-seg-btn.active {
   color: #ffffff;
+  font-weight: 600;
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.58);
   background: rgba(var(--accent-rgb, 99, 102, 241), 0.34);
 }
 
@@ -1768,10 +1788,10 @@ body.slate-resizing {
   flex-shrink: 0;
   max-width: 150px;
   height: 25px;
-  padding: 0 8px;
-  border-radius: 7px;
+  padding: 0 10px;
+  border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(255, 255, 255, 0.04);
   color: #9ca3af;
   font-size: 11.5px;
   font-weight: 500;
@@ -1780,15 +1800,16 @@ body.slate-resizing {
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-.shelf-tab:hover {
+.shelf-tab:not(.is-active):hover {
   background: rgba(255, 255, 255, 0.08);
   color: #f3f4f6;
 }
 
 .shelf-tab.is-active {
-  background: rgba(var(--accent-rgb, 99, 102, 241), 0.22);
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.34);
   border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.58);
   color: #ffffff;
+  font-weight: 600;
 }
 
 .shelf-tab.is-drop-target {
@@ -1826,7 +1847,7 @@ body.slate-resizing {
   width: 25px;
   height: 25px;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: 999px;
   border: 1px dashed rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.03);
   color: #cbd5e1;
@@ -2117,31 +2138,46 @@ body.slate-resizing {
 .pomo-modes {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  flex-wrap: nowrap;
   flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .pomo-mode-btn {
-  padding: 4px 9px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
+  flex: 1 1 0;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
   color: #9ca3af;
   font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
 }
 
-.pomo-mode-btn:hover {
+.pomo-mode-btn:not(.active):not(.is-active):hover {
   color: #f3f4f6;
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.07);
 }
 
-.pomo-mode-btn.active {
-  background: rgba(99, 102, 241, 0.25);
-  border-color: rgba(99, 102, 241, 0.6);
-  color: #eef2ff;
+.pomo-mode-btn.active,
+.pomo-mode-btn.is-active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.34);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.58);
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .pomo-min-wrap {

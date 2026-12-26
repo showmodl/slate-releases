@@ -90,6 +90,8 @@ pub struct IslandNotificationPayload {
     pub ocr_text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_color: Option<String>,
 }
 
 fn default_notif_kind() -> String {
@@ -739,6 +741,7 @@ pub fn push_power_warning(
         ],
         ocr_text: None,
         detected_url: None,
+        accent_color: None,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -756,6 +759,7 @@ pub fn push_power_info(app: &tauri::AppHandle, info_code: &str) {
         actions: Vec::new(),
         ocr_text: None,
         detected_url: None,
+        accent_color: None,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -781,6 +785,7 @@ pub fn push_mic_status_toast(
         actions: Vec::new(),
         ocr_text: None,
         detected_url: None,
+        accent_color: None,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -798,6 +803,31 @@ pub fn push_keep_awake_finished_toast(app: &tauri::AppHandle) {
         actions: Vec::new(),
         ocr_text: None,
         detected_url: None,
+        accent_color: None,
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
+pub fn push_screen_tool_toast(
+    app: &tauri::AppHandle,
+    kind: &str,
+    title: String,
+    subtitle: String,
+    accent_color: Option<String>,
+) {
+    let payload = IslandNotificationPayload {
+        id: format!("screen-tool-{kind}"),
+        kind: kind.to_string(),
+        title,
+        subtitle,
+        urgency: "calm".to_string(),
+        duration_ms: 2200,
+        sound: "normal".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
+        accent_color,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -819,6 +849,7 @@ pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, full_text: String) {
             actions: Vec::new(),
             ocr_text: None,
             detected_url: None,
+            accent_color: None,
         };
         let _ = push_notification_internal(app, payload);
         return;
@@ -877,6 +908,7 @@ pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, full_text: String) {
         actions,
         ocr_text: Some(bounded_text),
         detected_url,
+        accent_color: None,
     };
     let _ = push_notification_internal(app, payload);
 }
@@ -905,6 +937,7 @@ pub fn push_pomodoro_toast(
         actions: Vec::new(),
         ocr_text: None,
         detected_url: None,
+        accent_color: None,
     };
     push_notification_internal(&app, payload)
 }
@@ -941,6 +974,7 @@ pub fn push_deadline_toast(
         actions: Vec::new(),
         ocr_text: None,
         detected_url: None,
+        accent_color: None,
     };
     push_notification_internal(&app, payload)
 }
@@ -1065,6 +1099,7 @@ pub fn island_notification_action(
                     actions: Vec::new(),
                     ocr_text: None,
                     detected_url: None,
+                    accent_color: None,
                 },
             );
         }

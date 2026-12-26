@@ -1850,6 +1850,10 @@ pub(crate) fn read_clipboard_image_bmp_bytes(
     wrap_dib_as_bmp(&dib)
 }
 
+pub(crate) fn write_dib_to_clipboard(dib: &[u8]) -> Result<(), String> {
+    win_listener::write_clipboard_dib(dib, None)
+}
+
 pub(crate) fn store_and_write_text_to_clipboard(
     app: &tauri::AppHandle,
     state: &ClipboardState,

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate Color Picker</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      cursor: crosshair;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    canvas.stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    #screen-canvas { z-index: 1; }
+    #overlay-canvas { z-index: 2; pointer-events: none; }
+    .hint-pill {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 6;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(11, 14, 20, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f4f6fa;
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+      pointer-events: none;
+      backdrop-filter: blur(12px);
+      white-space: nowrap;
+    }
+    .hud {
+      position: fixed;
+      z-index: 8;
+      width: 210px;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .hud[hidden] { display: none; }
+    .mag-wrap {
+      width: 132px;
+      height: 132px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      background: #0d1016;
+    }
+    #mag-canvas {
+      width: 132px;
+      height: 132px;
+      display: block;
+      image-rendering: pixelated;
+    }
+    .hud-card {
+      background: rgba(11, 14, 20, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 10px;
+      padding: 8px 9px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .hud-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 2px;
+    }
+    .swatch-lg {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      flex-shrink: 0;
+    }
+    .coords {
+      font-size: 10.5px;
+      color: rgba(214, 224, 245, 0.72);
+      font-variant-numeric: tabular-nums;
+    }
+    .fmt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 2px 5px;
+      border-radius: 5px;
+      font-size: 11px;
+      color: rgba(226, 232, 240, 0.72);
+      font-variant-numeric: tabular-nums;
+    }
+    .fmt-row.is-active {
+      background: rgba(96, 165, 250, 0.22);
+      color: #fff;
+      font-weight: 600;
+    }
+    .fmt-label {
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      opacity: 0.75;
+    }
+    .hud-hints {
+      margin-top: 2px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 10px;
+      color: rgba(203, 213, 225, 0.68);
+      text-align: center;
+    }
+    .ruler-badge {
+      position: fixed;
+      z-index: 9;
+      padding: 5px 9px;
+      border-radius: 7px;
+      background: rgba(11, 14, 20, 0.92);
+      border: 1px solid rgba(96, 165, 250, 0.55);
+      color: #f4f7ff;
+      font-size: 11.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+    .ruler-badge[hidden] { display: none; }
+    .history-dock {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(11, 14, 20, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+      backdrop-filter: blur(12px);
+      cursor: default;
+    }
+    .history-dock[hidden] { display: none; }
+    .history-label {
+      font-size: 10.5px;
+      color: rgba(203, 213, 225, 0.72);
+      margin-right: 2px;
+    }
+    .history-swatch {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      padding: 0;
+      cursor: pointer;
+      transition: transform 90ms ease;
+    }
+    .history-swatch:hover { transform: scale(1.16); }
+  </style>
+</head>
+<body>
+  <canvas class="stage" id="screen-canvas"></canvas>
+  <canvas class="stage" id="overlay-canvas"></canvas>
+  <div class="hint-pill" id="hint-pill"></div>
+
+  <div class="hud" id="hud" hidden>
+    <div class="mag-wrap"><canvas id="mag-canvas" width="132" height="132"></canvas></div>
+    <div class="hud-card">
+      <div class="hud-top">
+        <span class="swatch-lg" id="hud-swatch"></span>
+        <span class="coords" id="hud-coords">0, 0</span>
+      </div>
+      <div class="fmt-row" data-fmt="hex"><span class="fmt-label">HEX</span><span id="val-hex">#000000</span></div>
+      <div class="fmt-row" data-fmt="rgb"><span class="fmt-label">RGB</span><span id="val-rgb">rgb(0, 0, 0)</span></div>
+      <div class="fmt-row" data-fmt="hsl"><span class="fmt-label">HSL</span><span id="val-hsl">hsl(0, 0%, 0%)</span></div>
+      <div class="hud-hints" id="hud-hints"></div>
+    </div>
+  </div>
+
+  <div class="ruler-badge" id="ruler-badge" hidden></div>
+
+  <div class="history-dock" id="history-dock" hidden>
+    <span class="history-label" id="history-label"></span>
+  </div>
+
+  <script type="module" src="picker.js"></script>
+</body>
+</html>

@@ -462,6 +462,18 @@ const ICON_PATHS = {
     '<path d="M7 21H5a2 2 0 0 1-2-2v-2"/>',
     '<line x1="7" y1="12" x2="17" y2="12"/>',
   ],
+  eyedropper: [
+    '<path d="m2 22 1-1h3l9-9"/>',
+    '<path d="M3 21v-3l9-9"/>',
+    '<path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>',
+  ],
+  ruler: [
+    '<path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/>',
+    '<path d="m14.5 12.5 2-2"/>',
+    '<path d="m11.5 9.5 2-2"/>',
+    '<path d="m8.5 6.5 2-2"/>',
+    '<path d="m17.5 15.5 2-2"/>',
+  ],
   file: [
     '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>',
     '<polyline points="14 2 14 8 20 8"/>',
@@ -969,6 +981,33 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         subtitle: '',
         keywords: 'ocr extract scan text screen photo video \u0442\u0435\u043a\u0441\u0442 \u0441\u043a\u0440\u0438\u043d \u0444\u043e\u0442\u043e \u0432\u0438\u0434\u0435\u043e \u0440\u043e\u0437\u043f\u0456\u0437\u043d\u0430\u0442\u0438 \u0440\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0442\u044c',
         kind: 'screen-ocr',
+      },
+      {
+        id: 'slate:screen-pin',
+        category: 'slate',
+        icon: 'pin',
+        title: t('palette.actionScreenPin'),
+        subtitle: 'Alt + Shift + P',
+        keywords: 'pin screen pin freeze region float crop \u0437\u0430\u043a\u0440\u0435\u043f\u0438\u0442\u044c \u043f\u0438\u043d \u044d\u043a\u0440\u0430\u043d \u0444\u0440\u0430\u0433\u043c\u0435\u043d\u0442 \u0437\u0430\u043a\u0440\u0456\u043f\u0438\u0442\u0438 \u0435\u043a\u0440\u0430\u043d',
+        kind: 'screen-pin',
+      },
+      {
+        id: 'slate:color-picker',
+        category: 'slate',
+        icon: 'eyedropper',
+        title: t('palette.actionColorPicker'),
+        subtitle: 'Alt + Shift + C',
+        keywords: 'color picker eyedropper hex rgb hsl pip \u0446\u0432\u0435\u0442 \u043f\u0438\u043f\u0435\u0442\u043a\u0430 \u043a\u043e\u043b\u0456\u0440 \u043f\u0456\u043f\u0435\u0442\u043a\u0430',
+        kind: 'color-picker',
+      },
+      {
+        id: 'slate:pixel-ruler',
+        category: 'slate',
+        icon: 'ruler',
+        title: t('palette.actionPixelRuler'),
+        subtitle: '',
+        keywords: 'ruler measure pixel size distance \u043b\u0438\u043d\u0435\u0439\u043a\u0430 \u0438\u0437\u043c\u0435\u0440\u0438\u0442\u044c \u043f\u0438\u043a\u0441\u0435\u043b\u0438 \u043b\u0456\u043d\u0456\u0439\u043a\u0430 \u0432\u0438\u043c\u0456\u0440\u044f\u0442\u0438',
+        kind: 'pixel-ruler',
       },
       {
         id: 'slate:manage-snippets',
@@ -1486,6 +1525,30 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         setTimeout(() => {
           invoke('start_screen_ocr').catch(() => {});
         }, 60);
+        return;
+      }
+
+      if (item.kind === 'screen-pin') {
+        await onClose(false);
+        setTimeout(() => {
+          invoke('start_screen_pin').catch(() => {});
+        }, 80);
+        return;
+      }
+
+      if (item.kind === 'color-picker') {
+        await onClose(false);
+        setTimeout(() => {
+          invoke('start_color_picker', { mode: 'picker' }).catch(() => {});
+        }, 80);
+        return;
+      }
+
+      if (item.kind === 'pixel-ruler') {
+        await onClose(false);
+        setTimeout(() => {
+          invoke('start_color_picker', { mode: 'ruler' }).catch(() => {});
+        }, 80);
         return;
       }
 

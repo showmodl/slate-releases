@@ -15,6 +15,7 @@ mod ocr;
 mod power_timer;
 mod quick_capture;
 mod routines;
+mod screen_tools;
 mod sessions;
 mod settings;
 mod startup_toast;
@@ -179,6 +180,7 @@ pub fn run() {
         .manage(file_search::FileSearchState::default())
         .manage(notifications::NotificationHistoryState::default())
         .manage(ocr::OcrOverlayState::default())
+        .manage(screen_tools::ScreenToolsState::default())
         .setup(|app| {
             let initial_settings = settings::load_settings_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
@@ -418,6 +420,18 @@ pub fn run() {
             ocr::ocr_clipboard_image,
             ocr::ocr_image_bytes,
             ocr::ai_panel_inject_text,
+            screen_tools::start_screen_pin,
+            screen_tools::start_color_picker,
+            screen_tools::get_overlay_capture_meta,
+            screen_tools::get_overlay_capture_bmp,
+            screen_tools::cancel_screen_overlay,
+            screen_tools::create_screen_pin,
+            screen_tools::get_pin_meta,
+            screen_tools::get_pin_image_bmp,
+            screen_tools::resize_pin_window,
+            screen_tools::copy_pin_to_clipboard,
+            screen_tools::close_pin_window,
+            screen_tools::complete_picker_copy,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update
@@ -438,6 +452,7 @@ pub fn run() {
                     keep_awake::shutdown_keep_awake(app_handle);
                     notifications::restore_windows_dnd_on_exit(app_handle);
                     clipboard::stop_clipboard_listener();
+                    screen_tools::close_all_screen_tools(app_handle);
                     system_app::cleanup_tray(app_handle);
                 }
                 _ => {}

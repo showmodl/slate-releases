@@ -774,6 +774,9 @@ document.addEventListener('DOMContentLoaded', () => {
       kind === 'pomodoro';
     const isDeadlineReminder = kind === 'deadline_reminder';
     const isDeadlineExpired = kind === 'deadline_expired';
+    const isScreenPinCopied = kind === 'screen_pin_copied';
+    const isPickerColorCopied = kind === 'picker_color_copied';
+    const isPickerRulerCopied = kind === 'picker_ruler_copied';
     const isInteractive = Boolean(item.interactive || (Array.isArray(item.actions) && item.actions.length > 0));
 
     let badge = t('toast.infoBadge');
@@ -859,6 +862,20 @@ document.addEventListener('DOMContentLoaded', () => {
         ? t('power.snoozedToast')
         : t('power.cancelledToast');
       subtitle = '';
+    } else if (isScreenPinCopied) {
+      badge = t('screenTools.toastPinBadge');
+      icon = '✓';
+      title = t('screenTools.toastPinCopied');
+      subtitle = '';
+    } else if (isPickerColorCopied) {
+      badge = t('screenTools.toastPickerBadge');
+      title = t('screenTools.toastColorCopied');
+      subtitle = String(item.subtitle || '');
+    } else if (isPickerRulerCopied) {
+      badge = t('screenTools.toastRulerBadge');
+      icon = '\u2316';
+      title = t('screenTools.toastRulerCopied');
+      subtitle = String(item.subtitle || '');
     } else {
       icon = urgency === 'critical' ? '!' : urgency === 'warn' ? '⏰' : '✦';
     }
@@ -872,6 +889,12 @@ document.addEventListener('DOMContentLoaded', () => {
         toastIconEl.replaceChildren(makePomodoroToastSvg(kind === 'pomodoro_focus'));
       } else if (isDeadlineReminder || isDeadlineExpired) {
         toastIconEl.replaceChildren(makeDeadlineToastSvg(isDeadlineExpired));
+      } else if (isPickerColorCopied) {
+        const rawColor = String(item.accentColor || item.accent_color || '').trim();
+        const swatch = document.createElement('span');
+        swatch.className = 'island-toast-color-swatch';
+        swatch.style.background = /^#[0-9A-Fa-f]{6}$/.test(rawColor) ? rawColor : '#60a5fa';
+        toastIconEl.replaceChildren(swatch);
       } else {
         toastIconEl.textContent = icon;
       }

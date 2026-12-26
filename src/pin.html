@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate Pin</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    #pin-root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      cursor: grab;
+      background: #0d1016;
+      transition: opacity 90ms ease;
+    }
+    #pin-root:active { cursor: grabbing; }
+    #pin-img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: fill;
+      image-rendering: high-quality;
+      pointer-events: none;
+    }
+    .pin-frame {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.36);
+      z-index: 3;
+    }
+    .pin-toolbar {
+      position: fixed;
+      top: 6px;
+      right: 6px;
+      z-index: 10;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 8px;
+      background: rgba(11, 14, 20, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(10px);
+      opacity: 0;
+      transform: translateY(-2px);
+      transition: opacity 120ms ease, transform 120ms ease;
+      pointer-events: none;
+    }
+    #pin-root:hover .pin-toolbar {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .pin-btn {
+      width: 24px;
+      height: 22px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: rgba(242, 246, 255, 0.88);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      font-size: 11px;
+      font-weight: 600;
+      transition: background 100ms ease, color 100ms ease;
+    }
+    .pin-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+    }
+    .pin-btn.is-close:hover {
+      background: rgba(239, 68, 68, 0.8);
+    }
+    .pin-btn svg {
+      width: 13px;
+      height: 13px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.85;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .pin-badge {
+      position: fixed;
+      left: 8px;
+      bottom: 8px;
+      z-index: 9;
+      padding: 3px 7px;
+      border-radius: 6px;
+      background: rgba(11, 14, 20, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #f4f7ff;
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 140ms ease;
+    }
+    .pin-badge.is-visible { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="pin-root">
+    <img id="pin-img" alt="" draggable="false" />
+    <div class="pin-frame"></div>
+    <div class="pin-toolbar" id="pin-toolbar">
+      <button type="button" class="pin-btn" id="btn-copy">
+        <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      </button>
+      <button type="button" class="pin-btn" id="btn-reset">1:1</button>
+      <button type="button" class="pin-btn" id="btn-opacity">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button type="button" class="pin-btn is-close" id="btn-close">
+        <svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="pin-badge" id="pin-badge"></div>
+  </div>
+  <script type="module" src="pin.js"></script>
+</body>
+</html>

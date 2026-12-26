@@ -27,6 +27,8 @@ struct RegisteredHotkeys {
     quick_capture: Option<Shortcut>,
     toggle_mic_mute: Option<Shortcut>,
     screen_ocr: Option<Shortcut>,
+    screen_pin: Option<Shortcut>,
+    color_picker: Option<Shortcut>,
 }
 
 fn registered_slot() -> &'static Mutex<RegisteredHotkeys> {
@@ -142,6 +144,32 @@ fn parse_shortcut(raw: &str) -> Result<Shortcut, String> {
     Shortcut::from_str(&normalized).map_err(|_| "invalid".to_string())
 }
 
+fn register_fixed_screen_tool_hotkeys(
+    gs: &tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>,
+    next: &mut RegisteredHotkeys,
+) {
+    for (action, raw) in [
+        ("screenPin", "Alt+Shift+P"),
+        ("colorPicker", "Alt+Shift+C"),
+    ] {
+        match parse_shortcut(raw) {
+            Ok(sc) => match gs.register(sc) {
+                Ok(()) => match action {
+                    "screenPin" => next.screen_pin = Some(sc),
+                    "colorPicker" => next.color_picker = Some(sc),
+                    _ => {}
+                },
+                Err(err) => {
+                    eprintln!("Slate hotkey '{action}' ({raw}) unavailable: {err}");
+                }
+            },
+            Err(_) => {
+                eprintln!("Slate hotkey '{action}' ({raw}) invalid");
+            }
+        }
+    }
+}
+
 fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -177,6 +205,8 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
             }
         }
     }
+
+    register_fixed_screen_tool_hotkeys(&gs, &mut next);
 
     if let Ok(mut guard) = registered_slot().lock() {
         *guard = next;
@@ -215,6 +245,8 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
             _ => {}
         }
     }
+
+    register_fixed_screen_tool_hotkeys(&gs, &mut next);
 
     if let Ok(mut guard) = registered_slot().lock() {
         *guard = next;
@@ -301,6 +333,26 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
             .name("slate-ocr-open".to_string())
             .spawn(move || {
                 let _ = crate::ocr::open_ocr_overlay(&app_handle);
+            });
+    } else if reg.screen_pin.as_ref() == Some(shortcut) {
+        if guard_games && is_fullscreen_game_active() {
+            return;
+        }
+        let app_handle = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("slate-pin-open".to_string())
+            .spawn(move || {
+                let _ = crate::screen_tools::open_pin_overlay(&app_handle);
+            });
+    } else if reg.color_picker.as_ref() == Some(shortcut) {
+        if guard_games && is_fullscreen_game_active() {
+            return;
+        }
+        let app_handle = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("slate-picker-open".to_string())
+            .spawn(move || {
+                let _ = crate::screen_tools::open_picker_overlay(&app_handle, "picker");
             });
     }
 }

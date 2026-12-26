@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate Screen Pin</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: transparent;
+      cursor: crosshair;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    #bg-canvas { z-index: 1; }
+    #ui-canvas { z-index: 2; pointer-events: none; }
+    .hint-pill {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(11, 14, 20, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f4f6fa;
+      font-size: 12.5px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+      pointer-events: none;
+      backdrop-filter: blur(12px);
+    }
+    .size-badge {
+      position: fixed;
+      z-index: 6;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: rgba(10, 13, 19, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #e5edff;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+      white-space: nowrap;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+    }
+    .size-badge[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="bg-canvas"></canvas>
+  <canvas id="ui-canvas"></canvas>
+  <div class="hint-pill" id="hint-pill"></div>
+  <div class="size-badge" id="size-badge" hidden></div>
+  <script type="module" src="pin-overlay.js"></script>
+</body>
+</html>

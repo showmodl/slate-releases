@@ -889,6 +889,73 @@ mod win_ocr {
         .map_err(|e| format!("SoftwareBitmap creation failed: {e}"))
     }
 
+    pub fn capture_screen_rect_bgra_1to1(
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    ) -> Result<Vec<u8>, String> {
+        if w <= 0 || h <= 0 {
+            return Err("invalid_capture_size".to_string());
+        }
+        let byte_len = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| "capture_overflow".to_string())?;
+
+        let dst_bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h, // top-down BGRA32
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                biSizeImage: byte_len as u32,
+                ..Default::default()
+            },
+            bmiColors: [Default::default()],
+        };
+
+        unsafe {
+            let screen_dc = GetDC(HWND::default());
+            if screen_dc.is_invalid() {
+                return Err("GetDC failed".to_string());
+            }
+            let _screen_guard = ScreenDcGuard(screen_dc);
+
+            let dst_dc = CreateCompatibleDC(screen_dc);
+            if dst_dc.is_invalid() {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _dst_dc_guard = MemDcGuard(dst_dc);
+
+            let mut bits_ptr: *mut c_void = std::ptr::null_mut();
+            let dst_bmp = CreateDIBSection(dst_dc, &dst_bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0)
+                .map_err(|e| format!("CreateDIBSection failed: {e}"))?;
+            if bits_ptr.is_null() {
+                let _ = DeleteObject(HGDIOBJ(dst_bmp.0));
+                return Err("CreateDIBSection null buffer".to_string());
+            }
+            let prev_dst = SelectObject(dst_dc, HGDIOBJ(dst_bmp.0));
+            let _dst_bmp_guard = SelectedObjGuard {
+                hdc: dst_dc,
+                prev: prev_dst,
+                owned: HGDIOBJ(dst_bmp.0),
+            };
+
+            BitBlt(dst_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY)
+                .map_err(|e| format!("BitBlt failed: {e}"))?;
+
+            let _ = GdiFlush();
+            let mut pixels = std::slice::from_raw_parts(bits_ptr as *const u8, byte_len).to_vec();
+            for chunk in pixels.chunks_exact_mut(4) {
+                chunk[3] = 0xFF;
+            }
+            Ok(pixels)
+        }
+    }
+
     pub fn capture_screen_region_bgra(
         x: i32,
         y: i32,
@@ -901,6 +968,10 @@ mod win_ocr {
         let (dst_w, dst_h, upscale) = compute_ocr_capture_dims(w, h)?;
         if dst_w <= 0 || dst_h <= 0 {
             return Err("invalid_capture_size".to_string());
+        }
+        if !upscale && dst_w == w && dst_h == h {
+            let pixels = capture_screen_rect_bgra_1to1(x, y, w, h)?;
+            return Ok((pixels, w, h));
         }
         let byte_len = (dst_w as usize)
             .checked_mul(dst_h as usize)
@@ -948,32 +1019,27 @@ mod win_ocr {
                 owned: HGDIOBJ(dst_bmp.0),
             };
 
-            if upscale {
-                let tmp_dc = CreateCompatibleDC(screen_dc);
-                if tmp_dc.is_invalid() {
-                    return Err("CreateCompatibleDC (tmp) failed".to_string());
-                }
-                let _tmp_dc_guard = MemDcGuard(tmp_dc);
-                let tmp_bmp = CreateCompatibleBitmap(screen_dc, w, h);
-                if tmp_bmp.is_invalid() {
-                    return Err("CreateCompatibleBitmap failed".to_string());
-                }
-                let prev_tmp = SelectObject(tmp_dc, HGDIOBJ(tmp_bmp.0));
-                let _tmp_bmp_guard = SelectedObjGuard {
-                    hdc: tmp_dc,
-                    prev: prev_tmp,
-                    owned: HGDIOBJ(tmp_bmp.0),
-                };
-                BitBlt(tmp_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY)
-                    .map_err(|e| format!("BitBlt failed: {e}"))?;
-                let _ = SetStretchBltMode(dst_dc, HALFTONE);
-                let _ = SetBrushOrgEx(dst_dc, 0, 0, None);
-                if !StretchBlt(dst_dc, 0, 0, dst_w, dst_h, tmp_dc, 0, 0, w, h, SRCCOPY).as_bool() {
-                    return Err("StretchBlt failed".to_string());
-                }
-            } else {
-                BitBlt(dst_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY)
-                    .map_err(|e| format!("BitBlt failed: {e}"))?;
+            let tmp_dc = CreateCompatibleDC(screen_dc);
+            if tmp_dc.is_invalid() {
+                return Err("CreateCompatibleDC (tmp) failed".to_string());
+            }
+            let _tmp_dc_guard = MemDcGuard(tmp_dc);
+            let tmp_bmp = CreateCompatibleBitmap(screen_dc, w, h);
+            if tmp_bmp.is_invalid() {
+                return Err("CreateCompatibleBitmap failed".to_string());
+            }
+            let prev_tmp = SelectObject(tmp_dc, HGDIOBJ(tmp_bmp.0));
+            let _tmp_bmp_guard = SelectedObjGuard {
+                hdc: tmp_dc,
+                prev: prev_tmp,
+                owned: HGDIOBJ(tmp_bmp.0),
+            };
+            BitBlt(tmp_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY)
+                .map_err(|e| format!("BitBlt failed: {e}"))?;
+            let _ = SetStretchBltMode(dst_dc, HALFTONE);
+            let _ = SetBrushOrgEx(dst_dc, 0, 0, None);
+            if !StretchBlt(dst_dc, 0, 0, dst_w, dst_h, tmp_dc, 0, 0, w, h, SRCCOPY).as_bool() {
+                return Err("StretchBlt failed".to_string());
             }
 
             let _ = GdiFlush();
@@ -1071,6 +1137,14 @@ mod win_ocr {
     pub fn list_installed_ocr_languages() -> Result<Vec<OcrLanguageInfo>, String> {
         Ok(Vec::new())
     }
+    pub fn capture_screen_rect_bgra_1to1(
+        _x: i32,
+        _y: i32,
+        _w: i32,
+        _h: i32,
+    ) -> Result<Vec<u8>, String> {
+        Err("Screen OCR is supported only on Windows".to_string())
+    }
     pub fn recognize_screen_region(
         _x: i32,
         _y: i32,
@@ -1086,6 +1160,20 @@ mod win_ocr {
     ) -> Result<OcrResultPayload, String> {
         Err("Screen OCR is supported only on Windows".to_string())
     }
+}
+
+pub(crate) fn get_cursor_monitor_physical_bounds() -> Result<(i32, i32, i32, i32), String> {
+    let b = win_ocr::get_cursor_monitor_bounds()?;
+    Ok((b.origin_x, b.origin_y, b.width, b.height))
+}
+
+pub(crate) fn capture_screen_rect_bgra_1to1(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<Vec<u8>, String> {
+    win_ocr::capture_screen_rect_bgra_1to1(x, y, w, h)
 }
 
 pub fn hide_ocr_overlay(app: &tauri::AppHandle) {

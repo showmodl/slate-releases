@@ -35,6 +35,7 @@ fn default_kind_text() -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardItem {
+    #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub text: String,
@@ -311,8 +312,318 @@ pub fn wrap_dib_as_bmp(dib: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+pub fn parse_png_dimensions(png: &[u8]) -> Result<(u32, u32), String> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if png.len() < 24 || &png[0..8] != PNG_SIG {
+        return Err("invalid_png_header".to_string());
+    }
+    if png.len() > MAX_DIB_BYTES {
+        return Err("png_too_large".to_string());
+    }
+    let chunk_len = read_u32_le(png, 8).map(u32::swap_bytes).ok_or_else(|| "invalid_png".to_string())?;
+    if chunk_len < 13 || &png[12..16] != b"IHDR" {
+        return Err("invalid_png_ihdr".to_string());
+    }
+    let width = u32::from_be_bytes(png[16..20].try_into().map_err(|_| "invalid_png".to_string())?);
+    let height = u32::from_be_bytes(png[20..24].try_into().map_err(|_| "invalid_png".to_string())?);
+    if width == 0 || height == 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
+        return Err("invalid_png_dimensions".to_string());
+    }
+    Ok((width, height))
+}
+
+fn scale_masked_channel(pixel: u32, mask: u32) -> u8 {
+    if mask == 0 {
+        return 0;
+    }
+    let shift = mask.trailing_zeros();
+    let max_val = mask >> shift;
+    if max_val == 0 {
+        return 0;
+    }
+    let val = (pixel & mask) >> shift;
+    if max_val == 255 {
+        val as u8
+    } else {
+        ((val as u64 * 255 + (max_val as u64 / 2)) / max_val as u64) as u8
+    }
+}
+
+/// Normalizes `CF_DIB` (`biSize` 40/52/56) and `CF_DIBV5` (`biSize` 108/124) — including top-down
+/// (`biHeight < 0`), `BI_BITFIELDS`, 24bpp, 32bpp, 16bpp, and 8bpp — into a canonical 40-byte
+/// `BITMAPINFOHEADER` `BI_RGB` 32bpp bottom-up DIB (`40 + width * height * 4` bytes).
+pub fn normalize_dib_to_bgra32(dib: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    let info = parse_dib_header(dib)?;
+    let raw_height = read_i32_le(dib, 8).ok_or_else(|| "invalid_dib".to_string())?;
+    let is_top_down = raw_height < 0;
+    let w = info.width as usize;
+    let h = info.height as usize;
+
+    let mut pixel_off = info.pixel_offset;
+    let mut r_mask = 0x00FF_0000u32;
+    let mut g_mask = 0x0000_FF00u32;
+    let mut b_mask = 0x0000_00FFu32;
+    let mut a_mask = 0x0000_0000u32;
+
+    let has_bitfields = info.compression == BI_BITFIELDS || info.compression == BI_ALPHABITFIELDS;
+    if has_bitfields {
+        let mask_base = if info.bi_size >= 52 { 40 } else { info.bi_size };
+        if dib.len() >= mask_base + 12 {
+            r_mask = read_u32_le(dib, mask_base).unwrap_or(r_mask);
+            g_mask = read_u32_le(dib, mask_base + 4).unwrap_or(g_mask);
+            b_mask = read_u32_le(dib, mask_base + 8).unwrap_or(b_mask);
+            if info.bi_size >= 56 || info.compression == BI_ALPHABITFIELDS {
+                if dib.len() >= mask_base + 16 {
+                    a_mask = read_u32_le(dib, mask_base + 12).unwrap_or(0);
+                }
+            }
+        }
+    } else if info.bit_count == 16 {
+        r_mask = 0x7C00;
+        g_mask = 0x03E0;
+        b_mask = 0x001F;
+    }
+
+    let row_bits = w
+        .checked_mul(info.bit_count as usize)
+        .ok_or_else(|| "dib_overflow".to_string())?;
+    let src_stride = row_bits
+        .checked_add(31)
+        .map(|v| (v / 32) * 4)
+        .ok_or_else(|| "dib_overflow".to_string())?;
+    let needed = src_stride
+        .checked_mul(h)
+        .ok_or_else(|| "dib_overflow".to_string())?;
+
+    // Windows CF_DIBV5 quirk: some producers append 12 extra bitfield DWORDs after BITMAPV5HEADER.
+    if info.bi_size >= 108 && has_bitfields && pixel_off.saturating_add(needed) > dib.len() {
+        return Err("dib_truncated".to_string());
+    }
+    if info.bi_size == 124
+        && has_bitfields
+        && dib.len() == info.bi_size + 12 + needed
+    {
+        pixel_off += 12;
+    }
+    if pixel_off.saturating_add(needed) > dib.len() {
+        return Err("dib_truncated".to_string());
+    }
+
+    let out_px_bytes = w
+        .checked_mul(h)
+        .and_then(|v| v.checked_mul(4))
+        .ok_or_else(|| "dib_overflow".to_string())?;
+    let total_out = MIN_DIB_BYTES
+        .checked_add(out_px_bytes)
+        .ok_or_else(|| "dib_overflow".to_string())?;
+    if total_out > MAX_DIB_BYTES {
+        return Err("dib_too_large".to_string());
+    }
+
+    let mut out = vec![0u8; total_out];
+    out[0..4].copy_from_slice(&(MIN_DIB_BYTES as u32).to_le_bytes());
+    out[4..8].copy_from_slice(&(info.width as i32).to_le_bytes());
+    out[8..12].copy_from_slice(&(info.height as i32).to_le_bytes()); // canonical bottom-up
+    out[12..14].copy_from_slice(&1u16.to_le_bytes());
+    out[14..16].copy_from_slice(&32u16.to_le_bytes());
+    out[16..20].copy_from_slice(&BI_RGB.to_le_bytes());
+    out[20..24].copy_from_slice(&(out_px_bytes as u32).to_le_bytes());
+
+    let palette = if info.bit_count == 8 {
+        let pal_end = pixel_off.min(dib.len());
+        if pal_end >= info.bi_size {
+            &dib[info.bi_size..pal_end]
+        } else {
+            &[]
+        }
+    } else {
+        &[]
+    };
+
+    let dst_stride = w * 4;
+    let mut all_alpha_zero = true;
+    let src_pixels = &dib[pixel_off..pixel_off + needed];
+    let dst_pixels = &mut out[MIN_DIB_BYTES..];
+
+    for dst_y in 0..h {
+        let src_y = if is_top_down { h - 1 - dst_y } else { dst_y };
+        let src_row = &src_pixels[src_y * src_stride..(src_y + 1) * src_stride];
+        let dst_row = &mut dst_pixels[dst_y * dst_stride..(dst_y + 1) * dst_stride];
+
+        match info.bit_count {
+            32 => {
+                if !has_bitfields || (r_mask == 0x00FF_0000 && g_mask == 0x0000_FF00 && b_mask == 0x0000_00FF && (a_mask == 0 || a_mask == 0xFF00_0000)) {
+                    for x in 0..w {
+                        let s = x * 4;
+                        let a = src_row[s + 3];
+                        if a != 0 {
+                            all_alpha_zero = false;
+                        }
+                        dst_row[s] = src_row[s];
+                        dst_row[s + 1] = src_row[s + 1];
+                        dst_row[s + 2] = src_row[s + 2];
+                        dst_row[s + 3] = a;
+                    }
+                } else {
+                    for x in 0..w {
+                        let s = x * 4;
+                        let px = u32::from_le_bytes([
+                            src_row[s],
+                            src_row[s + 1],
+                            src_row[s + 2],
+                            src_row[s + 3],
+                        ]);
+                        let r = scale_masked_channel(px, r_mask);
+                        let g = scale_masked_channel(px, g_mask);
+                        let b = scale_masked_channel(px, b_mask);
+                        let a = if a_mask != 0 {
+                            scale_masked_channel(px, a_mask)
+                        } else {
+                            255
+                        };
+                        if a != 0 {
+                            all_alpha_zero = false;
+                        }
+                        dst_row[s] = b;
+                        dst_row[s + 1] = g;
+                        dst_row[s + 2] = r;
+                        dst_row[s + 3] = a;
+                    }
+                }
+            }
+            24 => {
+                all_alpha_zero = false;
+                for x in 0..w {
+                    let s = x * 3;
+                    let d = x * 4;
+                    dst_row[d] = src_row[s];
+                    dst_row[d + 1] = src_row[s + 1];
+                    dst_row[d + 2] = src_row[s + 2];
+                    dst_row[d + 3] = 255;
+                }
+            }
+            16 => {
+                all_alpha_zero = false;
+                for x in 0..w {
+                    let s = x * 2;
+                    let d = x * 4;
+                    let px = u16::from_le_bytes([src_row[s], src_row[s + 1]]) as u32;
+                    dst_row[d] = scale_masked_channel(px, b_mask);
+                    dst_row[d + 1] = scale_masked_channel(px, g_mask);
+                    dst_row[d + 2] = scale_masked_channel(px, r_mask);
+                    dst_row[d + 3] = 255;
+                }
+            }
+            8 => {
+                all_alpha_zero = false;
+                for x in 0..w {
+                    let idx = src_row[x] as usize * 4;
+                    let d = x * 4;
+                    if idx + 3 <= palette.len() {
+                        dst_row[d] = palette[idx];
+                        dst_row[d + 1] = palette[idx + 1];
+                        dst_row[d + 2] = palette[idx + 2];
+                        dst_row[d + 3] = 255;
+                    } else {
+                        dst_row[d] = src_row[x];
+                        dst_row[d + 1] = src_row[x];
+                        dst_row[d + 2] = src_row[x];
+                        dst_row[d + 3] = 255;
+                    }
+                }
+            }
+            _ => return Err("unsupported_dib_bitcount".to_string()),
+        }
+    }
+
+    // Many Windows apps leave alpha == 0 on opaque 32bpp screenshots.
+    if all_alpha_zero {
+        for chunk in dst_pixels.chunks_exact_mut(4) {
+            chunk[3] = 255;
+        }
+    }
+
+    Ok((out, info.width, info.height))
+}
+
+fn compute_thumb_dims(src_w: u32, src_h: u32) -> (u32, u32) {
+    let scale_w = THUMB_MAX_WIDTH as f64 / src_w.max(1) as f64;
+    let scale_h = THUMB_MAX_HEIGHT as f64 / src_h.max(1) as f64;
+    let scale = scale_w.min(scale_h).min(1.0);
+    let dst_w = ((src_w as f64 * scale).round() as u32).clamp(1, THUMB_MAX_WIDTH);
+    let dst_h = ((src_h as f64 * scale).round() as u32).clamp(1, THUMB_MAX_HEIGHT);
+    (dst_w, dst_h)
+}
+
+/// Pure-Rust 24bpp `.bmp` thumbnail builder from a canonical 40-byte BGRA32 bottom-up DIB.
+pub fn generate_thumb_bmp_from_bgra32(
+    norm_dib: &[u8],
+    src_w: u32,
+    src_h: u32,
+) -> Result<Vec<u8>, String> {
+    let sw = src_w as usize;
+    let sh = src_h as usize;
+    let expected = MIN_DIB_BYTES
+        .checked_add(sw.checked_mul(sh).and_then(|v| v.checked_mul(4)).ok_or("thumb_overflow")?)
+        .ok_or("thumb_overflow")?;
+    if sw == 0 || sh == 0 || norm_dib.len() < expected {
+        return Err("invalid_bgra_dib".to_string());
+    }
+    let (dst_w, dst_h) = compute_thumb_dims(src_w, src_h);
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+    let dst_stride = ((dw * 3) + 3) & !3;
+    let img_bytes_len = dst_stride
+        .checked_mul(dh)
+        .ok_or_else(|| "thumb_overflow".to_string())?;
+
+    let hdr_size = 40u32;
+    let bf_off_bits = 14u32 + hdr_size;
+    let bf_size = bf_off_bits + img_bytes_len as u32;
+
+    let mut bmp = Vec::with_capacity(bf_size as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&bf_size.to_le_bytes());
+    bmp.extend_from_slice(&0u16.to_le_bytes());
+    bmp.extend_from_slice(&0u16.to_le_bytes());
+    bmp.extend_from_slice(&bf_off_bits.to_le_bytes());
+    bmp.extend_from_slice(&hdr_size.to_le_bytes());
+    bmp.extend_from_slice(&(dst_w as i32).to_le_bytes());
+    bmp.extend_from_slice(&(dst_h as i32).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&24u16.to_le_bytes());
+    bmp.extend_from_slice(&BI_RGB.to_le_bytes());
+    bmp.extend_from_slice(&(img_bytes_len as u32).to_le_bytes());
+    bmp.extend_from_slice(&0i32.to_le_bytes());
+    bmp.extend_from_slice(&0i32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+
+    let src_pixels = &norm_dib[MIN_DIB_BYTES..];
+    let mut row = vec![0u8; dst_stride];
+    for dy in 0..dh {
+        let sy = (dy * sh) / dh;
+        let src_row_off = sy * sw * 4;
+        row.fill(0);
+        for dx in 0..dw {
+            let sx = (dx * sw) / dw;
+            let s = src_row_off + sx * 4;
+            let d = dx * 3;
+            row[d] = src_pixels[s];
+            row[d + 1] = src_pixels[s + 1];
+            row[d + 2] = src_pixels[s + 2];
+        }
+        bmp.extend_from_slice(&row);
+    }
+    Ok(bmp)
+}
+
 fn clipboard_media_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(CLIPBOARD_MEDIA_DIR_NAME)
+}
+
+fn png_file_path(app_data_dir: &Path, image_id: &str) -> PathBuf {
+    clipboard_media_dir(app_data_dir).join(format!("{image_id}.png"))
 }
 
 fn dib_file_path(app_data_dir: &Path, image_id: &str) -> PathBuf {
@@ -352,6 +663,7 @@ fn remove_clipboard_image_files(app_data_dir: &Path, image_id: &str) {
     if !is_valid_clip_image_id(image_id) {
         return;
     }
+    let _ = fs::remove_file(png_file_path(app_data_dir, image_id));
     let _ = fs::remove_file(dib_file_path(app_data_dir, image_id));
     let _ = fs::remove_file(thumb_file_path(app_data_dir, image_id));
 }
@@ -376,6 +688,8 @@ fn cleanup_orphaned_clipboard_media(app_data_dir: &Path, items: &[ClipboardItem]
             continue;
         };
         let keep = if let Some(id) = name.strip_suffix("_thumb.bmp") {
+            live_ids.contains(id)
+        } else if let Some(id) = name.strip_suffix(".png") {
             live_ids.contains(id)
         } else if let Some(id) = name.strip_suffix(".dib") {
             live_ids.contains(id)
@@ -567,24 +881,41 @@ fn history_file_path(dir: &Path) -> PathBuf {
     dir.join(CLIPBOARD_FILE_NAME)
 }
 
+fn parse_snapshot_json(raw: &str) -> Option<ClipboardSnapshot> {
+    if let Ok(snap) = serde_json::from_str::<ClipboardSnapshot>(raw) {
+        return Some(snap);
+    }
+    if let Ok(items) = serde_json::from_str::<Vec<ClipboardItem>>(raw) {
+        return Some(ClipboardSnapshot {
+            items,
+            paused: false,
+        });
+    }
+    None
+}
+
 fn load_snapshot_from_dir(dir: &Path) -> ClipboardSnapshot {
     let path = history_file_path(dir);
     let Ok(raw) = fs::read_to_string(path) else {
         return ClipboardSnapshot::default();
     };
-    let Ok(mut snap) = serde_json::from_str::<ClipboardSnapshot>(&raw) else {
+    let Some(mut snap) = parse_snapshot_json(&raw) else {
         return ClipboardSnapshot::default();
     };
-    for item in &mut snap.items {
+    for (idx, item) in snap.items.iter_mut().enumerate() {
+        if item.id.trim().is_empty() {
+            item.id = format!("clip-{}-{idx}", item.created_at_ms);
+        }
         if item.is_text() {
             item.char_count = item.text.chars().count();
         }
     }
     snap.items.retain(|item| {
         if item.is_image() {
-            item.image_id
-                .as_deref()
-                .is_some_and(|id| is_valid_clip_image_id(id) && dib_file_path(dir, id).is_file())
+            item.image_id.as_deref().is_some_and(|id| {
+                is_valid_clip_image_id(id)
+                    && (png_file_path(dir, id).is_file() || dib_file_path(dir, id).is_file())
+            })
         } else {
             !item.text.trim().is_empty() && item.char_count <= MAX_ITEM_CHARS
         }
@@ -630,11 +961,12 @@ fn persist_store(store: &ClipboardStore) {
 #[cfg(windows)]
 mod win_listener {
     use super::{
-        dib_file_path, emit_clipboard_updated_if_visible, fnv1a_64_hex, now_epoch_ms,
-        parse_dib_header, persist_store, remove_clipboard_image_files, sort_and_trim_items,
-        thumb_file_path, upsert_clipboard_image_item, upsert_clipboard_item, write_bytes_atomic,
-        ClipboardState, DibHeaderInfo, BI_RGB, MAX_DIB_BYTES, MAX_ITEM_CHARS, MIN_DIB_BYTES,
-        THUMB_MAX_HEIGHT, THUMB_MAX_WIDTH,
+        compute_thumb_dims, dib_file_path, emit_clipboard_updated_if_visible, fnv1a_64_hex,
+        generate_thumb_bmp_from_bgra32, normalize_dib_to_bgra32, now_epoch_ms, parse_dib_header,
+        parse_png_dimensions, persist_store, png_file_path, remove_clipboard_image_files,
+        sort_and_trim_items, thumb_file_path, upsert_clipboard_image_item, upsert_clipboard_item,
+        write_bytes_atomic, ClipboardState, DibHeaderInfo, BI_RGB, MAX_DIB_BYTES, MAX_ITEM_CHARS,
+        MIN_DIB_BYTES,
     };
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
@@ -667,6 +999,7 @@ mod win_listener {
 
     const CF_DIB_ID: u32 = 8;
     const CF_UNICODETEXT_ID: u32 = 13;
+    const CF_DIBV5_ID: u32 = 17;
 
     static LISTENER_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
     static LISTENER_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -724,12 +1057,12 @@ mod win_listener {
     }
 
     fn open_clipboard_with_retry() -> Option<ClipboardGuard> {
-        for attempt in 0..5 {
+        for attempt in 0..6 {
             if unsafe { OpenClipboard(HWND(std::ptr::null_mut())) }.is_ok() {
                 return Some(ClipboardGuard);
             }
-            if attempt < 4 {
-                std::thread::sleep(Duration::from_millis(15));
+            if attempt < 5 {
+                std::thread::sleep(Duration::from_millis(25));
             }
         }
         None
@@ -793,14 +1126,14 @@ mod win_listener {
     }
 
     #[allow(unsafe_op_in_unsafe_fn)]
-    unsafe fn read_clipboard_dib() -> Option<Vec<u8>> {
-        if IsClipboardFormatAvailable(CF_DIB_ID).is_err() {
+    unsafe fn read_clipboard_bytes_format(fmt: u32) -> Option<Vec<u8>> {
+        if fmt == 0 || IsClipboardFormatAvailable(fmt).is_err() {
             return None;
         }
-        let handle = GetClipboardData(CF_DIB_ID).ok()?;
+        let handle = GetClipboardData(fmt).ok()?;
         let hglobal = HGLOBAL(handle.0);
         let byte_len = GlobalSize(hglobal);
-        if byte_len < MIN_DIB_BYTES || byte_len > MAX_DIB_BYTES {
+        if byte_len < 24 || byte_len > MAX_DIB_BYTES {
             return None;
         }
         let ptr = GlobalLock(hglobal) as *const u8;
@@ -808,17 +1141,129 @@ mod win_listener {
             return None;
         }
         let _lock = GlobalLockGuard(hglobal);
-        let slice = std::slice::from_raw_parts(ptr, byte_len);
-        Some(slice.to_vec())
+        Some(std::slice::from_raw_parts(ptr, byte_len).to_vec())
     }
 
-    fn compute_thumb_dims(src_w: u32, src_h: u32) -> (u32, u32) {
-        let scale_w = THUMB_MAX_WIDTH as f64 / src_w.max(1) as f64;
-        let scale_h = THUMB_MAX_HEIGHT as f64 / src_h.max(1) as f64;
-        let scale = scale_w.min(scale_h).min(1.0);
-        let dst_w = ((src_w as f64 * scale).round() as u32).clamp(1, THUMB_MAX_WIDTH);
-        let dst_h = ((src_h as f64 * scale).round() as u32).clamp(1, THUMB_MAX_HEIGHT);
-        (dst_w, dst_h)
+    #[allow(unsafe_op_in_unsafe_fn)]
+    unsafe fn read_clipboard_png() -> Option<Vec<u8>> {
+        let png_name = wide_null("PNG");
+        let png_fmt = RegisterClipboardFormatW(PCWSTR(png_name.as_ptr()));
+        let bytes = read_clipboard_bytes_format(png_fmt)?;
+        if parse_png_dimensions(&bytes).is_ok() {
+            Some(bytes)
+        } else {
+            None
+        }
+    }
+
+    #[allow(unsafe_op_in_unsafe_fn)]
+    unsafe fn read_clipboard_dib_v5() -> Option<Vec<u8>> {
+        let bytes = read_clipboard_bytes_format(CF_DIBV5_ID)?;
+        if bytes.len() >= MIN_DIB_BYTES {
+            Some(bytes)
+        } else {
+            None
+        }
+    }
+
+    #[allow(unsafe_op_in_unsafe_fn)]
+    unsafe fn read_clipboard_dib() -> Option<Vec<u8>> {
+        let bytes = read_clipboard_bytes_format(CF_DIB_ID)?;
+        if bytes.len() >= MIN_DIB_BYTES {
+            Some(bytes)
+        } else {
+            None
+        }
+    }
+
+    fn decode_png_to_bgra32_dib(png_bytes: &[u8]) -> Option<Vec<u8>> {
+        use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
+        use windows::Storage::Streams::{Buffer, DataReader, DataWriter, InMemoryRandomAccessStream};
+        use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let need_uninit = hr == S_OK || hr == S_FALSE;
+        if !need_uninit && hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        struct ComDrop(bool);
+        impl Drop for ComDrop {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe {
+                        CoUninitialize();
+                    }
+                }
+            }
+        }
+        let _com = ComDrop(need_uninit);
+
+        let stream = InMemoryRandomAccessStream::new().ok()?;
+        let out_stream = stream.GetOutputStreamAt(0).ok()?;
+        let writer = DataWriter::CreateDataWriter(&out_stream).ok()?;
+        writer.WriteBytes(png_bytes).ok()?;
+        writer.StoreAsync().ok()?.get().ok()?;
+        writer.FlushAsync().ok()?.get().ok()?;
+        let _ = writer.DetachStream();
+        stream.Seek(0).ok()?;
+
+        let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.get().ok()?;
+        let raw_bmp = decoder.GetSoftwareBitmapAsync().ok()?.get().ok()?;
+        let bgra_bmp = SoftwareBitmap::ConvertWithAlpha(
+            &raw_bmp,
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Premultiplied,
+        )
+        .ok()?;
+        let w = bgra_bmp.PixelWidth().ok()? as usize;
+        let h = bgra_bmp.PixelHeight().ok()? as usize;
+        let px_bytes = w.checked_mul(h)?.checked_mul(4)?;
+        if px_bytes == 0 || px_bytes + MIN_DIB_BYTES > MAX_DIB_BYTES {
+            return None;
+        }
+
+        let buf = Buffer::Create(px_bytes as u32).ok()?;
+        bgra_bmp.CopyToBuffer(&buf).ok()?;
+        let reader = DataReader::FromBuffer(&buf).ok()?;
+        let mut top_down = vec![0u8; px_bytes];
+        reader.ReadBytes(&mut top_down).ok()?;
+
+        let mut dib = vec![0u8; MIN_DIB_BYTES + px_bytes];
+        dib[0..4].copy_from_slice(&(MIN_DIB_BYTES as u32).to_le_bytes());
+        dib[4..8].copy_from_slice(&(w as i32).to_le_bytes());
+        dib[8..12].copy_from_slice(&(h as i32).to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+        dib[16..20].copy_from_slice(&BI_RGB.to_le_bytes());
+        dib[20..24].copy_from_slice(&(px_bytes as u32).to_le_bytes());
+
+        let stride = w * 4;
+        for y in 0..h {
+            let src = &top_down[(h - 1 - y) * stride..(h - y) * stride];
+            let dst = &mut dib[MIN_DIB_BYTES + y * stride..MIN_DIB_BYTES + (y + 1) * stride];
+            dst.copy_from_slice(src);
+        }
+        Some(dib)
+    }
+
+    #[allow(unsafe_op_in_unsafe_fn)]
+    unsafe fn set_clipboard_hglobal(fmt: u32, data: &[u8]) -> Result<(), String> {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, data.len())
+            .map_err(|e| format!("GlobalAlloc failed: {e}"))?;
+        let dst = GlobalLock(hmem) as *mut u8;
+        if dst.is_null() {
+            let _ = GlobalFree(hmem);
+            return Err("GlobalLock failed".to_string());
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+        let _ = GlobalUnlock(hmem);
+        // On success Windows owns `hmem` — do NOT call GlobalFree.
+        if let Err(err) = SetClipboardData(fmt, HANDLE(hmem.0)) {
+            let _ = GlobalFree(hmem);
+            return Err(format!("SetClipboardData failed: {err}"));
+        }
+        Ok(())
     }
 
     fn generate_thumb_bmp_gdi(dib: &[u8], info: &DibHeaderInfo) -> Result<Vec<u8>, String> {
@@ -964,22 +1409,43 @@ mod win_listener {
             if let Err(err) = EmptyClipboard() {
                 return Err(format!("EmptyClipboard failed: {err}"));
             }
-            let hmem = GlobalAlloc(GMEM_MOVEABLE, dib.len())
-                .map_err(|e| format!("GlobalAlloc failed: {e}"))?;
-            let dst = GlobalLock(hmem) as *mut u8;
-            if dst.is_null() {
-                let _ = GlobalFree(hmem);
-                return Err("GlobalLock failed".to_string());
-            }
-            std::ptr::copy_nonoverlapping(dib.as_ptr(), dst, dib.len());
-            let _ = GlobalUnlock(hmem);
+            set_clipboard_hglobal(CF_DIB_ID, dib)?;
+            let seq = GetClipboardSequenceNumber();
+            LAST_WRITTEN_SEQ.store(seq, Ordering::SeqCst);
+        }
+        Ok(())
+    }
 
-            // On success Windows owns `hmem` — do NOT call GlobalFree.
-            if let Err(err) = SetClipboardData(CF_DIB_ID, HANDLE(hmem.0)) {
-                let _ = GlobalFree(hmem);
-                return Err(format!("SetClipboardData failed: {err}"));
-            }
+    pub fn write_clipboard_png(png: &[u8], content_hash: Option<&str>) -> Result<(), String> {
+        if png.len() < 24 || png.len() > MAX_DIB_BYTES {
+            return Err("invalid_png_size".to_string());
+        }
+        if let Ok(mut slot) = suppressed_hash_slot().lock() {
+            *slot = content_hash.map(|h| h.to_string());
+        }
+        let dib_opt = decode_png_to_bgra32_dib(png);
 
+        unsafe {
+            let Some(_guard) = open_clipboard_with_retry() else {
+                return Err("Clipboard is busy".to_string());
+            };
+            if let Err(err) = EmptyClipboard() {
+                return Err(format!("EmptyClipboard failed: {err}"));
+            }
+            let png_name = wide_null("PNG");
+            let png_fmt = RegisterClipboardFormatW(PCWSTR(png_name.as_ptr()));
+            let mut wrote_any = false;
+            if png_fmt != 0 && set_clipboard_hglobal(png_fmt, png).is_ok() {
+                wrote_any = true;
+            }
+            if let Some(ref dib) = dib_opt {
+                if set_clipboard_hglobal(CF_DIB_ID, dib).is_ok() {
+                    wrote_any = true;
+                }
+            }
+            if !wrote_any {
+                return Err("SetClipboardData failed".to_string());
+            }
             let seq = GetClipboardSequenceNumber();
             LAST_WRITTEN_SEQ.store(seq, Ordering::SeqCst);
         }
@@ -988,7 +1454,8 @@ mod win_listener {
 
     enum CapturedClipboard {
         Text(String),
-        Image(Vec<u8>),
+        Png(Vec<u8>),
+        Dib(Vec<u8>),
     }
 
     fn handle_clipboard_update() {
@@ -1021,11 +1488,19 @@ mod win_listener {
                 if let Some(text) = read_clipboard_unicode_text() {
                     if !text.trim().is_empty() {
                         Some(CapturedClipboard::Text(text))
+                    } else if let Some(png) = read_clipboard_png() {
+                        Some(CapturedClipboard::Png(png))
+                    } else if let Some(dib5) = read_clipboard_dib_v5() {
+                        Some(CapturedClipboard::Dib(dib5))
                     } else {
-                        read_clipboard_dib().map(CapturedClipboard::Image)
+                        read_clipboard_dib().map(CapturedClipboard::Dib)
                     }
+                } else if let Some(png) = read_clipboard_png() {
+                    Some(CapturedClipboard::Png(png))
+                } else if let Some(dib5) = read_clipboard_dib_v5() {
+                    Some(CapturedClipboard::Dib(dib5))
                 } else {
-                    read_clipboard_dib().map(CapturedClipboard::Image)
+                    read_clipboard_dib().map(CapturedClipboard::Dib)
                 }
             }
         };
@@ -1049,11 +1524,11 @@ mod win_listener {
                     false
                 }
             }
-            CapturedClipboard::Image(dib) => {
-                let Ok(info) = parse_dib_header(&dib) else {
+            CapturedClipboard::Png(png) => {
+                let Ok((w, h)) = parse_png_dimensions(&png) else {
                     return;
                 };
-                let hash = fnv1a_64_hex(&dib);
+                let hash = fnv1a_64_hex(&png);
                 if let Ok(mut slot) = suppressed_hash_slot().lock() {
                     if slot.as_deref() == Some(hash.as_str()) {
                         *slot = None;
@@ -1097,10 +1572,99 @@ mod win_listener {
                     return;
                 };
                 let image_id = format!("clip_{now_ms}_{seq}");
-                let Ok(thumb_bmp) = generate_thumb_bmp_gdi(&dib, &info) else {
+                if write_bytes_atomic(&png_file_path(&dir, &image_id), &png).is_err() {
+                    return;
+                }
+
+                let (inserted, evicted) = if let Ok(mut store) = state.0.lock() {
+                    let (did_insert, ev) = upsert_clipboard_image_item(
+                        &mut store.items,
+                        image_id.clone(),
+                        w,
+                        h,
+                        png.len() as u64,
+                        hash,
+                        now_ms,
+                        seq,
+                    );
+                    persist_store(&store);
+                    (did_insert, ev)
+                } else {
+                    (false, Vec::new())
+                };
+
+                if !inserted {
+                    remove_clipboard_image_files(&dir, &image_id);
+                }
+                for ev_id in evicted {
+                    remove_clipboard_image_files(&dir, &ev_id);
+                }
+                true
+            }
+            CapturedClipboard::Dib(raw_dib) => {
+                let (dib_to_save, width, height, thumb_bmp) =
+                    match normalize_dib_to_bgra32(&raw_dib) {
+                        Ok((norm, w, h)) => {
+                            let Ok(thumb) = generate_thumb_bmp_from_bgra32(&norm, w, h) else {
+                                return;
+                            };
+                            (norm, w, h, thumb)
+                        }
+                        Err(_) => {
+                            let Ok(info) = parse_dib_header(&raw_dib) else {
+                                return;
+                            };
+                            let Ok(thumb) = generate_thumb_bmp_gdi(&raw_dib, &info) else {
+                                return;
+                            };
+                            (raw_dib, info.width, info.height, thumb)
+                        }
+                    };
+                let hash = fnv1a_64_hex(&dib_to_save);
+                if let Ok(mut slot) = suppressed_hash_slot().lock() {
+                    if slot.as_deref() == Some(hash.as_str()) {
+                        *slot = None;
+                        return;
+                    }
+                }
+
+                let (dir_opt, now_ms, seq, already_exists) = {
+                    let Ok(mut store) = state.0.lock() else {
+                        return;
+                    };
+                    let exists = store.items.iter().any(|item| {
+                        item.is_image() && item.content_hash.as_deref() == Some(hash.as_str())
+                    });
+                    if exists {
+                        if let Some(item) = store.items.iter_mut().find(|i| {
+                            i.is_image() && i.content_hash.as_deref() == Some(hash.as_str())
+                        }) {
+                            item.created_at_ms = now_epoch_ms();
+                        }
+                        let evicted = sort_and_trim_items(&mut store.items);
+                        persist_store(&store);
+                        if let Some(ref d) = store.app_data_dir {
+                            for id in evicted {
+                                remove_clipboard_image_files(d, &id);
+                            }
+                        }
+                        (None, 0, 0, true)
+                    } else {
+                        store.next_seq = store.next_seq.wrapping_add(1);
+                        (store.app_data_dir.clone(), now_epoch_ms(), store.next_seq, false)
+                    }
+                };
+
+                if already_exists {
+                    emit_clipboard_updated_if_visible(app);
+                    return;
+                }
+
+                let Some(dir) = dir_opt else {
                     return;
                 };
-                if write_bytes_atomic(&dib_file_path(&dir, &image_id), &dib).is_err() {
+                let image_id = format!("clip_{now_ms}_{seq}");
+                if write_bytes_atomic(&dib_file_path(&dir, &image_id), &dib_to_save).is_err() {
                     return;
                 }
                 if write_bytes_atomic(&thumb_file_path(&dir, &image_id), &thumb_bmp).is_err() {
@@ -1112,9 +1676,9 @@ mod win_listener {
                     let (did_insert, ev) = upsert_clipboard_image_item(
                         &mut store.items,
                         image_id.clone(),
-                        info.width,
-                        info.height,
-                        dib.len() as u64,
+                        width,
+                        height,
+                        dib_to_save.len() as u64,
                         hash,
                         now_ms,
                         seq,
@@ -1240,6 +1804,9 @@ mod win_listener {
     pub fn write_clipboard_dib(_dib: &[u8], _content_hash: Option<&str>) -> Result<(), String> {
         Err("Clipboard manager is only supported on Windows".to_string())
     }
+    pub fn write_clipboard_png(_png: &[u8], _content_hash: Option<&str>) -> Result<(), String> {
+        Err("Clipboard manager is only supported on Windows".to_string())
+    }
     pub fn start(_app: tauri::AppHandle) {}
     pub fn stop() {}
 }
@@ -1275,6 +1842,10 @@ pub(crate) fn read_clipboard_image_bmp_bytes(
         return Err("invalid_image_id".to_string());
     }
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let png_path = png_file_path(&dir, clean);
+    if png_path.is_file() {
+        return fs::read(png_path).map_err(|_| "not_found".to_string());
+    }
     let dib = fs::read(dib_file_path(&dir, clean)).map_err(|_| "not_found".to_string())?;
     wrap_dib_as_bmp(&dib)
 }
@@ -1328,14 +1899,26 @@ pub async fn get_clipboard_image_preview(
     let want_full = full.unwrap_or(false);
 
     tauri::async_runtime::spawn_blocking(move || {
-        let bmp_bytes = if want_full {
-            let dib = fs::read(dib_file_path(&dir, &clean))
-                .map_err(|_| "not_found".to_string())?;
-            wrap_dib_as_bmp(&dib)?
-        } else {
-            fs::read(thumb_file_path(&dir, &clean))
-                .map_err(|_| "not_found".to_string())?
-        };
+        let png_path = png_file_path(&dir, &clean);
+        if !want_full {
+            let thumb_path = thumb_file_path(&dir, &clean);
+            if thumb_path.is_file() {
+                let bmp_bytes = fs::read(thumb_path).map_err(|_| "not_found".to_string())?;
+                return Ok(format!(
+                    "data:image/bmp;base64,{}",
+                    crate::system_app::encode_base64(&bmp_bytes)
+                ));
+            }
+        }
+        if png_path.is_file() {
+            let png_bytes = fs::read(png_path).map_err(|_| "not_found".to_string())?;
+            return Ok(format!(
+                "data:image/png;base64,{}",
+                crate::system_app::encode_base64(&png_bytes)
+            ));
+        }
+        let dib = fs::read(dib_file_path(&dir, &clean)).map_err(|_| "not_found".to_string())?;
+        let bmp_bytes = wrap_dib_as_bmp(&dib)?;
         Ok(format!(
             "data:image/bmp;base64,{}",
             crate::system_app::encode_base64(&bmp_bytes)
@@ -1383,14 +1966,24 @@ pub async fn copy_clipboard_item(
         let dir = dir_opt.ok_or_else(|| "App data dir unavailable".to_string())?;
         let content_hash = item.content_hash.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let dib = fs::read(dib_file_path(&dir, &image_id))
-                .map_err(|_| "Clipboard image file missing".to_string())?;
-            win_listener::write_clipboard_dib(&dib, content_hash.as_deref())
+            let png_path = png_file_path(&dir, &image_id);
+            if png_path.is_file() {
+                let png = fs::read(png_path)
+                    .map_err(|_| "Clipboard image file missing".to_string())?;
+                win_listener::write_clipboard_png(&png, content_hash.as_deref())
+            } else {
+                let dib = fs::read(dib_file_path(&dir, &image_id))
+                    .map_err(|_| "Clipboard image file missing".to_string())?;
+                win_listener::write_clipboard_dib(&dib, content_hash.as_deref())
+            }
         })
         .await
         .map_err(|e| e.to_string())??;
     } else {
-        win_listener::write_clipboard_unicode_text(&item.text)?;
+        let text = item.text;
+        tauri::async_runtime::spawn_blocking(move || win_listener::write_clipboard_unicode_text(&text))
+            .await
+            .map_err(|e| e.to_string())??;
     }
 
     if auto_paste.unwrap_or(false) {
@@ -1399,6 +1992,15 @@ pub async fn copy_clipboard_item(
         crate::system_app::hide_main_window_to_tray(&app);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn paste_clipboard_item(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ClipboardState>,
+    id: String,
+) -> Result<(), String> {
+    copy_clipboard_item(app, state, id, Some(false), Some(true)).await
 }
 
 #[tauri::command]
@@ -1473,9 +2075,11 @@ pub fn set_clipboard_paused(
 #[cfg(test)]
 mod tests {
     use super::{
-        clear_unpinned_items, fnv1a_64_hex, is_valid_clip_image_id, toggle_pin_item,
-        upsert_clipboard_image_item, upsert_clipboard_item, wrap_dib_as_bmp, ClipboardItem,
-        BI_BITFIELDS, BI_RGB, MAX_ITEM_CHARS, MAX_UNPINNED_IMAGES, MAX_UNPINNED_ITEMS,
+        clear_unpinned_items, fnv1a_64_hex, generate_thumb_bmp_from_bgra32,
+        is_valid_clip_image_id, normalize_dib_to_bgra32, parse_png_dimensions,
+        parse_snapshot_json, toggle_pin_item, upsert_clipboard_image_item, upsert_clipboard_item,
+        wrap_dib_as_bmp, ClipboardItem, BI_BITFIELDS, BI_RGB, MAX_ITEM_CHARS,
+        MAX_UNPINNED_IMAGES, MAX_UNPINNED_ITEMS,
     };
 
     fn make_dib(bi_size: u32, w: i32, h: i32, bit_count: u16, compression: u32, extra_bytes: usize) -> Vec<u8> {
@@ -1681,5 +2285,59 @@ mod tests {
         assert_eq!(ev_big2, vec!["clip_old_big".to_string()]);
         assert_eq!(big_items.len(), 1);
         assert_eq!(big_items[0].image_id.as_deref(), Some("clip_new_big"));
+    }
+
+    #[test]
+    fn normalizes_cf_dib_and_cf_dibv5_top_down_and_bottom_up() {
+        // 2x2 24bpp bottom-up CF_DIB (row stride = 8 bytes: 2*3=6 + 2 pad).
+        let mut dib24 = make_dib(40, 2, 2, 24, BI_RGB, 16);
+        // Bottom row (y=0 in bottom-up): red, green
+        dib24[40..46].copy_from_slice(&[0, 0, 255, 0, 255, 0]);
+        // Top row (y=1 in bottom-up): blue, white
+        dib24[48..54].copy_from_slice(&[255, 0, 0, 255, 255, 255]);
+        let (norm24, w24, h24) = normalize_dib_to_bgra32(&dib24).unwrap();
+        assert_eq!((w24, h24), (2, 2));
+        assert_eq!(norm24.len(), 40 + 16);
+        assert_eq!(&norm24[40..44], &[0, 0, 255, 255]); // red bottom-left
+        assert_eq!(&norm24[48..52], &[255, 0, 0, 255]); // blue top-left
+
+        // 2x2 32bpp top-down CF_DIBV5 (biSize=124, biHeight=-2, BI_BITFIELDS, alpha=0 -> opaque).
+        let mut dib_v5 = make_dib(124, 2, -2, 32, BI_BITFIELDS, 16);
+        dib_v5[40..44].copy_from_slice(&0x00FF_0000u32.to_le_bytes()); // R mask
+        dib_v5[44..48].copy_from_slice(&0x0000_FF00u32.to_le_bytes()); // G mask
+        dib_v5[48..52].copy_from_slice(&0x0000_00FFu32.to_le_bytes()); // B mask
+        dib_v5[52..56].copy_from_slice(&0x0000_0000u32.to_le_bytes()); // A mask (opaque)
+        // Row 0 in top-down = visual TOP row: pure blue (B=255), pure red (R=255)
+        dib_v5[124..132].copy_from_slice(&[255, 0, 0, 0, 0, 0, 255, 0]);
+        // Row 1 in top-down = visual BOTTOM row: pure green, white
+        dib_v5[132..140].copy_from_slice(&[0, 255, 0, 0, 255, 255, 255, 0]);
+        let (norm_v5, w5, h5) = normalize_dib_to_bgra32(&dib_v5).unwrap();
+        assert_eq!((w5, h5), (2, 2));
+        // Output is canonical bottom-up: row 0 = green, white; row 1 = blue, red; alpha = 255!
+        assert_eq!(&norm_v5[40..44], &[0, 255, 0, 255]);
+        assert_eq!(&norm_v5[48..52], &[255, 0, 0, 255]);
+        assert_eq!(&norm_v5[52..56], &[0, 0, 255, 255]);
+
+        let thumb = generate_thumb_bmp_from_bgra32(&norm_v5, w5, h5).unwrap();
+        assert_eq!(&thumb[0..2], b"BM");
+
+        // PNG IHDR validation
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&320u32.to_be_bytes());
+        png.extend_from_slice(&240u32.to_be_bytes());
+        assert_eq!(parse_png_dimensions(&png).unwrap(), (320, 240));
+        assert!(parse_png_dimensions(b"not-a-png").is_err());
+    }
+
+    #[test]
+    fn deserializes_legacy_v200_clipboard_json_safely() {
+        let legacy = r#"{"items":[{"id":"clip-1","text":"hello","createdAtMs":100}]}"#;
+        let snap = parse_snapshot_json(legacy).expect("legacy snapshot should deserialize");
+        assert!(!snap.paused);
+        assert_eq!(snap.items.len(), 1);
+        assert_eq!(snap.items[0].kind, "text");
+        assert_eq!(snap.items[0].text, "hello");
     }
 }

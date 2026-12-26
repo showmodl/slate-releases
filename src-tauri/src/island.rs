@@ -94,6 +94,27 @@ fn clamp_island_logical_width(target_w: f64, logical_monitor_w: f64) -> f64 {
     target_w.min((logical_monitor_w - 32.0).max(320.0))
 }
 
+pub fn compute_island_physical_rect(
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: u32,
+    scale_factor: f64,
+    target_logical_w: f64,
+    target_logical_h: f64,
+) -> (i32, i32, u32, u32) {
+    let scale = scale_factor.max(0.5);
+    let logical_mon_w = mon_w as f64 / scale;
+    let clamped_w = clamp_island_logical_width(target_logical_w, logical_mon_w);
+    let clamped_h = target_logical_h.max(ISLAND_MIN_HEIGHT_LOGICAL);
+    let phys_win_w = (clamped_w * scale).round().max(1.0) as i32;
+    let phys_win_h = (clamped_h * scale).round().max(1.0) as i32;
+    let margin_y = (ISLAND_TOP_MARGIN_LOGICAL * scale).round() as i32;
+    let x = mon_x + (mon_w as i32 - phys_win_w) / 2;
+    let y = mon_y + margin_y;
+    (x, y, phys_win_w as u32, phys_win_h as u32)
+}
+
+#[cfg(test)]
 fn center_island_physical_coords(
     mon_x: i32,
     mon_y: i32,
@@ -101,10 +122,8 @@ fn center_island_physical_coords(
     scale: f64,
     clamped_w_logical: f64,
 ) -> (i32, i32) {
-    let island_w = (clamped_w_logical * scale).round() as i32;
-    let margin_y = (ISLAND_TOP_MARGIN_LOGICAL * scale).round() as i32;
-    let x = mon_x + ((mon_w as i32 - island_w) / 2);
-    let y = mon_y + margin_y;
+    let (x, y, _, _) =
+        compute_island_physical_rect(mon_x, mon_y, mon_w, scale, clamped_w_logical, ISLAND_HEIGHT_LOGICAL);
     (x, y)
 }
 
@@ -190,15 +209,20 @@ fn compute_island_placement(
     app: &tauri::AppHandle,
     win: &tauri::WebviewWindow,
     target_width_logical: f64,
-) -> Option<(f64, i32, i32)> {
+    target_height_logical: f64,
+) -> Option<(i32, i32, u32, u32)> {
     let monitor = resolve_island_monitor(app, win)?;
     let pos = monitor.position();
     let size = monitor.size();
     let scale = monitor.scale_factor().max(0.5);
-    let logical_monitor_w = size.width as f64 / scale;
-    let clamped_w = clamp_island_logical_width(target_width_logical, logical_monitor_w);
-    let (x, y) = center_island_physical_coords(pos.x, pos.y, size.width, scale, clamped_w);
-    Some((clamped_w, x, y))
+    Some(compute_island_physical_rect(
+        pos.x,
+        pos.y,
+        size.width,
+        scale,
+        target_width_logical,
+        target_height_logical,
+    ))
 }
 
 #[cfg(windows)]
@@ -298,26 +322,33 @@ fn restore_prev_foreground_hwnd_if_needed(_restore_focus: bool) {
 }
 
 #[cfg(windows)]
-fn show_window_noactivate(win: &tauri::WebviewWindow, pos: Option<(i32, i32)>) {
+fn show_window_noactivate_rect(win: &tauri::WebviewWindow, rect: Option<(i32, i32, u32, u32)>) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
         SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
     };
 
+    if let Some((x, y, phys_w, phys_h)) = rect {
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            phys_w, phys_h,
+        )));
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+
     if let Ok(raw_hwnd) = win.hwnd() {
         let hwnd = HWND(raw_hwnd.0 as _);
         unsafe {
-            match pos {
-                Some((x, y)) => {
+            match rect {
+                Some((x, y, phys_w, phys_h)) => {
                     let _ = SetWindowPos(
                         hwnd,
                         HWND_TOPMOST,
                         x,
                         y,
-                        0,
-                        0,
-                        SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                        phys_w as i32,
+                        phys_h as i32,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                 }
                 None => {
@@ -341,8 +372,11 @@ fn show_window_noactivate(win: &tauri::WebviewWindow, pos: Option<(i32, i32)>) {
 }
 
 #[cfg(not(windows))]
-fn show_window_noactivate(win: &tauri::WebviewWindow, pos: Option<(i32, i32)>) {
-    if let Some((x, y)) = pos {
+fn show_window_noactivate_rect(win: &tauri::WebviewWindow, rect: Option<(i32, i32, u32, u32)>) {
+    if let Some((x, y, phys_w, phys_h)) = rect {
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            phys_w, phys_h,
+        )));
         let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
     }
     let _ = win.show();
@@ -369,10 +403,16 @@ fn hide_window_win32(win: &tauri::WebviewWindow) {
 }
 
 #[cfg(windows)]
-fn position_window_noactivate(win: &tauri::WebviewWindow, x: i32, y: i32) {
+fn apply_island_rect_noactivate(
+    win: &tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    phys_w: u32,
+    phys_h: u32,
+) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOZORDER,
     };
 
     if let Ok(raw_hwnd) = win.hwnd() {
@@ -383,18 +423,30 @@ fn position_window_noactivate(win: &tauri::WebviewWindow, x: i32, y: i32) {
                 HWND_TOPMOST,
                 x,
                 y,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+                phys_w as i32,
+                phys_h as i32,
+                SWP_NOACTIVATE | SWP_NOZORDER,
             );
         }
     } else {
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            phys_w, phys_h,
+        )));
         let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
     }
 }
 
 #[cfg(not(windows))]
-fn position_window_noactivate(win: &tauri::WebviewWindow, x: i32, y: i32) {
+fn apply_island_rect_noactivate(
+    win: &tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    phys_w: u32,
+    phys_h: u32,
+) {
+    let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+        phys_w, phys_h,
+    )));
     let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
@@ -404,13 +456,10 @@ fn resize_island_noactivate(
     width_logical: f64,
     height_logical: f64,
 ) {
-    if let Some((clamped_w, x, y)) = compute_island_placement(app, win, width_logical) {
-        position_window_noactivate(win, x, y);
-        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-            clamped_w,
-            height_logical,
-        )));
-        position_window_noactivate(win, x, y);
+    if let Some((x, y, phys_w, phys_h)) =
+        compute_island_placement(app, win, width_logical, height_logical)
+    {
+        apply_island_rect_noactivate(win, x, y, phys_w, phys_h);
     } else {
         let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
             width_logical,
@@ -439,9 +488,12 @@ pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::
     .shadow(false)
     .build()?;
 
-    if let Some((_clamped_w, x, y)) =
-        compute_island_placement(app.handle(), &win, ISLAND_WIDTH_LOGICAL)
+    if let Some((x, y, phys_w, phys_h)) =
+        compute_island_placement(app.handle(), &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL)
     {
+        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+            phys_w, phys_h,
+        )));
         let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
     }
     apply_island_input_mode(&win, IslandInputMode::Interactive);
@@ -476,15 +528,9 @@ fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
     };
     capture_prev_foreground_hwnd(app);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
-    let pos = compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL).map(|(clamped_w, x, y)| {
-        position_window_noactivate(&win, x, y);
-        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-            clamped_w,
-            ISLAND_HEIGHT_LOGICAL,
-        )));
-        (x, y)
-    });
-    show_window_noactivate(&win, pos);
+    let rect =
+        compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+    show_window_noactivate_rect(&win, rect);
     ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
     set_island_visible(app, true);
     Ok(())
@@ -557,9 +603,9 @@ pub fn push_system_notification(
     SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
     if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
-        let pos = compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL)
-            .map(|(_clamped_w, x, y)| (x, y));
-        show_window_noactivate(&win, pos);
+        let rect =
+            compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+        show_window_noactivate_rect(&win, rect);
         ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
     }
 
@@ -625,9 +671,9 @@ pub fn push_notification_internal(
             IslandInputMode::ClickThrough
         };
         apply_island_input_mode(&win, mode);
-        let pos = compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL)
-            .map(|(_clamped_w, x, y)| (x, y));
-        show_window_noactivate(&win, pos);
+        let rect =
+            compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+        show_window_noactivate_rect(&win, rect);
         ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
     } else if is_interactive {
         capture_prev_foreground_hwnd(app);
@@ -908,9 +954,9 @@ pub fn set_island_input_mode(app: tauri::AppHandle, interactive: bool) -> Result
         },
     );
     if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
-        let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
-            .map(|(_clamped_w, x, y)| (x, y));
-        show_window_noactivate(&win, pos);
+        let rect =
+            compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+        show_window_noactivate_rect(&win, rect);
         ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
     }
     Ok(())
@@ -935,15 +981,13 @@ pub fn set_island_notification_mode(
         if ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
             resize_island_noactivate(&app, &win, ISLAND_WIDTH_LOGICAL, target_h);
         } else {
-            let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
-                .map(|(_clamped_w, x, y)| (x, y));
-            resize_island_noactivate(&app, &win, ISLAND_WIDTH_LOGICAL, target_h);
-            show_window_noactivate(&win, pos);
+            let rect = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL, target_h);
+            show_window_noactivate_rect(&win, rect);
             ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
         }
     } else {
-        let keep_interactive =
-            ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) || LAST_REQUESTED_INTERACTIVE.load(Ordering::SeqCst);
+        let keep_interactive = ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst)
+            || LAST_REQUESTED_INTERACTIVE.load(Ordering::SeqCst);
         apply_island_input_mode(
             &win,
             if keep_interactive {
@@ -952,6 +996,9 @@ pub fn set_island_notification_mode(
                 IslandInputMode::ClickThrough
             },
         );
+        if ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) && ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) {
+            resize_island_noactivate(&app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+        }
     }
     Ok(())
 }
@@ -968,9 +1015,9 @@ pub fn drain_pending_system_notifications(
         if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
             SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
             apply_island_input_mode(&win, IslandInputMode::Interactive);
-            let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
-                .map(|(_clamped_w, x, y)| (x, y));
-            show_window_noactivate(&win, pos);
+            let rect =
+                compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+            show_window_noactivate_rect(&win, rect);
             ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
         }
     }
@@ -1016,9 +1063,13 @@ pub fn drain_pending_island_notifications(
                         IslandInputMode::ClickThrough
                     },
                 );
-                let pos = compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL)
-                    .map(|(_clamped_w, x, y)| (x, y));
-                show_window_noactivate(&win, pos);
+                let rect = compute_island_placement(
+                    &app,
+                    &win,
+                    ISLAND_WIDTH_LOGICAL,
+                    ISLAND_HEIGHT_LOGICAL,
+                );
+                show_window_noactivate_rect(&win, rect);
                 ISLAND_WINDOW_VISIBLE.store(true, Ordering::SeqCst);
             }
         }
@@ -1029,7 +1080,10 @@ pub fn drain_pending_island_notifications(
 
 #[cfg(test)]
 mod tests {
-    use super::{center_island_physical_coords, clamp_island_logical_width};
+    use super::{
+        center_island_physical_coords, clamp_island_logical_width, compute_island_physical_rect,
+        ISLAND_HEIGHT_LOGICAL, ISLAND_TOP_MARGIN_LOGICAL, ISLAND_WIDTH_LOGICAL,
+    };
 
     #[test]
     fn clamps_island_width_for_narrow_and_standard_monitors() {
@@ -1046,5 +1100,29 @@ mod tests {
         // island_w = round(452 * 1.25) = 565, margin_y = round(14 * 1.25) = 18
         assert_eq!(x, -1920 + (1920 - 565) / 2);
         assert_eq!(y, -100 + 18);
+    }
+
+    #[test]
+    fn computes_centered_physical_island_x_across_100_125_150_dpi() {
+        for &(mon_x, mon_y, mon_w) in &[(0, 0, 1920u32), (0, 0, 2560u32), (-1920, 0, 1920u32)] {
+            for &scale in &[1.0f64, 1.25f64, 1.5f64] {
+                let (x, y, phys_w, phys_h) = compute_island_physical_rect(
+                    mon_x,
+                    mon_y,
+                    mon_w,
+                    scale,
+                    ISLAND_WIDTH_LOGICAL,
+                    ISLAND_HEIGHT_LOGICAL,
+                );
+                let expected_w = (ISLAND_WIDTH_LOGICAL * scale).round() as u32;
+                let expected_h = (ISLAND_HEIGHT_LOGICAL * scale).round() as u32;
+                let expected_x = mon_x + (mon_w as i32 - expected_w as i32) / 2;
+                let expected_y = mon_y + (ISLAND_TOP_MARGIN_LOGICAL * scale).round() as i32;
+                assert_eq!(phys_w, expected_w);
+                assert_eq!(phys_h, expected_h);
+                assert_eq!(x, expected_x);
+                assert_eq!(y, expected_y);
+            }
+        }
     }
 }

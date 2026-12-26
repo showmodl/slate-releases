@@ -221,7 +221,7 @@ export function createClipboardTabView({
     const autoPaste = !forceCopyOnly && Boolean(getAutoPaste?.());
     try {
       await invoke('copy_clipboard_item', {
-        id: item.id,
+        id: String(item.id),
         hideMain: false,
         autoPaste,
       });
@@ -297,10 +297,13 @@ export function createClipboardTabView({
 
     filtered.forEach((item, idx) => {
       const isImage = item.kind === 'image';
+      const idStr = String(item.id);
       const card = el(
         'div',
         `clip-card${isImage ? ' is-image' : ''}${item.pinned ? ' is-pinned' : ''}${idx === selectedIdx ? ' is-selected' : ''}`,
       );
+      card.dataset.clipId = idStr;
+      card.dataset.clipIdx = String(idx);
       card.setAttribute('role', 'option');
       card.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
       card.title = isImage
@@ -343,90 +346,41 @@ export function createClipboardTabView({
 
       const pinBtn = el('button', `clip-icon-btn${item.pinned ? ' is-pinned' : ''}`);
       pinBtn.type = 'button';
+      pinBtn.dataset.clipAction = 'pin';
+      pinBtn.dataset.clipId = idStr;
       const pinTitle = item.pinned ? t('clipboard.unpinTitle') : t('clipboard.pinTitle');
       pinBtn.title = pinTitle;
       pinBtn.setAttribute('aria-label', pinTitle);
       pinBtn.appendChild(makePinSvg(item.pinned, 13));
-      pinBtn.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        try {
-          const snap = await invoke('toggle_pin_clipboard_item', { id: item.id });
-          applySnapshot(snap);
-        } catch (err) {
-          setTempStatus(t('common.errorPrefix', { error: err }));
-        }
-      });
 
       const delBtn = el('button', 'clip-icon-btn is-danger');
       delBtn.type = 'button';
+      delBtn.dataset.clipAction = 'delete';
+      delBtn.dataset.clipId = idStr;
       const delTitle = t('clipboard.deleteTitle');
       delBtn.title = delTitle;
       delBtn.setAttribute('aria-label', delTitle);
       delBtn.appendChild(makeCloseSvg(14));
-      delBtn.addEventListener('click', async (ev) => {
-        ev.stopPropagation();
-        try {
-          if (item.imageId) thumbCache.delete(item.imageId);
-          const snap = await invoke('delete_clipboard_item', { id: item.id });
-          applySnapshot(snap);
-        } catch (err) {
-          setTempStatus(t('common.errorPrefix', { error: err }));
-        }
-      });
 
       if (isImage) {
         const ocrBtn = el('button', 'clip-icon-btn is-ocr');
         ocrBtn.type = 'button';
+        ocrBtn.dataset.clipAction = 'ocr';
+        ocrBtn.dataset.clipId = idStr;
         const ocrTitle = t('clipboard.ocrImageTooltip');
         ocrBtn.title = ocrTitle;
         ocrBtn.setAttribute('aria-label', ocrTitle);
         ocrBtn.appendChild(makeScanTextSvg(13));
-        ocrBtn.addEventListener('click', async (ev) => {
-          ev.stopPropagation();
-          if (ocrBtn.disabled) return;
-          ocrBtn.disabled = true;
-          ocrBtn.classList.add('is-loading');
-          try {
-            let lang = 'auto';
-            try {
-              lang = localStorage.getItem('slate_ocr_lang') || 'auto';
-            } catch {
-              lang = 'auto';
-            }
-            const res = await invoke('ocr_clipboard_image', {
-              imageId: item.imageId,
-              lang,
-            });
-            if (res?.text) {
-              setTempStatus(t('ocr.toastCopied'));
-              if (typeof onCopyDone === 'function') onCopyDone({ autoPasted: false });
-            } else {
-              setTempStatus(t('ocr.toastEmpty'));
-            }
-          } catch (err) {
-            const msg = String(err || '');
-            setTempStatus(
-              msg.includes('no_ocr_language_installed')
-                ? t('ocr.toastNoLang')
-                : t('common.errorPrefix', { error: err }),
-            );
-          } finally {
-            ocrBtn.disabled = false;
-            ocrBtn.classList.remove('is-loading');
-          }
-        });
         actions.append(ocrBtn, pinBtn, delBtn);
       } else {
         const toNoteBtn = el('button', 'clip-icon-btn is-note');
         toNoteBtn.type = 'button';
+        toNoteBtn.dataset.clipAction = 'note';
+        toNoteBtn.dataset.clipId = idStr;
         const toNoteTitle = t('clipboard.sendToNoteTitle');
         toNoteBtn.title = toNoteTitle;
         toNoteBtn.setAttribute('aria-label', toNoteTitle);
         toNoteBtn.appendChild(makeSendToNoteSvg(14));
-        toNoteBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          if (typeof onSendToNote === 'function') onSendToNote(item.text);
-        });
         actions.append(pinBtn, toNoteBtn, delBtn);
       }
 
@@ -436,7 +390,6 @@ export function createClipboardTabView({
         selectedIdx = idx;
         syncSelectedCard();
       });
-      card.addEventListener('click', (ev) => copyItem(item, { forceCopyOnly: ev.shiftKey }));
       listEl.appendChild(card);
     });
   };
@@ -488,6 +441,93 @@ export function createClipboardTabView({
     }
     return false;
   };
+
+  const stopActionPointer = (ev) => {
+    if (ev.target instanceof Element && ev.target.closest('[data-clip-action]')) {
+      ev.stopPropagation();
+    }
+  };
+  listEl.addEventListener('pointerdown', stopActionPointer);
+  listEl.addEventListener('mousedown', stopActionPointer);
+  listEl.addEventListener('click', async (ev) => {
+    if (!(ev.target instanceof Element)) return;
+    const actBtn = ev.target.closest('[data-clip-action]');
+    if (actBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const action = actBtn.dataset.clipAction;
+      const id = String(actBtn.dataset.clipId || '');
+      const item = items.find((it) => String(it.id) === id);
+      if (action === 'delete') {
+        if (item?.imageId) thumbCache.delete(item.imageId);
+        try {
+          const snap = await invoke('delete_clipboard_item', { id });
+          if (snap && Array.isArray(snap.items)) {
+            applySnapshot(snap);
+          } else {
+            items = items.filter((it) => String(it.id) !== id);
+            renderList();
+          }
+        } catch (err) {
+          setTempStatus(t('common.errorPrefix', { error: err }));
+        }
+        return;
+      }
+      if (action === 'pin') {
+        try {
+          const snap = await invoke('toggle_pin_clipboard_item', { id });
+          applySnapshot(snap);
+        } catch (err) {
+          setTempStatus(t('common.errorPrefix', { error: err }));
+        }
+        return;
+      }
+      if (action === 'note') {
+        if (item && typeof onSendToNote === 'function') onSendToNote(item.text);
+        return;
+      }
+      if (action === 'ocr' && item?.imageId) {
+        if (actBtn.disabled) return;
+        actBtn.disabled = true;
+        actBtn.classList.add('is-loading');
+        try {
+          let lang = 'auto';
+          try {
+            lang = localStorage.getItem('slate_ocr_lang') || 'auto';
+          } catch {
+            lang = 'auto';
+          }
+          const res = await invoke('ocr_clipboard_image', {
+            imageId: item.imageId,
+            lang,
+          });
+          if (res?.text) {
+            setTempStatus(t('ocr.toastCopied'));
+            if (typeof onCopyDone === 'function') onCopyDone({ autoPasted: false });
+          } else {
+            setTempStatus(t('ocr.toastEmpty'));
+          }
+        } catch (err) {
+          const msg = String(err || '');
+          setTempStatus(
+            msg.includes('no_ocr_language_installed')
+              ? t('ocr.toastNoLang')
+              : t('common.errorPrefix', { error: err }),
+          );
+        } finally {
+          actBtn.disabled = false;
+          actBtn.classList.remove('is-loading');
+        }
+      }
+      return;
+    }
+
+    const cardEl = ev.target.closest('.clip-card');
+    if (!cardEl) return;
+    const id = String(cardEl.dataset.clipId || '');
+    const item = items.find((it) => String(it.id) === id);
+    if (item) copyItem(item, { forceCopyOnly: ev.shiftKey });
+  });
 
   searchInput.addEventListener('input', () => {
     query = searchInput.value;

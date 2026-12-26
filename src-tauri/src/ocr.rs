@@ -3,7 +3,7 @@
 //! immediately after capture, and `OcrEngine` lives only for a single `spawn_blocking` call.
 
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize};
@@ -20,6 +20,14 @@ const DARK_BG_LUMA_THRESHOLD: u8 = 95;
 const MAX_OCR_BASE64_BYTES: usize = 12 * 1024 * 1024;
 
 static LAST_OVERLAY_SHOWN_MS: AtomicU64 = AtomicU64::new(0);
+static OCR_OPENING: AtomicBool = AtomicBool::new(false);
+
+struct OcrOpeningGuard;
+impl Drop for OcrOpeningGuard {
+    fn drop(&mut self) {
+        OCR_OPENING.store(false, Ordering::SeqCst);
+    }
+}
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -408,7 +416,7 @@ mod win_ocr {
     };
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
-    use windows::Win32::Foundation::{HWND, POINT, RPC_E_CHANGED_MODE};
+    use windows::Win32::Foundation::{HWND, POINT, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC,
         DeleteObject, GdiFlush, GetDC, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject,
@@ -422,7 +430,7 @@ mod win_ocr {
     impl ComGuard {
         fn init() -> Result<Self, String> {
             let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            if hr.is_ok() {
+            if hr == S_OK || hr == S_FALSE {
                 Ok(Self(true))
             } else if hr == RPC_E_CHANGED_MODE {
                 Ok(Self(false))
@@ -689,7 +697,13 @@ mod win_ocr {
         w: i32,
         h: i32,
     ) -> Result<(Vec<u8>, i32, i32), String> {
+        if w <= 0 || h <= 0 {
+            return Err("invalid_capture_size".to_string());
+        }
         let (dst_w, dst_h, upscale) = compute_ocr_capture_dims(w, h)?;
+        if dst_w <= 0 || dst_h <= 0 {
+            return Err("invalid_capture_size".to_string());
+        }
         let byte_len = (dst_w as usize)
             .checked_mul(dst_h as usize)
             .and_then(|px| px.checked_mul(4))
@@ -926,6 +940,14 @@ pub fn open_ocr_overlay(app: &tauri::AppHandle) -> Result<(), String> {
         }
     }
 
+    if OCR_OPENING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let _opening_guard = OcrOpeningGuard;
+
     let bounds = win_ocr::get_cursor_monitor_bounds()?;
     if let Some(state) = app.try_state::<OcrOverlayState>() {
         if let Ok(mut guard) = state.0.lock() {
@@ -933,6 +955,7 @@ pub fn open_ocr_overlay(app: &tauri::AppHandle) -> Result<(), String> {
         }
     }
 
+    // Must run off the UI thread so WebviewWindowBuilder::build() never deadlocks/fail-fasts WebView2.
     let win = ensure_overlay_window(app)?;
     let languages = win_ocr::list_installed_ocr_languages().unwrap_or_default();
 
@@ -952,8 +975,10 @@ pub fn open_ocr_overlay(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn start_screen_ocr(app: tauri::AppHandle) -> Result<(), String> {
-    open_ocr_overlay(&app)
+pub async fn start_screen_ocr(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_ocr_overlay(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

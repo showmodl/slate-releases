@@ -1,8 +1,13 @@
 //! On-demand Windows Core Audio microphone mute control.
-//! Zero background threads or polling timers: capture endpoints are queried only on demand.
+//! Preserves user mic-mute intent across output device switches with short delayed re-checks.
 
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::Emitter;
+
+static DESIRED_MIC_MUTED: AtomicBool = AtomicBool::new(false);
+static DESIRED_MIC_INIT: AtomicBool = AtomicBool::new(false);
+static REENFORCE_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -264,6 +269,11 @@ pub fn apply_mic_mute_action(
     show_toast: bool,
 ) -> Result<MicMuteStatus, String> {
     let status = win_mic::set_or_toggle_mic_os(target)?;
+    if status.available {
+        DESIRED_MIC_MUTED.store(status.muted, Ordering::SeqCst);
+        DESIRED_MIC_INIT.store(true, Ordering::SeqCst);
+        REENFORCE_GEN.fetch_add(1, Ordering::SeqCst);
+    }
     let _ = app.emit("slate://mic-mute-changed", &status);
     if show_toast && status.available {
         crate::island::push_mic_status_toast(app, status.muted, status.device_name.clone());
@@ -271,9 +281,54 @@ pub fn apply_mic_mute_action(
     Ok(status)
 }
 
+pub fn should_preserve_mic_mute_before_output_switch() -> bool {
+    if DESIRED_MIC_MUTED.load(Ordering::SeqCst) {
+        return true;
+    }
+    if let Ok(st) = win_mic::read_mic_status_os() {
+        if st.available && st.muted {
+            DESIRED_MIC_MUTED.store(true, Ordering::SeqCst);
+            DESIRED_MIC_INIT.store(true, Ordering::SeqCst);
+            return true;
+        }
+    }
+    false
+}
+
+pub fn enforce_mic_mute_after_output_switch(app: &tauri::AppHandle) {
+    if !DESIRED_MIC_MUTED.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(st) = win_mic::set_or_toggle_mic_os(Some(true)) {
+        let _ = app.emit("slate://mic-mute-changed", &st);
+    }
+    let epoch = REENFORCE_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    let app_handle = app.clone();
+    std::thread::Builder::new()
+        .name("slate-mic-reenforce".to_string())
+        .spawn(move || {
+            for delay_ms in [350u64, 550u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                if !DESIRED_MIC_MUTED.load(Ordering::SeqCst)
+                    || REENFORCE_GEN.load(Ordering::SeqCst) != epoch
+                {
+                    return;
+                }
+                if let Ok(st) = win_mic::set_or_toggle_mic_os(Some(true)) {
+                    let _ = app_handle.emit("slate://mic-mute-changed", &st);
+                }
+            }
+        })
+        .ok();
+}
+
 #[tauri::command]
 pub fn get_mic_mute_status() -> Result<MicMuteStatus, String> {
-    win_mic::read_mic_status_os()
+    let status = win_mic::read_mic_status_os()?;
+    if status.available && !DESIRED_MIC_INIT.swap(true, Ordering::SeqCst) {
+        DESIRED_MIC_MUTED.store(status.muted, Ordering::SeqCst);
+    }
+    Ok(status)
 }
 
 #[tauri::command]

@@ -384,6 +384,7 @@ pub fn run() {
             clipboard::get_clipboard_history,
             clipboard::get_clipboard_image_preview,
             clipboard::copy_clipboard_item,
+            clipboard::paste_clipboard_item,
             clipboard::toggle_pin_clipboard_item,
             clipboard::delete_clipboard_item,
             clipboard::clear_clipboard_history,

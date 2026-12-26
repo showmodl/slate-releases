@@ -9,6 +9,7 @@
     "opener:default",
     "core:window:allow-unmaximize",
     "core:window:allow-is-maximized",
+    "core:window:allow-hide",
     "updater:default"
   ]
 }

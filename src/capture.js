@@ -95,6 +95,31 @@ document.addEventListener('DOMContentLoaded', () => {
   const input = document.getElementById('capture-input');
   const saveBtn = document.getElementById('capture-save-btn');
 
+  const invoke = (cmd, args = {}) => {
+    const fn = window.__TAURI__?.core?.invoke;
+    return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve();
+  };
+  const emit = (event, payload) => {
+    const fn = window.__TAURI__?.event?.emit;
+    return typeof fn === 'function' ? fn(event, payload) : Promise.resolve();
+  };
+  const hidePanel = () =>
+    invoke('hide_quick_capture').catch(() => {
+      window.__TAURI__?.window?.getCurrentWindow?.()?.hide?.();
+      window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.()?.hide?.();
+    });
+
+  const stopCloseDrag = (e) => {
+    e.stopPropagation();
+  };
+  closeBtn?.addEventListener('pointerdown', stopCloseDrag);
+  closeBtn?.addEventListener('mousedown', stopCloseDrag);
+  closeBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    hidePanel();
+  });
+
   let tabOrder = loadTabOrder();
   let currentType = 'note';
   let activeTab = tabOrder[0];
@@ -120,17 +145,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
   applyTabOrderDom();
-
-  const invoke = (cmd, args = {}) => {
-    const fn = window.__TAURI__?.core?.invoke;
-    return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve();
-  };
-  const emit = (event, payload) => {
-    const fn = window.__TAURI__?.event?.emit;
-    return typeof fn === 'function' ? fn(event, payload) : Promise.resolve();
-  };
-  const hidePanel = (restoreFocus = true) =>
-    invoke('hide_quick_capture', { restoreFocus });
 
   const loadPrefs = () => {
     try {
@@ -349,10 +363,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (palInput && palInput.value.trim().length >= 2) {
       palInput.dispatchEvent(new Event('input'));
     }
-  });
-
-  closeBtn?.addEventListener('click', () => {
-    hidePanel(true);
   });
 
   const bindTabButton = (tabKey, btn) => {

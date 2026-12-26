@@ -83,9 +83,9 @@ body, html {
   z-index: 20;
   height: 58px;
   padding: 0 14px 0 18px;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   background: rgba(15, 17, 24, 0.78);
@@ -93,6 +93,14 @@ body, html {
   box-shadow: var(--specular-top);
   flex-shrink: 0;
   overflow: hidden;
+}
+
+.top-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: start;
+  min-width: 0;
 }
 
 .brand {
@@ -112,7 +120,8 @@ body, html {
 
 .music-bar {
   flex: 0 1 auto;
-  margin: 0 auto;
+  justify-self: center;
+  margin: 0;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -506,6 +515,7 @@ body, html {
 
 .top-actions {
   flex: 0 0 auto;
+  justify-self: end;
   min-width: 0;
   display: flex;
   align-items: center;

@@ -162,6 +162,10 @@
     }
     .qp-tab-count[hidden] { display: none; }
     .qp-close-btn {
+      position: relative;
+      z-index: 30;
+      -webkit-app-region: no-drag;
+      pointer-events: auto;
       width: 28px;
       height: 28px;
       border-radius: 8px;
@@ -174,6 +178,11 @@
       flex-shrink: 0;
       cursor: pointer;
       transition: background 140ms ease, color 140ms ease;
+    }
+    .qp-close-btn svg,
+    .clip-icon-btn svg,
+    .clip-tool-icon-btn svg {
+      pointer-events: none;
     }
     .qp-close-btn:hover {
       background: rgba(255, 255, 255, 0.08);

@@ -729,6 +729,30 @@ fn strip_tag_section(xml: &str, tag_name: &str) -> String {
     out
 }
 
+fn find_open_tag_case_insensitive(xml: &str, tag_ascii_lower: &[u8]) -> Option<usize> {
+    let bytes = xml.as_bytes();
+    let pat_len = 1 + tag_ascii_lower.len();
+    if bytes.len() < pat_len {
+        return None;
+    }
+    let mut i = 0usize;
+    while i + pat_len <= bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1..i + pat_len].eq_ignore_ascii_case(tag_ascii_lower)
+        {
+            let next = bytes.get(i + pat_len).copied();
+            if matches!(
+                next,
+                None | Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')
+            ) {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 pub fn parse_toast_xml(xml: &str) -> Option<ParsedToastXml> {
     let trimmed = xml.trim();
     if trimmed.is_empty() {
@@ -736,7 +760,7 @@ pub fn parse_toast_xml(xml: &str) -> Option<ParsedToastXml> {
     }
 
     let mut launch = String::new();
-    if let Some(toast_idx) = trimmed.find("<toast") {
+    if let Some(toast_idx) = find_open_tag_case_insensitive(trimmed, b"toast") {
         if let Some(end) = find_tag_end(trimmed, toast_idx + 6) {
             if let Some(val) = extract_xml_attr(&trimmed[toast_idx + 6..end], "launch") {
                 launch = val;
@@ -1642,23 +1666,27 @@ pub fn start_notification_listener(app: &tauri::AppHandle, initial_settings: &Ap
 mod activate {
     use super::StoredNotificationTarget;
     use std::path::Path;
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, S_FALSE, S_OK};
+    use windows::core::{w, GUID, PCWSTR};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, S_FALSE, S_OK};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER,
+        CLSIDFromString, CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER,
         COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
     };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    use windows::Win32::UI::Notifications::INotificationActivationCallback;
     use windows::Win32::UI::Shell::{
         ApplicationActivationManager, IApplicationActivationManager, ShellExecuteW, AO_NONE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
-        ASFW_ANY, SW_RESTORE, SW_SHOWNORMAL,
+        AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+        ShowWindow, ASFW_ANY, SW_RESTORE, SW_SHOWNORMAL,
     };
 
     struct CoUninitGuard(bool);
@@ -1755,6 +1783,20 @@ mod activate {
         {
             push_unique(stem);
         }
+        let pid_trimmed = target.primary_id.trim();
+        if !pid_trimmed.contains('\\') && !pid_trimmed.contains('/') {
+            if let Some(first_seg) = pid_trimmed.split(['.', '!']).next() {
+                let first_lower = first_seg.to_ascii_lowercase();
+                if first_lower.len() >= 3
+                    && !matches!(
+                        first_lower.as_str(),
+                        "com" | "org" | "net" | "app" | "microsoft" | "windows"
+                    )
+                {
+                    push_unique(&first_lower);
+                }
+            }
+        }
         push_unique(&target.source);
         out
     }
@@ -1829,6 +1871,109 @@ mod activate {
         true.into()
     }
 
+    fn lookup_custom_activator_clsid(aumid: &str) -> Option<GUID> {
+        let aumid = aumid.trim();
+        if aumid.is_empty()
+            || aumid.contains('\0')
+            || aumid.contains('\\')
+            || aumid.contains('/')
+        {
+            return None;
+        }
+        let subkey_w = to_wide_null(&format!(r"Software\Classes\AppUserModelId\{aumid}"));
+        for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            let mut buf = [0u16; 128];
+            let mut cb_data = (buf.len() * std::mem::size_of::<u16>()) as u32;
+            let status = unsafe {
+                RegGetValueW(
+                    root,
+                    PCWSTR(subkey_w.as_ptr()),
+                    w!("CustomActivator"),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
+                    Some(&mut cb_data),
+                )
+            };
+            if status != ERROR_SUCCESS {
+                continue;
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let raw = String::from_utf16_lossy(&buf[..len]);
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let normalized = if trimmed.starts_with('{') && trimmed.ends_with('}') {
+                trimmed.to_string()
+            } else {
+                format!("{{{trimmed}}}")
+            };
+            let clsid_w = to_wide_null(&normalized);
+            if let Ok(guid) = unsafe { CLSIDFromString(PCWSTR(clsid_w.as_ptr())) } {
+                return Some(guid);
+            }
+        }
+        None
+    }
+
+    fn try_activate_custom_activator(aumid: &str, launch_args: &str) -> bool {
+        let Some(clsid) = lookup_custom_activator_clsid(aumid) else {
+            return false;
+        };
+        let Ok(callback) = (unsafe {
+            CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
+        }) else {
+            return false;
+        };
+        let aumid_w = to_wide_null(aumid);
+        // Never pass PCWSTR::null() for invokedArgs: out-of-process RPC rejects null pointers.
+        let args_w = to_wide_null(launch_args);
+        unsafe {
+            callback
+                .Activate(PCWSTR(aumid_w.as_ptr()), PCWSTR(args_w.as_ptr()), &[])
+                .is_ok()
+        }
+    }
+
+    fn focus_matching_window(target: &StoredNotificationTarget) -> bool {
+        let mut ctx = EnumMatchCtx {
+            stems: candidate_process_stems(target),
+            title_hint_lower: target.title.trim().to_lowercase(),
+            best_hwnd: 0,
+            best_score: 0,
+        };
+        unsafe {
+            let _ = EnumWindows(Some(enum_proc), LPARAM((&mut ctx as *mut EnumMatchCtx) as isize));
+        }
+        if ctx.best_hwnd != 0 {
+            let hwnd = HWND(ctx.best_hwnd as *mut std::ffi::c_void);
+            unsafe {
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
+                let _ = BringWindowToTop(hwnd);
+                let _ = SetForegroundWindow(hwnd);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn ensure_target_foreground(target: &StoredNotificationTarget) {
+        let fg = unsafe { GetForegroundWindow() };
+        if !fg.0.is_null() && !unsafe { IsIconic(fg).as_bool() } {
+            if let Some(stem) = process_stem_for_hwnd(fg) {
+                let stems = candidate_process_stems(target);
+                if stems.iter().any(|s| stem == *s || stem.contains(s.as_str())) {
+                    return;
+                }
+            }
+        }
+        let _ = focus_matching_window(target);
+    }
+
     pub fn activate_target(target: StoredNotificationTarget) -> Result<(), String> {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let _com = CoUninitGuard(hr == S_OK || hr == S_FALSE);
@@ -1842,8 +1987,19 @@ mod activate {
             return shell_open_target(launch_trimmed);
         }
 
-        // 2) Primary Windows path: COM IApplicationActivationManager.
+        // 2) Win32 desktop COM CustomActivator (e.g. Telegram Desktop / forks).
         let pid_trimmed = target.primary_id.trim();
+        if !pid_trimmed.is_empty()
+            && !pid_trimmed.contains('\\')
+            && !pid_trimmed.contains('/')
+            && try_activate_custom_activator(pid_trimmed, launch_trimmed)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            ensure_target_foreground(&target);
+            return Ok(());
+        }
+
+        // 3) UWP/MSIX path: COM IApplicationActivationManager.
         let looks_like_exe_path =
             pid_trimmed.contains('\\') || pid_trimmed.contains('/') || pid_trimmed.to_ascii_lowercase().ends_with(".exe");
         if !pid_trimmed.is_empty() && !looks_like_exe_path {
@@ -1868,29 +2024,12 @@ mod activate {
             }
         }
 
-        // 3) Smart fallback: focus matching running window via EnumWindows.
-        let mut ctx = EnumMatchCtx {
-            stems: candidate_process_stems(&target),
-            title_hint_lower: target.title.trim().to_lowercase(),
-            best_hwnd: 0,
-            best_score: 0,
-        };
-        unsafe {
-            let _ = EnumWindows(Some(enum_proc), LPARAM((&mut ctx as *mut EnumMatchCtx) as isize));
-        }
-        if ctx.best_hwnd != 0 {
-            let hwnd = HWND(ctx.best_hwnd as *mut std::ffi::c_void);
-            unsafe {
-                if IsIconic(hwnd).as_bool() {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
-                }
-                let _ = BringWindowToTop(hwnd);
-                let _ = SetForegroundWindow(hwnd);
-            }
+        // 4) Smart fallback: focus matching running window via EnumWindows.
+        if focus_matching_window(&target) {
             return Ok(());
         }
 
-        // 4) Last fallback: launch exe path if present on disk.
+        // 5) Last fallback: launch exe path if present on disk.
         if looks_like_exe_path && Path::new(pid_trimmed).is_file() {
             return shell_open_target(pid_trimmed);
         }
@@ -2135,6 +2274,27 @@ mod tests {
             parsed.media_src.as_deref(),
             Some("file:///C:/Temp/preview.jpg")
         );
+    }
+
+    #[test]
+    fn parses_telegram_desktop_launch_args_and_mixed_case_toast_tag() {
+        let lower = r#"<toast launch="msg?account=0&amp;peer=123456&amp;msgid=789"><visual><binding template="ToastGeneric"><text>Pavel</text><text>Hello</text></binding></visual></toast>"#;
+        let parsed_lower = parse_toast_xml(lower).expect("lower toast xml");
+        assert_eq!(
+            parsed_lower.launch,
+            "msg?account=0&peer=123456&msgid=789"
+        );
+
+        let mixed = r#"<Toast Launch="msg?account=1&amp;peer=987654&amp;msgid=321"><visual><binding template="ToastGeneric"><text>İvan</text><text>Hi</text></binding></visual></Toast>"#;
+        let parsed_mixed = parse_toast_xml(mixed).expect("mixed toast xml");
+        assert_eq!(
+            parsed_mixed.launch,
+            "msg?account=1&peer=987654&msgid=321"
+        );
+
+        let upper = r#"<TOAST launch="action=openChat&amp;chat_id=42"><visual><binding template="ToastGeneric"><text>Chat</text><text>Ping</text></binding></visual></TOAST>"#;
+        let parsed_upper = parse_toast_xml(upper).expect("upper toast xml");
+        assert_eq!(parsed_upper.launch, "action=openChat&chat_id=42");
     }
 
     #[test]

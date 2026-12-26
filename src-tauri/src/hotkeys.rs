@@ -296,7 +296,12 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
         if guard_games && is_fullscreen_game_active() {
             return;
         }
-        let _ = crate::ocr::open_ocr_overlay(app);
+        let app_handle = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("slate-ocr-open".to_string())
+            .spawn(move || {
+                let _ = crate::ocr::open_ocr_overlay(&app_handle);
+            });
     }
 }
 

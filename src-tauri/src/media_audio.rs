@@ -1753,11 +1753,18 @@ pub async fn list_audio_outputs() -> Result<Vec<AudioOutputDevice>, String> {
 }
 
 #[tauri::command]
-pub async fn set_audio_output(device_id: String) -> Result<(), String> {
-    let res =
-        tauri::async_runtime::spawn_blocking(move || win_impl::switch_audio_output(&device_id))
-            .await
-            .map_err(|e| e.to_string())?;
+pub async fn set_audio_output(app: tauri::AppHandle, device_id: String) -> Result<(), String> {
+    let app_for_switch = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let preserve_mic = crate::mic_mute::should_preserve_mic_mute_before_output_switch();
+        let switch_res = win_impl::switch_audio_output(&device_id);
+        if preserve_mic {
+            crate::mic_mute::enforce_mic_mute_after_output_switch(&app_for_switch);
+        }
+        switch_res
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     after_audio_mutation();
     res
 }

@@ -2129,6 +2129,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
           await invoke('set_audio_output', { deviceId: dev.id });
           await refreshMedia();
+          refreshMicStatus();
         } catch {
           // ignore
         }

@@ -20,6 +20,11 @@ import {
   renderDeadlinesBody,
   cleanupWidgetResources
 } from './widgets-extra.js';
+import {
+  normalizeDropStudioData,
+  renderDropStudioBody,
+  cleanupDropStudioWidget
+} from './drop-studio.js';
 
 const LEGACY_ROW_HEIGHT = 72;
 const LEGACY_GAP = 12;
@@ -46,7 +51,8 @@ const WIDGET_TITLE_KEYS = {
   shelf: 'drawer.widgetShelf',
   pomodoro: 'drawer.widgetPomodoro',
   monitor: 'drawer.widgetMonitor',
-  deadlines: 'drawer.widgetDeadlines'
+  deadlines: 'drawer.widgetDeadlines',
+  'drop-studio': 'drawer.widgetDropStudio'
 };
 
 const STARTER_TITLE_KEYS = [
@@ -88,7 +94,8 @@ const WIDGET_META = {
   shelf: { titleKey: 'drawer.widgetShelf', icon: '📂', width: 390, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
   pomodoro: { titleKey: 'drawer.widgetPomodoro', icon: '⏱', width: 330, height: 320, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
   monitor: { titleKey: 'drawer.widgetMonitor', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 },
-  deadlines: { titleKey: 'drawer.widgetDeadlines', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 }
+  deadlines: { titleKey: 'drawer.widgetDeadlines', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 },
+  'drop-studio': { titleKey: 'drawer.widgetDropStudio', icon: '📡', width: 430, height: 520, minW: 340, minH: 340, colSpan: 5, rowSpan: 6 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -916,6 +923,9 @@ function normalizeWidgetData(type, rawData) {
   }
   if (type === 'shelf' || type === 'pomodoro' || type === 'monitor' || type === 'deadlines') {
     return normalizeExtraWidgetData(type, rawData, generateId);
+  }
+  if (type === 'drop-studio') {
+    return normalizeDropStudioData(rawData);
   }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
   const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
@@ -2928,6 +2938,8 @@ function createWidgetCard(widget, state) {
     renderMonitorBody(bodyEl, widget, state, extraHelpers);
   } else if (widget.type === 'deadlines') {
     renderDeadlinesBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'drop-studio') {
+    renderDropStudioBody(bodyEl, widget, state, extraHelpers);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -4567,6 +4579,7 @@ window.addEventListener('slate:workspace-removed', (e) => {
     for (const widget of state.widgets) {
       state.noteCleanupMap?.get(widget.id)?.();
       cleanupWidgetResources(widget.id);
+      cleanupDropStudioWidget(widget.id);
       if (
         widget.type === 'ai' ||
         widget.type === 'webclip' ||
@@ -4633,6 +4646,7 @@ window.addEventListener('slate:widget-removed', (e) => {
   const widgetId = e.detail?.widgetId;
   if (widgetId) {
     cleanupWidgetResources(widgetId);
+    cleanupDropStudioWidget(widgetId);
     removeWebPanel(widgetId);
   }
 });

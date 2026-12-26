@@ -371,6 +371,7 @@
       gap: 8px;
     }
     .clip-root {
+      position: relative;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -677,6 +678,10 @@
     .clip-icon-btn:hover {
       background: rgba(255, 255, 255, 0.1);
       color: #ffffff;
+    }
+    .clip-icon-btn.is-qr:hover {
+      color: var(--accent);
+      background: rgba(var(--accent-rgb), 0.18);
     }
     .clip-icon-btn.is-note:hover {
       color: var(--accent);
@@ -1246,6 +1251,184 @@
       text-align: center;
       font-size: 13px;
       color: rgba(255, 255, 255, 0.42);
+    }
+
+    /* QR Bridge cards (Command Palette & Clipboard overlay) */
+    .palette-qr-card {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px;
+      margin-bottom: 6px;
+      border-radius: 12px;
+      border: 1px solid rgba(var(--accent-rgb), 0.34);
+      background: rgba(var(--accent-rgb), 0.1);
+      cursor: pointer;
+    }
+    .palette-qr-card.is-selected {
+      border-color: rgba(var(--accent-rgb), 0.6);
+      background: rgba(var(--accent-rgb), 0.16);
+    }
+    .pal-qr-box {
+      width: 112px;
+      height: 112px;
+      padding: 6px;
+      border-radius: 10px;
+      background: #ffffff;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+    }
+    .pal-qr-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .pal-qr-placeholder {
+      color: #111827;
+      font-size: 13px;
+      font-weight: 700;
+      opacity: 0.45;
+    }
+    .pal-qr-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pal-qr-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #f3f4f6;
+    }
+    .pal-qr-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(var(--accent-rgb), 0.24);
+      color: #e0e7ff;
+    }
+    .pal-qr-text {
+      font-size: 12px;
+      line-height: 1.4;
+      color: rgba(255, 255, 255, 0.78);
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+    .pal-qr-text.is-error {
+      color: #fca5a5;
+    }
+    .pal-qr-foot {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .pal-qr-copy-btn,
+    .clip-qr-copy,
+    .clip-qr-back {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f3f4f6;
+      font-size: 11.5px;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .pal-qr-copy-btn:hover,
+    .clip-qr-copy:hover,
+    .clip-qr-back:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+    .pal-qr-hint {
+      font-size: 10.5px;
+      color: rgba(255, 255, 255, 0.48);
+    }
+    .clip-qr-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--surface-card, #141720);
+      border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+    }
+    .clip-qr-overlay[hidden] {
+      display: none !important;
+    }
+    .clip-qr-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .clip-qr-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: inherit;
+    }
+    .clip-qr-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .clip-qr-plate {
+      width: 152px;
+      height: 152px;
+      padding: 8px;
+      border-radius: 12px;
+      background: #ffffff;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+    }
+    .clip-qr-plate svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .clip-qr-loading {
+      color: #111827;
+      font-weight: 700;
+      opacity: 0.45;
+    }
+    .clip-qr-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .clip-qr-preview {
+      font-size: 12px;
+      line-height: 1.45;
+      color: rgba(255, 255, 255, 0.8);
+      max-height: 112px;
+      overflow-y: auto;
+      word-break: break-word;
+    }
+    .clip-qr-preview.is-error {
+      color: #fca5a5;
     }
 
     @media (prefers-reduced-motion: reduce) {

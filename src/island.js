@@ -778,6 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const isScreenPinCopied = kind === 'screen_pin_copied';
     const isPickerColorCopied = kind === 'picker_color_copied';
     const isPickerRulerCopied = kind === 'picker_ruler_copied';
+    const isDropReceived = kind === 'drop_received';
     const isInteractive = Boolean(item.interactive || (Array.isArray(item.actions) && item.actions.length > 0));
 
     let badge = t('toast.infoBadge');
@@ -877,6 +878,9 @@ document.addEventListener('DOMContentLoaded', () => {
       icon = '\u2316';
       title = t('screenTools.toastRulerCopied');
       subtitle = String(item.subtitle || '');
+    } else if (isDropReceived) {
+      badge = 'Slate Drop';
+      icon = '\u21e9';
     } else {
       icon = urgency === 'critical' ? '!' : urgency === 'warn' ? '⏰' : '✦';
     }

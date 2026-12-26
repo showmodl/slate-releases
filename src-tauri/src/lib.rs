@@ -1,5 +1,6 @@
 mod backup;
 mod clipboard;
+mod drop_studio;
 mod file_search;
 mod games;
 mod hotkeys;
@@ -183,6 +184,7 @@ pub fn run() {
         .manage(notifications::NotificationHistoryState::default())
         .manage(ocr::OcrOverlayState::default())
         .manage(screen_tools::ScreenToolsState::default())
+        .manage(drop_studio::DropServerState::default())
         .setup(|app| {
             let initial_settings = settings::load_settings_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
@@ -433,6 +435,16 @@ pub fn run() {
             surface::surface_set_shell,
             surface::surface_apply_runtime,
             surface::surface_refresh_wallpaper_color,
+            drop_studio::generate_qr_svg,
+            drop_studio::drop_server_start,
+            drop_studio::drop_server_stop,
+            drop_studio::drop_server_status,
+            drop_studio::drop_share_files,
+            drop_studio::drop_remove_shared_file,
+            drop_studio::drop_set_shared_text,
+            drop_studio::drop_pick_files,
+            drop_studio::drop_pick_save_dir,
+            drop_studio::drop_open_save_dir,
             updater::get_app_version,
             updater::check_for_update,
             updater::install_available_update
@@ -454,6 +466,7 @@ pub fn run() {
                     notifications::restore_windows_dnd_on_exit(app_handle);
                     clipboard::stop_clipboard_listener();
                     screen_tools::close_all_screen_tools(app_handle);
+                    drop_studio::shutdown_drop_server(app_handle);
                     system_app::cleanup_tray(app_handle);
                 }
                 _ => {}

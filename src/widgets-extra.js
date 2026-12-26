@@ -2985,6 +2985,20 @@ onLanguageChange(() => {
   deadlineControllers.forEach((dl) => dl.refreshLang?.());
 });
 
+export function registerExternalDropTarget(widgetId, entry) {
+  if (!widgetId || !entry || !entry.dropzoneEl) return;
+  bindGlobalShelfDragDrop();
+  shelfRegistry.set(widgetId, entry);
+}
+
+export function unregisterExternalDropTarget(widgetId) {
+  if (!widgetId) return;
+  shelfRegistry.delete(widgetId);
+  if (lastHoveredShelfId === widgetId) {
+    lastHoveredShelfId = null;
+  }
+}
+
 export function cleanupWidgetResources(widgetId) {
   if (!widgetId) return;
   shelfRegistry.delete(widgetId);

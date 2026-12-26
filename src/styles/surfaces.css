@@ -1195,3 +1195,190 @@
   background: transparent;
   cursor: pointer;
 }
+
+/* --- 6. Drop Studio & QR Bridge Surface Overrides (4 shells) ------------ */
+:root[data-surface="slate-noir"] .ds-tabs,
+:root[data-surface="slate-noir"] .ds-section,
+:root[data-surface="slate-noir"] .ds-dir-row,
+:root[data-surface="slate-noir"] .ds-qr-card,
+:root[data-surface="slate-noir"] .clip-qr-overlay {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] .ds-item-row,
+:root[data-surface="slate-noir"] .ds-text-input {
+  background: #0a0a0e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="material-you"] .ds-tabs,
+:root[data-surface="material-you"] .ds-section,
+:root[data-surface="material-you"] .ds-dir-row,
+:root[data-surface="material-you"] .ds-qr-card,
+:root[data-surface="material-you"] .clip-qr-overlay {
+  background: var(--my-surface-high, #252b37);
+  border-color: var(--my-outline-variant, rgba(255, 255, 255, 0.09));
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .ds-tabs,
+:root[data-surface="material-you"] .ds-tab-btn,
+:root[data-surface="material-you"] .ds-primary-btn,
+:root[data-surface="material-you"] .ds-mini-btn,
+:root[data-surface="material-you"] .pal-qr-copy-btn,
+:root[data-surface="material-you"] .clip-qr-copy,
+:root[data-surface="material-you"] .clip-qr-back {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .ds-tab-btn.is-active {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .ds-primary-btn:not(.is-running) {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .ds-item-row,
+:root[data-surface="material-you"] .ds-text-input {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .palette-qr-card {
+  background: var(--my-surface-high, #252b37);
+  border-color: var(--my-outline-variant, rgba(255, 255, 255, 0.12));
+  border-radius: 16px;
+}
+
+:root[data-surface="native-fluent"] .ds-tabs,
+:root[data-surface="native-fluent"] .ds-section,
+:root[data-surface="native-fluent"] .ds-dir-row,
+:root[data-surface="native-fluent"] .ds-qr-card,
+:root[data-surface="native-fluent"] .clip-qr-overlay {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .ds-item-row,
+:root[data-surface="native-fluent"] .ds-text-input {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="native-fluent"] .palette-qr-card {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-surface="soft-paper"] .ds-tabs,
+:root[data-surface="soft-paper"] .ds-section,
+:root[data-surface="soft-paper"] .ds-dir-row,
+:root[data-surface="soft-paper"] .ds-qr-card,
+:root[data-surface="soft-paper"] .clip-qr-overlay,
+:root[data-surface="soft-paper"] .palette-qr-card {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .ds-item-row,
+:root[data-surface="soft-paper"] .ds-text-input,
+:root[data-surface="soft-paper"] .ds-url-chip {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .ds-tab-btn,
+:root[data-surface="soft-paper"] .ds-mini-btn,
+:root[data-surface="soft-paper"] .ds-icon-btn,
+:root[data-surface="soft-paper"] .pal-qr-title,
+:root[data-surface="soft-paper"] .pal-qr-text,
+:root[data-surface="soft-paper"] .clip-qr-title,
+:root[data-surface="soft-paper"] .clip-qr-preview {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .ds-tab-btn:hover,
+:root[data-surface="soft-paper"] .ds-mini-btn:hover,
+:root[data-surface="soft-paper"] .ds-icon-btn:hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .ds-tab-btn.is-active,
+:root[data-surface="soft-paper"] .ds-primary-btn:not(.is-running) {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .ds-primary-btn.is-running {
+  background: rgba(185, 28, 28, 0.14);
+  border-color: rgba(185, 28, 28, 0.42);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .ds-feedback {
+  background: rgba(45, 138, 78, 0.14);
+  border-color: rgba(45, 138, 78, 0.35);
+  color: #1f6b3a;
+}
+
+:root[data-surface="soft-paper"] .ds-feedback.is-error,
+:root[data-surface="soft-paper"] .pal-qr-text.is-error,
+:root[data-surface="soft-paper"] .clip-qr-preview.is-error {
+  background: rgba(185, 28, 28, 0.12);
+  border-color: rgba(185, 28, 28, 0.32);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .ds-warn {
+  background: rgba(180, 83, 9, 0.14);
+  border-color: rgba(180, 83, 9, 0.35);
+  color: #92400e;
+}
+
+:root[data-surface="soft-paper"] .pal-qr-badge {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .pal-qr-hint {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .pal-qr-copy-btn,
+:root[data-surface="soft-paper"] .clip-qr-copy,
+:root[data-surface="soft-paper"] .clip-qr-back {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pal-qr-copy-btn:hover,
+:root[data-surface="soft-paper"] .clip-qr-copy:hover,
+:root[data-surface="soft-paper"] .clip-qr-back:hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .ds-status-badge.is-online {
+  background: rgba(45, 138, 78, 0.14);
+  border-color: rgba(45, 138, 78, 0.38);
+  color: #1f6b3a;
+}
+
+:root[data-surface="soft-paper"] .ds-dropzone {
+  background: rgba(78, 110, 93, 0.1);
+  border-color: rgba(78, 110, 93, 0.45);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .ds-mini-btn.ds-mini-accent {
+  background: rgba(78, 110, 93, 0.18);
+  border-color: rgba(78, 110, 93, 0.42);
+  color: var(--paper-ink);
+}

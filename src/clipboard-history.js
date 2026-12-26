@@ -81,6 +81,22 @@ const makeScanTextSvg = (size = 13) => makeSvg(size, [
   ['line', { x1: '7', y1: '12', x2: '17', y2: '12' }],
 ]);
 
+const makeQrSvg = (size = 13) => makeSvg(size, [
+  ['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1' }],
+  ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1' }],
+  ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }],
+  ['rect', { x: '14', y: '14', width: '3', height: '3' }],
+  ['path', { d: 'M21 14h-1v4h-3v3h4z' }],
+]);
+
+function parseSvgElement(svgString) {
+  if (typeof svgString !== 'string' || !svgString.trim().startsWith('<svg')) return null;
+  const doc = new DOMParser().parseFromString(svgString, 'image/svg+xml');
+  const svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== 'svg') return null;
+  return document.importNode(svg, true);
+}
+
 function formatByteSize(bytes) {
   const b = Number(bytes) || 0;
   if (b >= 1024 * 1024) {
@@ -157,8 +173,88 @@ export function createClipboardTabView({
   listEl.setAttribute('role', 'listbox');
   const statusEl = el('div', 'clip-status');
 
-  root.append(toolbar, pausedBanner, listEl, statusEl);
+  const qrOverlay = el('div', 'clip-qr-overlay');
+  qrOverlay.hidden = true;
+  const qrHead = el('div', 'clip-qr-head');
+  const qrTitleEl = el('span', 'clip-qr-title');
+  const qrBackBtn = el('button', 'clip-qr-back');
+  qrBackBtn.type = 'button';
+  qrHead.append(qrTitleEl, qrBackBtn);
+  const qrBody = el('div', 'clip-qr-body');
+  const qrPlate = el('div', 'clip-qr-plate');
+  const qrMeta = el('div', 'clip-qr-meta');
+  const qrPreview = el('div', 'clip-qr-preview');
+  const qrCopyBtn = el('button', 'clip-qr-copy');
+  qrCopyBtn.type = 'button';
+  qrMeta.append(qrPreview, qrCopyBtn);
+  qrBody.append(qrPlate, qrMeta);
+  qrOverlay.append(qrHead, qrBody);
+
+  let qrOpenText = '';
+  let qrReqSeq = 0;
+
+  root.append(toolbar, pausedBanner, listEl, statusEl, qrOverlay);
   container.replaceChildren(root);
+
+  const closeQr = () => {
+    qrReqSeq += 1;
+    qrOpenText = '';
+    qrOverlay.hidden = true;
+    qrPlate.replaceChildren();
+  };
+
+  const openQrOverlay = async (item) => {
+    const text = String(item?.text || '').trim();
+    if (!text) return;
+    qrOpenText = text;
+    qrTitleEl.textContent = t('clipboard.qrOverlayTitle');
+    qrBackBtn.textContent = t('clipboard.qrBackBtn');
+    qrCopyBtn.textContent = t('clipboard.qrCopyText');
+    qrCopyBtn.hidden = false;
+    qrPreview.classList.remove('is-error');
+    qrPreview.textContent = text;
+    qrPlate.replaceChildren(el('span', 'clip-qr-loading', '...'));
+    qrOverlay.hidden = false;
+
+    const mySeq = ++qrReqSeq;
+    if (new TextEncoder().encode(text).length > 2048) {
+      qrPlate.replaceChildren();
+      qrPreview.classList.add('is-error');
+      qrPreview.textContent = t('clipboard.qrTooLong');
+      qrCopyBtn.hidden = true;
+      return;
+    }
+    try {
+      const svg = await invoke('generate_qr_svg', { text });
+      if (mySeq !== qrReqSeq) return;
+      const svgNode = parseSvgElement(svg);
+      if (svgNode) {
+        qrPlate.replaceChildren(svgNode);
+      } else {
+        qrPlate.replaceChildren();
+        qrPreview.classList.add('is-error');
+        qrPreview.textContent = t('clipboard.qrTooLong');
+      }
+    } catch (err) {
+      if (mySeq !== qrReqSeq) return;
+      qrPlate.replaceChildren();
+      qrPreview.classList.add('is-error');
+      qrPreview.textContent = String(err || '');
+    }
+  };
+
+  qrBackBtn.addEventListener('click', () => closeQr());
+  qrCopyBtn.addEventListener('click', async () => {
+    if (!qrOpenText) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(qrOpenText);
+      }
+      setTempStatus(t('clipboard.copied'));
+    } catch {
+      // ignore
+    }
+  });
 
   const setTempStatus = (msg) => {
     statusEl.textContent = msg || '';
@@ -373,6 +469,15 @@ export function createClipboardTabView({
         ocrBtn.appendChild(makeScanTextSvg(13));
         actions.append(ocrBtn, pinBtn, delBtn);
       } else {
+        const qrBtn = el('button', 'clip-icon-btn is-qr');
+        qrBtn.type = 'button';
+        qrBtn.dataset.clipAction = 'qr';
+        qrBtn.dataset.clipId = idStr;
+        const qrTitle = t('clipboard.qrShowTitle');
+        qrBtn.title = qrTitle;
+        qrBtn.setAttribute('aria-label', qrTitle);
+        qrBtn.appendChild(makeQrSvg(13));
+
         const toNoteBtn = el('button', 'clip-icon-btn is-note');
         toNoteBtn.type = 'button';
         toNoteBtn.dataset.clipAction = 'note';
@@ -381,7 +486,7 @@ export function createClipboardTabView({
         toNoteBtn.title = toNoteTitle;
         toNoteBtn.setAttribute('aria-label', toNoteTitle);
         toNoteBtn.appendChild(makeSendToNoteSvg(14));
-        actions.append(pinBtn, toNoteBtn, delBtn);
+        actions.append(qrBtn, pinBtn, toNoteBtn, delBtn);
       }
 
       card.append(bodyCol, actions);
@@ -482,6 +587,10 @@ export function createClipboardTabView({
         }
         return;
       }
+      if (action === 'qr') {
+        if (item && item.kind !== 'image') openQrOverlay(item);
+        return;
+      }
       if (action === 'note') {
         if (item && typeof onSendToNote === 'function') onSendToNote(item.text);
         return;
@@ -571,6 +680,14 @@ export function createClipboardTabView({
     refresh,
     focusSearch: () => requestAnimationFrame(() => searchInput.focus()),
     handleKeyDown,
+    handleEscape: () => {
+      if (!qrOverlay.hidden) {
+        closeQr();
+        return true;
+      }
+      return false;
+    },
+    closeQr,
     refreshLanguage: () => renderList(),
   };
 }

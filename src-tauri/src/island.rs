@@ -832,6 +832,36 @@ pub fn push_screen_tool_toast(
     let _ = push_notification_internal(app, payload);
 }
 
+pub fn push_drop_received_toast(app: &tauri::AppHandle, is_file: bool, summary: String) {
+    let lang = crate::settings::app_effective_language(app);
+    let title = match (lang.as_str(), is_file) {
+        ("en", true) => "File received",
+        ("en", false) => "Text received",
+        ("uk", true) => "Файл отримано",
+        ("uk", false) => "Текст отримано",
+        (_, true) => "Файл получен",
+        (_, false) => "Текст получен",
+    };
+    let payload = IslandNotificationPayload {
+        id: format!(
+            "drop-rx-{}",
+            NOTIFICATION_SEQ.fetch_add(1, Ordering::Relaxed)
+        ),
+        kind: "drop_received".to_string(),
+        title: title.to_string(),
+        subtitle: summary,
+        urgency: "calm".to_string(),
+        duration_ms: 2800,
+        sound: "normal".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
+        accent_color: Some("#34d399".to_string()),
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
 pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, full_text: String) {
     if !found {
         if let Ok(mut slot) = ocr_context_slot().lock() {

@@ -785,6 +785,9 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   let activeFileResults = [];
   let fileSearchTimer = null;
   let fileSearchSeq = 0;
+  let qrTimer = null;
+  let qrReqSeq = 0;
+  let qrState = { active: false, text: '', svg: '', error: '', loading: false, fromClipboard: false };
   let suppressClickUntil = 0;
   let powerStatus = { active: false, remainingSecs: 0, action: null };
   let micStatus = null;
@@ -1235,8 +1238,137 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     }, 70);
   };
 
+  const parseQrQuery = (raw) => {
+    const trimmed = String(raw || '').trim();
+    const m = /^qr(?:\s+([\s\S]*))?$/i.exec(trimmed);
+    if (!m) return null;
+    return { text: (m[1] || '').trim() };
+  };
+
+  const parseSvgElement = (svgStr) => {
+    if (typeof svgStr !== 'string' || !svgStr.trim().startsWith('<svg')) return null;
+    const doc = new DOMParser().parseFromString(svgStr, 'image/svg+xml');
+    const svg = doc.documentElement;
+    if (!svg || svg.nodeName.toLowerCase() !== 'svg') return null;
+    return document.importNode(svg, true);
+  };
+
+  const readClipboardForQr = async () => {
+    try {
+      if (navigator.clipboard?.readText) {
+        const txt = await navigator.clipboard.readText();
+        if (typeof txt === 'string' && txt.trim()) return txt.trim();
+      }
+    } catch {
+      // fall back to clipboard history command
+    }
+    try {
+      const snap = await invoke('get_clipboard_history');
+      const items = Array.isArray(snap?.items) ? snap.items : [];
+      const firstText = items.find((it) => it?.kind === 'text' && typeof it.text === 'string' && it.text.trim());
+      return firstText ? firstText.text.trim() : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const clearQrState = () => {
+    if (qrTimer !== null) {
+      clearTimeout(qrTimer);
+      qrTimer = null;
+    }
+    qrReqSeq += 1;
+    qrState = { active: false, text: '', svg: '', error: '', loading: false, fromClipboard: false };
+  };
+
+  const scheduleQrLookup = (rawQuery) => {
+    const parsed = parseQrQuery(rawQuery);
+    if (!parsed) {
+      clearQrState();
+      return;
+    }
+    if (qrTimer !== null) {
+      clearTimeout(qrTimer);
+      qrTimer = null;
+    }
+    const mySeq = ++qrReqSeq;
+    const isBare = !parsed.text;
+    qrState = {
+      active: true,
+      text: parsed.text,
+      svg: '',
+      error: '',
+      loading: true,
+      fromClipboard: isBare,
+    };
+
+    const run = async () => {
+      let targetText = parsed.text;
+      if (isBare) {
+        targetText = await readClipboardForQr();
+        if (mySeq !== qrReqSeq || isSnippetsView) return;
+        if (!targetText) {
+          qrState = {
+            active: true,
+            text: '',
+            svg: '',
+            error: t('palette.qrEmptyClipboard'),
+            loading: false,
+            fromClipboard: true,
+          };
+          renderList();
+          return;
+        }
+      }
+      if (new TextEncoder().encode(targetText).length > 2048) {
+        qrState = {
+          active: true,
+          text: targetText,
+          svg: '',
+          error: t('palette.qrTooLong'),
+          loading: false,
+          fromClipboard: isBare,
+        };
+        renderList();
+        return;
+      }
+      try {
+        const svg = await invoke('generate_qr_svg', { text: targetText });
+        if (mySeq !== qrReqSeq || isSnippetsView) return;
+        qrState = {
+          active: true,
+          text: targetText,
+          svg: typeof svg === 'string' ? svg : '',
+          error: '',
+          loading: false,
+          fromClipboard: isBare,
+        };
+      } catch (err) {
+        if (mySeq !== qrReqSeq || isSnippetsView) return;
+        qrState = {
+          active: true,
+          text: targetText,
+          svg: '',
+          error: String(err || ''),
+          loading: false,
+          fromClipboard: isBare,
+        };
+      }
+      renderList();
+    };
+
+    if (isBare) {
+      run();
+    } else {
+      qrTimer = setTimeout(() => {
+        qrTimer = null;
+        run();
+      }, 150);
+    }
+  };
+
   const toggleItemPin = (item) => {
-    if (!item || item.kind === 'calc-answer') return;
+    if (!item || item.kind === 'calc-answer' || item.kind === 'qr-card') return;
     const nowPinned = togglePinCommand(item.id);
     if (item.kind === 'file') {
       if (nowPinned) savePinnedFileMeta(item);
@@ -1311,7 +1443,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         matched = cmdMatched;
       }
     }
-    const calcResult = intent.isFileOnly ? null : evaluatePaletteQuery(rawQuery, getLang());
+    const calcResult = intent.isFileOnly || qrState.active ? null : evaluatePaletteQuery(rawQuery, getLang());
 
     if (calcResult?.needsFxRefresh) {
       refreshCurrencyRatesIfNeeded().then((updated) => {
@@ -1319,9 +1451,13 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       });
     }
 
-    visibleItems = calcResult
-      ? [{ id: '__calc_answer__', kind: 'calc-answer', calcResult }, ...matched]
-      : matched;
+    const headItems = [];
+    if (qrState.active) {
+      headItems.push({ id: '__qr_bridge__', kind: 'qr-card', qr: qrState });
+    } else if (calcResult) {
+      headItems.push({ id: '__calc_answer__', kind: 'calc-answer', calcResult });
+    }
+    visibleItems = headItems.length ? [...headItems, ...matched] : matched;
 
     if (visibleItems.length === 0) {
       selectedIdx = 0;
@@ -1340,6 +1476,77 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
     const frag = document.createDocumentFragment();
     visibleItems.forEach((item, idx) => {
+      if (item.kind === 'qr-card') {
+        const q = item.qr;
+        const card = document.createElement('div');
+        card.className = `palette-qr-card${idx === selectedIdx ? ' is-selected' : ''}`;
+        card.setAttribute('role', 'option');
+        card.setAttribute('tabindex', '-1');
+        card.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
+
+        const plate = document.createElement('div');
+        plate.className = 'pal-qr-box';
+        if (q.svg) {
+          const svgEl = parseSvgElement(q.svg);
+          if (svgEl) plate.appendChild(svgEl);
+        } else {
+          const ph = document.createElement('span');
+          ph.className = 'pal-qr-placeholder';
+          ph.textContent = q.loading ? '...' : 'QR';
+          plate.appendChild(ph);
+        }
+
+        const info = document.createElement('div');
+        info.className = 'pal-qr-info';
+        const titleRow = document.createElement('div');
+        titleRow.className = 'pal-qr-title';
+        titleRow.textContent = t('palette.qrTitle');
+        if (q.fromClipboard && q.text) {
+          const badge = document.createElement('span');
+          badge.className = 'pal-qr-badge';
+          badge.textContent = t('palette.qrFromClipboard');
+          titleRow.appendChild(badge);
+        }
+
+        const desc = document.createElement('div');
+        desc.className = `pal-qr-text${q.error ? ' is-error' : ''}`;
+        desc.textContent = q.error || (q.loading ? t('palette.qrLoading') : q.text);
+
+        const foot = document.createElement('div');
+        foot.className = 'pal-qr-foot';
+        if (q.text && !q.error) {
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'pal-qr-copy-btn';
+          copyBtn.textContent = t('palette.qrCopyText');
+          copyBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            executePaletteItem(item);
+          });
+          const hint = document.createElement('span');
+          hint.className = 'pal-qr-hint';
+          hint.textContent = t('palette.qrHint');
+          foot.append(copyBtn, hint);
+        }
+
+        info.append(titleRow, desc, foot);
+        card.append(plate, info);
+        card.addEventListener('mouseenter', () => {
+          if (selectedIdx !== idx) {
+            selectedIdx = idx;
+            updateSelectionVisual();
+          }
+        });
+        card.addEventListener('click', () => {
+          if (q.text && !q.error) {
+            selectedIdx = idx;
+            executePaletteItem(item);
+          }
+        });
+        frag.appendChild(card);
+        return;
+      }
+
       if (item.kind === 'calc-answer') {
         const res = item.calcResult;
         const card = document.createElement('div');
@@ -1512,6 +1719,13 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     if (!item || isExecuting) return;
     isExecuting = true;
     try {
+      if (item.kind === 'qr-card') {
+        if (!item.qr?.text || item.qr?.error) return;
+        await copyTextToClipboard(item.qr.text);
+        setStatus(t('palette.qrCopied'), 1200);
+        return;
+      }
+
       if (item.kind === 'calc-answer') {
         await copyTextToClipboard(item.calcResult.copyValue);
         setStatus(t('palette.calc.copied'), 1200);
@@ -1637,6 +1851,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
   searchInput.addEventListener('input', () => {
     selectedIdx = 0;
+    scheduleQrLookup(searchInput.value);
     scheduleFileSearch(searchInput.value);
     renderList();
   });
@@ -1686,6 +1901,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     if (!searchInput.value) return false;
     searchInput.value = '';
     selectedIdx = 0;
+    clearQrState();
     scheduleFileSearch('');
     renderList();
     searchInput.focus();
@@ -1712,6 +1928,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     }
     fileSearchSeq += 1;
     activeFileResults = [];
+    clearQrState();
     searchInput.value = '';
     selectedIdx = 0;
     setStatus('');

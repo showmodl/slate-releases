@@ -294,11 +294,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (isPal) {
+      clipView.closeQr();
       paletteView.prepareOpen();
     } else if (isClip) {
+      clipView.closeQr();
       clipView.refresh();
       if (focus) clipView.focusSearch();
     } else if (focus) {
+      clipView.closeQr();
       requestAnimationFrame(() => input.focus());
     }
   };
@@ -465,6 +468,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Escape') {
       e.preventDefault();
       if (activeTab === 'palette' && paletteView.handleEscape()) {
+        return;
+      }
+      if (activeTab === 'clipboard' && clipView.handleEscape()) {
         return;
       }
       hidePanel(true);

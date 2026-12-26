@@ -27,19 +27,11 @@ const STRIP_DISPLAY_EXTS = new Set(['lnk', 'url', 'exe']);
 const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
 
 const POMO_MODES = [
-  { id: 'focus', labelKey: 'pomodoro.modeFocus', key: 'focusMin', min: 1, max: 180, def: 25 },
-  { id: 'short', labelKey: 'pomodoro.modeShort', key: 'shortMin', min: 1, max: 60, def: 5 },
-  { id: 'long', labelKey: 'pomodoro.modeLong', key: 'longMin', min: 1, max: 90, def: 15 }
+  { id: 'focus', labelKey: 'pomodoro.modeFocus', key: 'focusMin', min: 1, max: 180, def: 25, presets: [15, 25, 45, 60] },
+  { id: 'short', labelKey: 'pomodoro.modeShort', key: 'shortMin', min: 1, max: 180, def: 5, presets: [5, 10, 15] },
+  { id: 'long', labelKey: 'pomodoro.modeLong', key: 'longMin', min: 1, max: 180, def: 15, presets: [15, 20, 30] }
 ];
 const POMO_MODE_MAP = new Map(POMO_MODES.map((m) => [m.id, m]));
-
-const NOISE_OPTIONS = [
-  { value: 'off', labelKey: 'pomodoro.noiseOff' },
-  { value: 'brown', labelKey: 'pomodoro.noiseBrown' },
-  { value: 'pink', labelKey: 'pomodoro.noisePink' },
-  { value: 'rain', labelKey: 'pomodoro.noiseRain' }
-];
-const VALID_NOISE = new Set(NOISE_OPTIONS.map((o) => o.value));
 
 export const DEADLINE_THRESHOLD_DEFS = [
   { min: 10080, labelKey: 'deadlines.thresh7d' },
@@ -484,16 +476,12 @@ export function normalizeExtraWidgetData(type, rawData, generateId) {
   }
 
   const mode = POMO_MODE_MAP.has(rawData?.mode) ? rawData.mode : 'focus';
-  const rawVol = Number(rawData?.volume);
   return {
     mode,
     focusMin: clampInt(rawData?.focusMin, 1, 180, 25),
-    shortMin: clampInt(rawData?.shortMin, 1, 60, 5),
-    longMin: clampInt(rawData?.longMin, 1, 90, 15),
-    completedSessions: Math.max(0, Math.floor(Number(rawData?.completedSessions) || 0)),
-    noiseType: VALID_NOISE.has(rawData?.noiseType) ? rawData.noiseType : 'off',
-    volume: Number.isFinite(rawVol) ? clamp(rawVol, 0, 1) : 0.4,
-    noiseOnlyInFocus: rawData?.noiseOnlyInFocus !== undefined ? Boolean(rawData.noiseOnlyInFocus) : true
+    shortMin: clampInt(rawData?.shortMin, 1, 180, 5),
+    longMin: clampInt(rawData?.longMin, 1, 180, 15),
+    completedSessions: Math.max(0, Math.floor(Number(rawData?.completedSessions) || 0))
   };
 }
 
@@ -1509,7 +1497,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 }
 
 /* ==========================================================================
- * Б) Pomodoro + офлайн-генератор шума (Web Audio API)
+ * Pomodoro Timer
  * ========================================================================== */
 
 function formatSeconds(sec) {
@@ -1517,179 +1505,6 @@ function formatSeconds(sec) {
   const mm = String(Math.floor(s / 60)).padStart(2, '0');
   const ss = String(s % 60).padStart(2, '0');
   return `${mm}:${ss}`;
-}
-
-function ensureAudioContext(ctrl) {
-  if (!ctrl.audioCtx) {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return null;
-    ctrl.audioCtx = new AudioCtx();
-  }
-  if (ctrl.audioCtx.state === 'suspended') {
-    ctrl.audioCtx.resume().catch(() => {});
-  }
-  return ctrl.audioCtx;
-}
-
-function buildNoiseBuffer(ctx, type) {
-  const seconds = 3;
-  const sampleRate = ctx.sampleRate;
-  const length = Math.floor(sampleRate * seconds);
-  const buffer = ctx.createBuffer(1, length, sampleRate);
-  const data = buffer.getChannelData(0);
-
-  if (type === 'brown') {
-    let last = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      last = (last + 0.02 * white) / 1.02;
-      data[i] = clamp(last * 3.2, -1, 1);
-    }
-  } else {
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
-      b6 = white * 0.115926;
-      const sample = type === 'rain' ? pink * 0.09 + white * 0.12 : pink * 0.11;
-      data[i] = clamp(sample, -1, 1);
-    }
-  }
-
-  // Short crossfade at loop seam so repeating never clicks.
-  const fade = Math.min(Math.floor(sampleRate * 0.15), Math.floor(length / 4));
-  for (let i = 0; i < fade; i++) {
-    const t = i / fade;
-    data[i] = data[i] * t + data[length - fade + i] * (1 - t);
-  }
-  return buffer;
-}
-
-function stopNoiseNodes(ctrl) {
-  try {
-    ctrl.sourceNode?.stop();
-  } catch {
-    // ignore already stopped
-  }
-  try {
-    ctrl.lfoNode?.stop();
-  } catch {
-    // ignore already stopped
-  }
-  ctrl.sourceNode?.disconnect();
-  ctrl.lfoNode?.disconnect();
-  ctrl.filterNode?.disconnect();
-  ctrl.lfoGain?.disconnect();
-  ctrl.modGain?.disconnect();
-  ctrl.masterGain?.disconnect();
-
-  ctrl.sourceNode = null;
-  ctrl.lfoNode = null;
-  ctrl.filterNode = null;
-  ctrl.lfoGain = null;
-  ctrl.modGain = null;
-  ctrl.masterGain = null;
-  ctrl.activeNoiseType = 'off';
-}
-
-function syncPomodoroNoise(ctrl, data) {
-  const shouldPlay =
-    data.noiseType !== 'off' &&
-    (!data.noiseOnlyInFocus || (ctrl.running && data.mode === 'focus'));
-
-  if (!shouldPlay) {
-    stopNoiseNodes(ctrl);
-    return;
-  }
-
-  if (ctrl.activeNoiseType === data.noiseType && ctrl.masterGain) {
-    ctrl.masterGain.gain.setTargetAtTime(data.volume, ctrl.audioCtx.currentTime, 0.04);
-    return;
-  }
-
-  stopNoiseNodes(ctrl);
-  const ctx = ensureAudioContext(ctrl);
-  if (!ctx) return;
-
-  const source = ctx.createBufferSource();
-  source.buffer = buildNoiseBuffer(ctx, data.noiseType);
-  source.loop = true;
-
-  const filter = ctx.createBiquadFilter();
-  const masterGain = ctx.createGain();
-  masterGain.gain.value = data.volume;
-
-  if (data.noiseType === 'brown') {
-    filter.type = 'lowpass';
-    filter.frequency.value = 420;
-    source.connect(filter);
-    filter.connect(masterGain);
-  } else if (data.noiseType === 'pink') {
-    filter.type = 'lowpass';
-    filter.frequency.value = 1900;
-    source.connect(filter);
-    filter.connect(masterGain);
-  } else {
-    filter.type = 'bandpass';
-    filter.frequency.value = 1150;
-    filter.Q.value = 0.55;
-
-    const modGain = ctx.createGain();
-    modGain.gain.value = 0.78;
-
-    const lfo = ctx.createOscillator();
-    lfo.type = 'sine';
-    lfo.frequency.value = 0.17;
-    const lfoGain = ctx.createGain();
-    lfoGain.gain.value = 0.22;
-
-    lfo.connect(lfoGain);
-    lfoGain.connect(modGain.gain);
-    source.connect(filter);
-    filter.connect(modGain);
-    modGain.connect(masterGain);
-    lfo.start();
-
-    ctrl.lfoNode = lfo;
-    ctrl.lfoGain = lfoGain;
-    ctrl.modGain = modGain;
-  }
-
-  masterGain.connect(ctx.destination);
-  source.start();
-
-  ctrl.sourceNode = source;
-  ctrl.filterNode = filter;
-  ctrl.masterGain = masterGain;
-  ctrl.activeNoiseType = data.noiseType;
-}
-
-function playPomodoroChime(ctrl) {
-  const ctx = ensureAudioContext(ctrl);
-  if (!ctx) return;
-
-  const notes = [523.25, 659.25];
-  const baseTime = ctx.currentTime;
-  notes.forEach((freq, idx) => {
-    const start = baseTime + idx * 0.16;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, start);
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(start);
-    osc.stop(start + 0.48);
-  });
 }
 
 function bindGlobalPomodoroStart() {
@@ -1721,10 +1536,14 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   cleanupWidgetResources(widget.id);
   bindGlobalPomodoroStart();
 
-  const getModeDurationSec = (modeId) => {
+  const getActiveDef = () => POMO_MODE_MAP.get(widget.data.mode) || POMO_MODES[0];
+
+  const getModeDurationMin = (modeId) => {
     const def = POMO_MODE_MAP.get(modeId) || POMO_MODES[0];
-    return clampInt(widget.data[def.key], def.min, def.max, def.def) * 60;
+    return clampInt(widget.data[def.key], def.min, def.max, def.def);
   };
+
+  const getModeDurationSec = (modeId) => getModeDurationMin(modeId) * 60;
 
   const ctrl = {
     spaceId: state?.spaceId || '',
@@ -1735,50 +1554,32 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     endTime: 0,
     totalSec: getModeDurationSec(widget.data.mode),
     remainingSec: getModeDurationSec(widget.data.mode),
-    audioCtx: null,
-    sourceNode: null,
-    lfoNode: null,
-    filterNode: null,
-    lfoGain: null,
-    modGain: null,
-    masterGain: null,
-    activeNoiseType: 'off',
-    startFocus: null
+    startFocus: null,
+    refreshLang: null,
+    onSleepChanged: null
   };
   pomoControllers.set(widget.id, ctrl);
 
   const modesRow = document.createElement('div');
   modesRow.className = 'pomo-modes';
+  modesRow.setAttribute('role', 'tablist');
 
   const modeBtns = new Map();
   for (const modeDef of POMO_MODES) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pomo-mode-btn';
+    btn.setAttribute('role', 'tab');
     btn.textContent = t(modeDef.labelKey);
     modeBtns.set(modeDef.id, btn);
     modesRow.appendChild(btn);
   }
 
-  const minWrap = document.createElement('label');
-  minWrap.className = 'pomo-min-wrap';
-  minWrap.title = t('pomodoro.durationTitle');
-  const minInput = document.createElement('input');
-  minInput.type = 'number';
-  minInput.className = 'pomo-min-input';
-  const minUnit = document.createElement('span');
-  minUnit.textContent = t('pomodoro.minShort');
-  minWrap.append(minInput, minUnit);
-  modesRow.appendChild(minWrap);
-
-  const centerEl = document.createElement('div');
-  centerEl.className = 'pomo-center';
+  const stageEl = document.createElement('div');
+  stageEl.className = 'pomo-stage';
 
   const clockEl = document.createElement('div');
   clockEl.className = 'pomo-clock';
-
-  const metaEl = document.createElement('div');
-  metaEl.className = 'pomo-meta';
 
   const progressBar = document.createElement('div');
   progressBar.className = 'pomo-progress-bar';
@@ -1796,81 +1597,168 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
   resetBtn.className = 'pomo-btn';
-  resetBtn.textContent = t('pomodoro.resetBtn');
 
   controlsEl.append(startBtn, resetBtn);
-  centerEl.append(clockEl, metaEl, progressBar, controlsEl);
 
-  const noiseBox = document.createElement('div');
-  noiseBox.className = 'pomo-noise-box';
+  const sessionsPill = document.createElement('div');
+  sessionsPill.className = 'pomo-sessions-pill';
 
-  const noiseRow = document.createElement('div');
-  noiseRow.className = 'pomo-noise-row';
+  stageEl.append(clockEl, progressBar, controlsEl, sessionsPill);
 
-  const noiseSelect = document.createElement('select');
-  noiseSelect.className = 'pomo-noise-select';
-  for (const optDef of NOISE_OPTIONS) {
-    const opt = document.createElement('option');
-    opt.value = optDef.value;
-    opt.textContent = t(optDef.labelKey);
-    noiseSelect.appendChild(opt);
-  }
-  noiseSelect.value = widget.data.noiseType;
+  // Duration card: dynamic quick presets + unified pill stepper
+  const durCard = document.createElement('div');
+  durCard.className = 'pomo-dur-card';
+  durCard.title = t('pomodoro.durationTitle');
 
-  const volInput = document.createElement('input');
-  volInput.type = 'range';
-  volInput.className = 'pomo-volume';
-  volInput.min = '0';
-  volInput.max = '1';
-  volInput.step = '0.02';
-  volInput.title = t('pomodoro.noiseVolumeTitle');
-  volInput.value = String(widget.data.volume);
+  const presetsRow = document.createElement('div');
+  presetsRow.className = 'pomo-presets';
 
-  noiseRow.append(noiseSelect, volInput);
+  const stepperRow = document.createElement('div');
+  stepperRow.className = 'pomo-stepper';
 
-  const onlyFocusLabel = document.createElement('label');
-  onlyFocusLabel.className = 'pomo-only-focus';
-  const onlyFocusCb = document.createElement('input');
-  onlyFocusCb.type = 'checkbox';
-  onlyFocusCb.checked = Boolean(widget.data.noiseOnlyInFocus);
-  const onlyFocusText = document.createElement('span');
-  onlyFocusText.textContent = t('pomodoro.onlyInFocus');
-  onlyFocusLabel.append(onlyFocusCb, onlyFocusText);
+  const makeStepBtn = (label, delta) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pomo-step-btn';
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      if (ctrl.running) return;
+      const def = getActiveDef();
+      applyDurationMin(getModeDurationMin(def.id) + delta);
+    });
+    return b;
+  };
 
-  noiseBox.append(noiseRow, onlyFocusLabel);
-  bodyEl.append(modesRow, centerEl, noiseBox);
+  const minus5Btn = makeStepBtn('−5', -5);
+  const minus1Btn = makeStepBtn('−1', -1);
+  const plus1Btn = makeStepBtn('+1', 1);
+  const plus5Btn = makeStepBtn('+5', 5);
+
+  const valBtn = document.createElement('button');
+  valBtn.type = 'button';
+  valBtn.className = 'pomo-val-btn';
+  valBtn.title = t('pomodoro.editDurationTitle');
+
+  const valInput = document.createElement('input');
+  valInput.type = 'number';
+  valInput.className = 'pomo-val-input';
+  valInput.hidden = true;
+
+  let isEditingMin = false;
+
+  stepperRow.append(minus5Btn, minus1Btn, valBtn, valInput, plus1Btn, plus5Btn);
+  durCard.append(presetsRow, stepperRow);
+
+  bodyEl.replaceChildren(modesRow, stageEl, durCard);
+
+  const renderPresets = () => {
+    const def = getActiveDef();
+    const curMin = getModeDurationMin(def.id);
+    const minUnit = t('pomodoro.minShort');
+    presetsRow.replaceChildren();
+    for (const preset of def.presets) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pomo-preset-pill${preset === curMin ? ' is-active' : ''}`;
+      btn.textContent = `${preset} ${minUnit}`;
+      btn.addEventListener('click', () => {
+        if (ctrl.running) return;
+        applyDurationMin(preset);
+      });
+      presetsRow.appendChild(btn);
+    }
+  };
 
   const syncUi = () => {
-    const activeDef = POMO_MODE_MAP.get(widget.data.mode) || POMO_MODES[0];
+    const activeDef = getActiveDef();
+    const curMin = getModeDurationMin(activeDef.id);
     for (const [id, btn] of modeBtns.entries()) {
-      btn.classList.toggle('active', id === widget.data.mode);
+      const active = id === widget.data.mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
     }
-    minInput.min = String(activeDef.min);
-    minInput.max = String(activeDef.max);
-    minInput.value = String(widget.data[activeDef.key]);
 
     clockEl.textContent = formatSeconds(ctrl.remainingSec);
-    metaEl.textContent = t('pomodoro.sessionsCount', { count: widget.data.completedSessions });
+    sessionsPill.textContent = t('pomodoro.sessionsCount', { count: widget.data.completedSessions });
     const doneRatio =
       ctrl.totalSec > 0 ? clamp((ctrl.totalSec - ctrl.remainingSec) / ctrl.totalSec, 0, 1) : 0;
     progressFill.style.width = `${Math.round(doneRatio * 100)}%`;
     startBtn.textContent = ctrl.running ? t('pomodoro.pauseBtn') : t('pomodoro.startBtn');
+    resetBtn.textContent = t('pomodoro.resetBtn');
+
+    durCard.classList.toggle('is-locked', ctrl.running);
+    valBtn.textContent = `${curMin} ${t('pomodoro.minShort')}`;
+    valInput.min = String(activeDef.min);
+    valInput.max = String(activeDef.max);
+    renderPresets();
   };
+
+  const applyDurationMin = (rawVal) => {
+    const def = getActiveDef();
+    const nextMin = clampInt(rawVal, def.min, def.max, def.def);
+    widget.data[def.key] = nextMin;
+    if (!ctrl.running) {
+      ctrl.totalSec = nextMin * 60;
+      ctrl.remainingSec = ctrl.totalSec;
+    }
+    helpers.save();
+    syncUi();
+  };
+
+  const closeInlineEdit = (commit) => {
+    if (!isEditingMin) return;
+    isEditingMin = false;
+    valInput.hidden = true;
+    valBtn.hidden = false;
+    if (commit) {
+      applyDurationMin(valInput.value);
+    }
+  };
+
+  valBtn.addEventListener('click', () => {
+    if (ctrl.running) return;
+    const def = getActiveDef();
+    isEditingMin = true;
+    valInput.min = String(def.min);
+    valInput.max = String(def.max);
+    valInput.value = String(getModeDurationMin(def.id));
+    valBtn.hidden = true;
+    valInput.hidden = false;
+    valInput.focus();
+    valInput.select();
+  });
+
+  valBtn.addEventListener(
+    'wheel',
+    (e) => {
+      if (ctrl.running) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 5 : 1;
+      const delta = e.deltaY < 0 ? step : -step;
+      applyDurationMin(getModeDurationMin(widget.data.mode) + delta);
+    },
+    { passive: false }
+  );
+
+  valInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      closeInlineEdit(true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeInlineEdit(false);
+    }
+  });
+
+  valInput.addEventListener('blur', () => closeInlineEdit(true));
 
   ctrl.refreshLang = () => {
     for (const modeDef of POMO_MODES) {
       const btn = modeBtns.get(modeDef.id);
       if (btn) btn.textContent = t(modeDef.labelKey);
     }
-    minWrap.title = t('pomodoro.durationTitle');
-    minUnit.textContent = t('pomodoro.minShort');
-    resetBtn.textContent = t('pomodoro.resetBtn');
-    Array.from(noiseSelect.options).forEach((opt) => {
-      const def = NOISE_OPTIONS.find((o) => o.value === opt.value);
-      if (def) opt.textContent = t(def.labelKey);
-    });
-    volInput.title = t('pomodoro.noiseVolumeTitle');
-    onlyFocusText.textContent = t('pomodoro.onlyInFocus');
+    durCard.title = t('pomodoro.durationTitle');
+    valBtn.title = t('pomodoro.editDurationTitle');
     syncUi();
   };
 
@@ -1886,6 +1774,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
   };
 
   const switchMode = (nextMode) => {
+    closeInlineEdit(false);
     stopInterval();
     ctrl.running = false;
     widget.data.mode = nextMode;
@@ -1893,7 +1782,6 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     ctrl.remainingSec = ctrl.totalSec;
     helpers.save();
     syncUi();
-    syncPomodoroNoise(ctrl, widget.data);
   };
 
   const onIntervalComplete = () => {
@@ -1901,7 +1789,6 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     stopInterval();
     if (!wasRunning) return;
     ctrl.running = false;
-    playPomodoroChime(ctrl);
 
     const finishedMode = widget.data.mode;
     let toastTitle = '';
@@ -1910,8 +1797,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     if (finishedMode === 'focus') {
       widget.data.completedSessions += 1;
       const nextMode = widget.data.completedSessions % 4 === 0 ? 'long' : 'short';
-      const nextDef = POMO_MODE_MAP.get(nextMode) || POMO_MODES[1];
-      const nextMin = clampInt(widget.data[nextDef.key], nextDef.min, nextDef.max, nextDef.def);
+      const nextMin = getModeDurationMin(nextMode);
       toastTitle = t('pomodoro.toastFocusDoneTitle');
       toastSub = t(
         nextMode === 'long' ? 'pomodoro.toastNextLongSub' : 'pomodoro.toastNextShortSub',
@@ -1919,8 +1805,7 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
       );
       switchMode(nextMode);
     } else {
-      const focusDef = POMO_MODES[0];
-      const focusMin = clampInt(widget.data[focusDef.key], focusDef.min, focusDef.max, focusDef.def);
+      const focusMin = getModeDurationMin('focus');
       toastTitle = t(
         finishedMode === 'long' ? 'pomodoro.toastLongDoneTitle' : 'pomodoro.toastBreakDoneTitle',
       );
@@ -1945,20 +1830,8 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     });
   }
 
-  minInput.addEventListener('change', () => {
-    const def = POMO_MODE_MAP.get(widget.data.mode) || POMO_MODES[0];
-    const nextMin = clampInt(minInput.value, def.min, def.max, def.def);
-    widget.data[def.key] = nextMin;
-    minInput.value = String(nextMin);
-    if (!ctrl.running) {
-      ctrl.totalSec = nextMin * 60;
-      ctrl.remainingSec = ctrl.totalSec;
-    }
-    helpers.save();
-    syncUi();
-  });
-
   const beginTimer = () => {
+    closeInlineEdit(true);
     if (ctrl.remainingSec <= 0) {
       ctrl.totalSec = getModeDurationSec(widget.data.mode);
       ctrl.remainingSec = ctrl.totalSec;
@@ -1966,7 +1839,6 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     ctrl.running = true;
     ctrl.endTime = Date.now() + ctrl.remainingSec * 1000;
     syncUi();
-    syncPomodoroNoise(ctrl, widget.data);
 
     stopInterval();
     ctrl.completeTimeoutId = setTimeout(() => {
@@ -1992,9 +1864,6 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     }, 250);
   };
 
-  if (ctrl.onSleepChanged) {
-    window.removeEventListener('slate:sleep-changed', ctrl.onSleepChanged);
-  }
   ctrl.onSleepChanged = (e) => {
     if (!e.detail?.sleeping && ctrl.running) {
       const left = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
@@ -2022,37 +1891,18 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
       ctrl.running = false;
       stopInterval();
       syncUi();
-      syncPomodoroNoise(ctrl, widget.data);
       return;
     }
     beginTimer();
   });
 
   resetBtn.addEventListener('click', () => {
+    closeInlineEdit(false);
     stopInterval();
     ctrl.running = false;
     ctrl.totalSec = getModeDurationSec(widget.data.mode);
     ctrl.remainingSec = ctrl.totalSec;
     syncUi();
-    syncPomodoroNoise(ctrl, widget.data);
-  });
-
-  noiseSelect.addEventListener('change', () => {
-    widget.data.noiseType = VALID_NOISE.has(noiseSelect.value) ? noiseSelect.value : 'off';
-    helpers.save();
-    syncPomodoroNoise(ctrl, widget.data);
-  });
-
-  volInput.addEventListener('input', () => {
-    widget.data.volume = clamp(Number(volInput.value) || 0, 0, 1);
-    helpers.save();
-    syncPomodoroNoise(ctrl, widget.data);
-  });
-
-  onlyFocusCb.addEventListener('change', () => {
-    widget.data.noiseOnlyInFocus = onlyFocusCb.checked;
-    helpers.save();
-    syncPomodoroNoise(ctrl, widget.data);
   });
 
   syncUi();
@@ -3040,10 +2890,5 @@ export function cleanupWidgetResources(widgetId) {
     ctrl.completeTimeoutId = null;
   }
   ctrl.running = false;
-  stopNoiseNodes(ctrl);
-  if (ctrl.audioCtx) {
-    ctrl.audioCtx.close().catch(() => {});
-    ctrl.audioCtx = null;
-  }
   pomoControllers.delete(widgetId);
 }

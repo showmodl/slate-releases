@@ -264,8 +264,18 @@
       <div class="widgets-drawer-header">
         <span class="widgets-drawer-title" data-i18n="drawer.windowsTitle">Windows</span>
         <div class="widgets-drawer-actions">
-          <button type="button" id="widgets-btn-pin" class="ai-action-btn" title="Pin panel to left side" data-i18n-title="drawer.pinLeftTitle">📌</button>
-          <button type="button" id="widgets-btn-close" class="ai-action-btn" title="Collapse panel" data-i18n-title="drawer.collapseTitle">✕</button>
+          <button type="button" id="widgets-btn-pin" class="ai-action-btn" title="Pin panel to left side" data-i18n-title="drawer.pinLeftTitle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+          </button>
+          <button type="button" id="widgets-btn-close" class="ai-action-btn" title="Collapse panel" data-i18n-title="drawer.collapseTitle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
         </div>
       </div>
 
@@ -274,31 +284,76 @@
           <div class="widgets-section-label" data-i18n="drawer.addWindowLabel">Add window</div>
           <div class="widgets-add-grid">
             <button type="button" class="widgets-add-tile" data-widget-type="note">
-              <span class="tile-icon">📝</span>
+              <span class="tile-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="8" y1="13" x2="16" y2="13" />
+                  <line x1="8" y1="17" x2="13" y2="17" />
+                </svg>
+              </span>
               <span class="tile-label" data-i18n="drawer.widgetNote">Notepad</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="checklist">
-              <span class="tile-icon">☑</span>
+              <span class="tile-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="4" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+              </span>
               <span class="tile-label" data-i18n="drawer.widgetChecklist">Checklist</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="shelf">
-              <span class="tile-icon">📂</span>
+              <span class="tile-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+              </span>
               <span class="tile-label" data-i18n="drawer.widgetShelf">Shelf</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="webclip">
-              <span class="tile-icon">🌐</span>
+              <span class="tile-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18" />
+                  <path d="M12 3a14 14 0 0 1 0 18" />
+                  <path d="M12 3a14 14 0 0 0 0 18" />
+                </svg>
+              </span>
               <span class="tile-label" data-i18n="drawer.widgetWebclip">Web Block</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="pomodoro">
-              <span class="tile-icon">⏱</span>
+              <span class="tile-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="13" r="8" />
+                  <path d="M12 9v4l2.5 1.5" />
+                  <path d="M9 2h6" />
+                  <path d="M12 2v3" />
+                </svg>
+              </span>
               <span class="tile-label" data-i18n="drawer.widgetPomodoro">Pomodoro</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="monitor">
-              <span class="tile-icon">📊</span>
+              <span class="tile-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="14" rx="2" />
+                  <path d="M7 14v-3" />
+                  <path d="M12 14V8" />
+                  <path d="M17 14v-5" />
+                  <path d="M8 21h8" />
+                </svg>
+              </span>
               <span class="tile-label" data-i18n="drawer.widgetMonitor">PC Monitor</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="deadlines">
-              <span class="tile-icon">⏳</span>
+              <span class="tile-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 2h12" />
+                  <path d="M6 22h12" />
+                  <path d="M7 2v4l5 6-5 6v4" />
+                  <path d="M17 2v4l-5 6 5 6v4" />
+                </svg>
+              </span>
               <span class="tile-label" data-i18n="drawer.widgetDeadlines">Deadlines</span>
             </button>
             <button type="button" class="widgets-add-tile" data-widget-type="drop-studio">
@@ -354,7 +409,12 @@
           </button>
         </div>
         <div class="ai-drawer-actions">
-          <button type="button" id="ai-btn-pin" class="ai-action-btn" title="Pin next to workspace" data-i18n-title="ai.pinTitle">📌</button>
+          <button type="button" id="ai-btn-pin" class="ai-action-btn" title="Pin next to workspace" data-i18n-title="ai.pinTitle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+          </button>
           <button type="button" id="ai-btn-wide" class="ai-action-btn" title="Width 440px ↔ 640px" data-i18n-title="ai.wideTitle">⤢</button>
           <button type="button" id="ai-btn-reload" class="ai-action-btn" title="Reload AI panel" data-i18n-title="ai.reloadTitle">↻</button>
           <button type="button" id="ai-btn-close" class="ai-action-btn" title="Collapse panel" data-i18n-title="ai.collapseTitle">✕</button>

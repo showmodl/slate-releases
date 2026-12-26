@@ -1810,3 +1810,236 @@
   background: rgba(243, 239, 230, 0.26);
   color: var(--paper-on-accent);
 }
+
+/* --- 8. Unified Design Language, Global Controls & Pomodoro 2.0 -------- */
+/* Window header icon chip */
+:root[data-surface="material-you"] .widget-type-icon {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="soft-paper"] .widget-type-icon {
+  background: rgba(78, 110, 93, 0.14);
+  color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .widget-ctrl-btn:hover {
+  background: var(--paper-hover);
+  border-color: transparent;
+  color: var(--paper-ink);
+}
+
+/* Global custom checkboxes across all 4 shells */
+:root[data-surface="material-you"] :where(input[type="checkbox"]) {
+  border-color: var(--my-outline, rgba(255, 255, 255, 0.28));
+  background-color: var(--my-surface-high, #252b37);
+}
+
+:root[data-surface="material-you"] :where(input[type="checkbox"]):checked {
+  border-color: var(--my-primary, #9ec5ff);
+  background-color: var(--my-primary, #9ec5ff);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2310203a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.6 11.5 12.5 4.8'/%3E%3C/svg%3E");
+}
+
+:root[data-surface="soft-paper"] :where(input[type="checkbox"]) {
+  border-color: rgba(38, 35, 31, 0.28);
+  background-color: var(--paper-card);
+}
+
+:root[data-surface="soft-paper"] :where(input[type="checkbox"]):hover:not(:disabled) {
+  border-color: var(--paper-accent);
+  background-color: var(--paper-elev);
+}
+
+:root[data-surface="soft-paper"] :where(input[type="checkbox"]):checked {
+  border-color: var(--paper-accent);
+  background-color: var(--paper-accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23f3efe6' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.6 11.5 12.5 4.8'/%3E%3C/svg%3E");
+}
+
+/* Global range sliders across all 4 shells */
+:root[data-surface="material-you"] {
+  --slate-range-track: var(--my-surface-highest, #303645);
+}
+
+:root[data-surface="material-you"] :where(input[type="range"]) {
+  background: linear-gradient(
+    to right,
+    var(--my-primary, #9ec5ff) 0%,
+    var(--my-primary, #9ec5ff) var(--slate-range-pct, 50%),
+    var(--slate-range-track) var(--slate-range-pct, 50%),
+    var(--slate-range-track) 100%
+  );
+}
+
+:root[data-surface="material-you"] :where(input[type="range"])::-webkit-slider-thumb {
+  background: var(--my-on-primary, #10203a);
+  border-color: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="soft-paper"] {
+  --slate-range-track: rgba(38, 35, 31, 0.18);
+}
+
+:root[data-surface="soft-paper"] :where(input[type="range"]) {
+  background: linear-gradient(
+    to right,
+    var(--paper-accent) 0%,
+    var(--paper-accent) var(--slate-range-pct, 50%),
+    var(--slate-range-track) var(--slate-range-pct, 50%),
+    var(--slate-range-track) 100%
+  );
+}
+
+:root[data-surface="soft-paper"] :where(input[type="range"])::-webkit-slider-thumb {
+  background: var(--paper-card);
+  border-color: var(--paper-accent);
+  box-shadow: 0 1px 3px rgba(38, 35, 31, 0.25);
+}
+
+/* Reusable Drop-Studio primitives across all 4 shells */
+:root[data-surface="slate-noir"] :is(.slate-card-section, .pomo-dur-card) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="material-you"] :is(.slate-card-section, .pomo-dur-card) {
+  background: var(--my-surface-high, #252b37);
+  border-color: var(--my-outline-variant, rgba(255, 255, 255, 0.09));
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .slate-pill-action--primary,
+:root[data-surface="material-you"] .pomo-btn-primary {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .pomo-progress-fill {
+  background: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] .pomo-preset-pill.is-active {
+  background: var(--my-primary-container, #2d4368);
+  border-color: transparent;
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .pomo-stepper {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .pomo-val-btn {
+  background: var(--my-surface-high, #252b37);
+  color: var(--my-on-surface, #e6e9f2);
+}
+
+:root[data-surface="native-fluent"] :is(.slate-card-section, .pomo-dur-card) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+}
+
+:root[data-surface="native-fluent"] .pomo-stepper {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-card-section, .pomo-dur-card) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-field-input, .slate-field-select) {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-pill-action {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-pill-action:hover:not(:disabled) {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .slate-pill-action--primary,
+:root[data-surface="soft-paper"] .pomo-btn-primary {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .pomo-clock {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pomo-progress-bar {
+  background: rgba(38, 35, 31, 0.14);
+}
+
+:root[data-surface="soft-paper"] .pomo-progress-fill {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .pomo-btn {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pomo-btn:hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .pomo-sessions-pill {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .pomo-preset-pill {
+  background: var(--paper-card);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .pomo-preset-pill:not(.is-active):hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pomo-preset-pill.is-active {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .pomo-stepper {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .pomo-step-btn {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .pomo-step-btn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pomo-val-btn {
+  background: var(--paper-elev);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pomo-val-input {
+  background: var(--paper-card);
+  border-color: var(--paper-accent);
+  color: var(--paper-ink);
+}

@@ -3001,8 +3001,14 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
 }
 
 .tile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
   font-size: 14px;
   line-height: 1;
+  opacity: 0.86;
   flex-shrink: 0;
 }
 
@@ -3302,7 +3308,6 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
 }
 
 .theme-slider-row input[type="range"] {
-  accent-color: var(--accent);
   cursor: pointer;
 }
 
@@ -3833,7 +3838,6 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
 .audio-mixer-slider {
   width: 76px;
   flex-shrink: 0;
-  accent-color: var(--accent);
   cursor: pointer;
 }
 
@@ -4988,4 +4992,216 @@ body.slate-sleeping *::after {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   width: 100%;
+}
+
+/* ---------- Global Styled Checkboxes & Range Sliders ---------- */
+:where(input[type="checkbox"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 0;
+  padding: 0;
+  border-radius: 5.5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background-color: rgba(255, 255, 255, 0.05);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 11px 11px;
+  vertical-align: middle;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+:where(input[type="checkbox"]):hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.72);
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+:where(input[type="checkbox"]):checked {
+  border-color: var(--accent, #6366f1);
+  background-color: var(--accent, #6366f1);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.6 11.5 12.5 4.8'/%3E%3C/svg%3E");
+}
+
+:where(input[type="checkbox"]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 99, 102, 241), 0.35);
+}
+
+:where(input[type="checkbox"]):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Preserve hidden inputs inside .slate-switch toggle controls */
+.slate-switch input[type="checkbox"] {
+  opacity: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  position: absolute !important;
+  border: 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+
+:where(input[type="range"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent, #6366f1) 0%,
+    var(--accent, #6366f1) var(--slate-range-pct, 50%),
+    var(--slate-range-track, rgba(255, 255, 255, 0.16)) var(--slate-range-pct, 50%),
+    var(--slate-range-track, rgba(255, 255, 255, 0.16)) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+:where(input[type="range"])::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 2px solid var(--accent, #6366f1);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+:where(input[type="range"]):hover::-webkit-slider-thumb {
+  transform: scale(1.16);
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb, 99, 102, 241), 0.24);
+}
+
+:where(input[type="range"]):focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb, 99, 102, 241), 0.35);
+}
+
+/* ---------- Reusable Drop-Studio Design Primitives (Pass B) ---------- */
+.slate-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface-elevated, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.slate-pill-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background: var(--surface-elevated, rgba(255, 255, 255, 0.05));
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, filter 140ms ease, transform 100ms ease;
+}
+
+.slate-pill-action:hover:not(:disabled) {
+  border-color: var(--border-hover, rgba(255, 255, 255, 0.24));
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.slate-pill-action:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.slate-pill-action--primary {
+  background: var(--accent, #6366f1);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.slate-pill-action--primary:hover:not(:disabled) {
+  background: var(--accent, #6366f1);
+  filter: brightness(1.08);
+}
+
+.slate-pill-action--ghost {
+  background: transparent;
+  border-color: transparent;
+  opacity: 0.78;
+}
+
+.slate-pill-action--ghost:hover:not(:disabled) {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.slate-field-input,
+.slate-field-select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background: var(--surface-card, rgba(0, 0, 0, 0.2));
+  color: inherit;
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.slate-field-input:focus,
+.slate-field-select:focus {
+  border-color: var(--accent, #6366f1);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 99, 102, 241), 0.22);
+}
+
+.slate-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 14px;
+  text-align: center;
+}
+
+.slate-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.1);
+  color: inherit;
+  opacity: 0.58;
+}
+
+.slate-empty-text {
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.62;
+}
+
+.widgets-open-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  opacity: 0.85;
 }

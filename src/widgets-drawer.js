@@ -1,4 +1,5 @@
 import { t, onLanguageChange } from './i18n.js';
+import { createWidgetIconSvg } from './ui-icons.js';
 import {
   addWidgetToSpace,
   getSpaceWindowsSnapshot,
@@ -112,7 +113,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
       const iconEl = document.createElement('span');
       iconEl.className = 'widgets-open-icon';
-      iconEl.textContent = win.icon;
+      iconEl.replaceChildren(createWidgetIconSvg(win.type, 14));
 
       const nameEl = document.createElement('span');
       nameEl.className = 'widgets-open-name';

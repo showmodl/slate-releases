@@ -209,10 +209,45 @@ export function syncSurfaceForSpace(spaceShellOverride, { onStatus } = {}) {
   }
 }
 
+let rangeSyncBound = false;
+
+function syncRangeProgress(input) {
+  if (!input || input.type !== 'range') return;
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const val = Number(input.value);
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) && max > lo ? max : 100;
+  const pct = Math.max(0, Math.min(100, ((Number.isFinite(val) ? val : lo) - lo) / (hi - lo) * 100));
+  input.style.setProperty('--slate-range-pct', `${pct.toFixed(1)}%`);
+}
+
+function initRangeProgressSync() {
+  if (rangeSyncBound) return;
+  rangeSyncBound = true;
+  document.querySelectorAll('input[type="range"]').forEach(syncRangeProgress);
+  const handler = (ev) => {
+    const target = ev.target;
+    if (target instanceof HTMLInputElement && target.type === 'range') {
+      syncRangeProgress(target);
+    }
+  };
+  document.addEventListener('input', handler, true);
+  document.addEventListener('change', handler, true);
+  document.addEventListener('pointerdown', handler, true);
+  const mo = new MutationObserver(() => {
+    document.querySelectorAll('input[type="range"]').forEach(syncRangeProgress);
+  });
+  if (document.body) {
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+}
+
 export async function initSurface({ windowKind = 'main' } = {}) {
   if (initialized) return currentState;
   initialized = true;
   document.documentElement.dataset.surfaceWindow = windowKind;
+  initRangeProgressSync();
 
   try {
     const initial = await invoke('surface_get_state');

@@ -25,6 +25,7 @@ import {
   renderDropStudioBody,
   cleanupDropStudioWidget
 } from './drop-studio.js';
+import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 
 const LEGACY_ROW_HEIGHT = 72;
 const LEGACY_GAP = 12;
@@ -92,7 +93,7 @@ const WIDGET_META = {
   ai: { titleKey: 'workspace.widgetAiTitle', icon: '✦', width: 460, height: 400, minW: 300, minH: 220, colSpan: 6, rowSpan: 5 },
   webclip: { titleKey: 'drawer.widgetWebclip', icon: '🌐', width: 460, height: 380, minW: 320, minH: 240, colSpan: 5, rowSpan: 5 },
   shelf: { titleKey: 'drawer.widgetShelf', icon: '📂', width: 390, height: 340, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
-  pomodoro: { titleKey: 'drawer.widgetPomodoro', icon: '⏱', width: 330, height: 320, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 4 },
+  pomodoro: { titleKey: 'drawer.widgetPomodoro', icon: '⏱', width: 330, height: 350, minW: DEFAULT_MIN_W, minH: 260, colSpan: 4, rowSpan: 4 },
   monitor: { titleKey: 'drawer.widgetMonitor', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 },
   deadlines: { titleKey: 'drawer.widgetDeadlines', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 },
   'drop-studio': { titleKey: 'drawer.widgetDropStudio', icon: '📡', width: 430, height: 520, minW: 340, minH: 340, colSpan: 5, rowSpan: 6 }
@@ -1207,7 +1208,7 @@ function renderMinimizedDock(state) {
 
     const iconSpan = document.createElement('span');
     iconSpan.className = 'minimized-pill-icon';
-    iconSpan.textContent = meta.icon;
+    iconSpan.replaceChildren(createWidgetIconSvg(w.type, 13));
 
     const textSpan = document.createElement('span');
     textSpan.className = 'minimized-pill-title';
@@ -2850,7 +2851,7 @@ function createWidgetCard(widget, state) {
 
   const iconEl = document.createElement('span');
   iconEl.className = 'widget-type-icon';
-  iconEl.textContent = meta.icon;
+  iconEl.replaceChildren(createWidgetIconSvg(widget.type, 13));
 
   const titleEl = document.createElement('span');
   titleEl.className = 'widget-title';
@@ -2868,20 +2869,20 @@ function createWidgetCard(widget, state) {
   renameBtn.className = 'widget-ctrl-btn ctrl-rename';
   renameBtn.title = t('workspace.renameHeaderTitle');
   renameBtn.setAttribute('aria-label', t('workspace.renameHeaderTitle'));
-  renameBtn.textContent = '✎';
+  renameBtn.replaceChildren(createChromeIconSvg('rename', 12));
 
   const minBtn = document.createElement('button');
   minBtn.type = 'button';
   minBtn.className = 'widget-ctrl-btn ctrl-min';
   minBtn.title = t('workspace.minimizeTitle');
   minBtn.setAttribute('aria-label', t('workspace.minimizeTitle'));
-  minBtn.textContent = '—';
+  minBtn.replaceChildren(createChromeIconSvg('minimize', 13));
 
   const maxBtn = document.createElement('button');
   maxBtn.type = 'button';
   maxBtn.className = 'widget-ctrl-btn ctrl-max';
   const syncMaxBtnUi = () => {
-    maxBtn.textContent = widget.maximized ? '❐' : '□';
+    maxBtn.replaceChildren(createChromeIconSvg(widget.maximized ? 'restore' : 'maximize', 11.5));
     maxBtn.title = widget.maximized ? t('workspace.restoreTitle') : t('workspace.maximizeTitle');
     maxBtn.setAttribute('aria-label', maxBtn.title);
   };
@@ -2892,7 +2893,7 @@ function createWidgetCard(widget, state) {
   closeBtn.className = 'widget-ctrl-btn ctrl-close';
   closeBtn.title = t('common.close');
   closeBtn.setAttribute('aria-label', t('common.close'));
-  closeBtn.textContent = '✕';
+  closeBtn.replaceChildren(createChromeIconSvg('close', 13));
 
   controlsEl.append(renameBtn, minBtn, maxBtn, closeBtn);
 

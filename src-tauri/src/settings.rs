@@ -17,6 +17,8 @@ pub const DEFAULT_HOTKEY_TOGGLE_ISLAND: &str = "Alt+M";
 pub const DEFAULT_HOTKEY_QUICK_CAPTURE: &str = "Alt+Space";
 pub const DEFAULT_HOTKEY_TOGGLE_MIC_MUTE: &str = "Alt+G";
 pub const DEFAULT_HOTKEY_SCREEN_OCR: &str = "Alt+Shift+T";
+pub const DEFAULT_HOTKEY_SCREEN_PIN: &str = "Alt+Shift+P";
+pub const DEFAULT_HOTKEY_COLOR_PICKER: &str = "Alt+Shift+C";
 const DISPLAY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 
 static DISPLAY_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -42,6 +44,14 @@ fn default_hotkey_screen_ocr() -> String {
     DEFAULT_HOTKEY_SCREEN_OCR.to_string()
 }
 
+fn default_hotkey_screen_pin() -> String {
+    DEFAULT_HOTKEY_SCREEN_PIN.to_string()
+}
+
+fn default_hotkey_color_picker() -> String {
+    DEFAULT_HOTKEY_COLOR_PICKER.to_string()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HotkeySettings {
@@ -55,6 +65,10 @@ pub struct HotkeySettings {
     pub toggle_mic_mute: String,
     #[serde(default = "default_hotkey_screen_ocr", alias = "screen_ocr")]
     pub screen_ocr: String,
+    #[serde(default = "default_hotkey_screen_pin", alias = "screen_pin")]
+    pub screen_pin: String,
+    #[serde(default = "default_hotkey_color_picker", alias = "color_picker")]
+    pub color_picker: String,
 }
 
 impl Default for HotkeySettings {
@@ -65,8 +79,17 @@ impl Default for HotkeySettings {
             quick_capture: default_hotkey_quick_capture(),
             toggle_mic_mute: default_hotkey_toggle_mic_mute(),
             screen_ocr: default_hotkey_screen_ocr(),
+            screen_pin: default_hotkey_screen_pin(),
+            color_picker: default_hotkey_color_picker(),
         }
     }
+}
+
+pub fn normalize_optional_shortcut_str(raw: &str) -> Result<String, String> {
+    if raw.trim().is_empty() {
+        return Ok(String::new());
+    }
+    normalize_shortcut_str(raw)
 }
 
 pub fn normalize_shortcut_str(raw: &str) -> Result<String, String> {
@@ -587,6 +610,10 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
         .unwrap_or_else(|_| default_hotkey_toggle_mic_mute());
     settings.hotkeys.screen_ocr = normalize_shortcut_str(&settings.hotkeys.screen_ocr)
         .unwrap_or_else(|_| default_hotkey_screen_ocr());
+    settings.hotkeys.screen_pin = normalize_optional_shortcut_str(&settings.hotkeys.screen_pin)
+        .unwrap_or_else(|_| default_hotkey_screen_pin());
+    settings.hotkeys.color_picker = normalize_optional_shortcut_str(&settings.hotkeys.color_picker)
+        .unwrap_or_else(|_| default_hotkey_color_picker());
 
     if settings.hotkeys.toggle_main == DEFAULT_HOTKEY_TOGGLE_MAIN {
         if let Ok(legacy) = normalize_shortcut_str(&settings.toggle_hotkey) {
@@ -1586,6 +1613,8 @@ mod tests {
         assert_eq!(legacy.hotkeys.quick_capture, "Alt+Space");
         assert_eq!(legacy.hotkeys.toggle_mic_mute, "Alt+G");
         assert_eq!(legacy.hotkeys.screen_ocr, "Alt+Shift+T");
+        assert_eq!(legacy.hotkeys.screen_pin, "Alt+Shift+P");
+        assert_eq!(legacy.hotkeys.color_picker, "Alt+Shift+C");
         assert!(legacy.disable_hotkeys_in_fullscreen_games);
 
         // Old settings.json containing removed clipboardHistory must deserialize cleanly.
@@ -1646,5 +1675,28 @@ mod tests {
         let merged_empty = super::merge_app_settings(&prev, empty_shell);
         assert_eq!(merged_empty.surface_shell, "soft-paper");
         assert_eq!(merged_empty.material_you_seed.as_deref(), Some("#14B8A6"));
+    }
+
+    #[test]
+    fn hotkeys_v22_custom_clear_and_surface_shell_preserved() {
+        let mut legacy: AppSettings = serde_json::from_str(
+            r##"{"surfaceShell":"material-you","materialYouSeed":"#3b82f6","hotkeys":{"toggleMain":"Control+Alt+S"}}"##,
+        )
+        .unwrap();
+        normalize_settings(&mut legacy);
+        assert_eq!(legacy.hotkeys.screen_pin, "Alt+Shift+P");
+        assert_eq!(legacy.hotkeys.color_picker, "Alt+Shift+C");
+        assert_eq!(legacy.surface_shell, "material-you");
+        assert_eq!(legacy.material_you_seed.as_deref(), Some("#3B82F6"));
+
+        legacy.hotkeys.color_picker = "Control+Alt+C".to_string();
+        legacy.hotkeys.screen_pin = String::new();
+        let raw = serde_json::to_string(&legacy).unwrap();
+        let mut roundtrip: AppSettings = serde_json::from_str(&raw).unwrap();
+        normalize_settings(&mut roundtrip);
+        assert_eq!(roundtrip.hotkeys.color_picker, "Control+Alt+C");
+        assert_eq!(roundtrip.hotkeys.screen_pin, "");
+        assert_eq!(roundtrip.surface_shell, "material-you");
+        assert_eq!(roundtrip.material_you_seed.as_deref(), Some("#3B82F6"));
     }
 }

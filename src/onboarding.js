@@ -1,13 +1,14 @@
 import { getLang, setLanguage, t, onLanguageChange } from './i18n.js';
 import { evaluatePaletteQuery } from './palette-calc.js';
+import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 
 const TOTAL_STEPS = 7;
-const TOTAL_CHALLENGES = 4;
+const TOTAL_CHALLENGES = 3;
 
 const LANG_OPTIONS = [
   { code: 'en', label: 'English' },
-  { code: 'uk', label: 'Українська' },
-  { code: 'ru', label: 'Русский' },
+  { code: 'uk', label: '\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430' },
+  { code: 'ru', label: '\u0420\u0443\u0441\u0441\u043a\u0438\u0439' },
 ];
 
 const DEFAULT_HOTKEYS = {
@@ -16,9 +17,22 @@ const DEFAULT_HOTKEYS = {
   quickCapture: 'Alt + Space',
   toggleMicMute: 'Alt + G',
   screenOcr: 'Alt + Shift + T',
+  screenPin: 'Alt + Shift + P',
+  colorPicker: 'Alt + Shift + C',
 };
 
-const WIDGET_IDS = ['notes', 'web', 'deadlines', 'pomo'];
+const STEP_TARGETS = [
+  '#dock-nav',
+  '#btn-widgets-drawer',
+  '#btn-widgets-drawer',
+  '#music-player',
+  '#clipboard-history-btn',
+  null,
+  '#btn-settings',
+];
+
+const WIDGET_IDS = ['notes', 'web', 'pomo', 'monitor'];
+const SHELL_NAMES = ['Slate Noir', 'Material You', 'Native Fluent', 'Soft Paper'];
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -31,6 +45,24 @@ function makeKbd(label) {
   return el('kbd', 'slate-kbd', label);
 }
 
+function makeCheckSvg(size = 12) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.4');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const poly = document.createElementNS(ns, 'polyline');
+  poly.setAttribute('points', '20 6 9 17 4 12');
+  svg.appendChild(poly);
+  return svg;
+}
+
 function invokeTauri(cmd, args) {
   const invoke = window.__TAURI__?.core?.invoke;
   if (typeof invoke !== 'function') return Promise.resolve(null);
@@ -38,6 +70,9 @@ function invokeTauri(cmd, args) {
 }
 
 function formatHotkey(raw, fallback) {
+  if (typeof raw === 'string' && raw.trim() === '') {
+    return '\u2014';
+  }
   const clean = String(raw || '').trim();
   if (!clean) return fallback;
   return clean
@@ -89,44 +124,23 @@ function makeSlateMark() {
   r2.setAttribute('width', '8.5');
   r2.setAttribute('height', '8.5');
   r2.setAttribute('rx', '2.5');
-  r2.setAttribute('fill', 'rgba(255,255,255,0.22)');
+  r2.setAttribute('fill', 'currentColor');
+  r2.setAttribute('fill-opacity', '0.28');
   const r3 = document.createElementNS(ns, 'rect');
   r3.setAttribute('x', '13');
   r3.setAttribute('y', '13');
   r3.setAttribute('width', '8.5');
   r3.setAttribute('height', '8.5');
   r3.setAttribute('rx', '2.5');
-  r3.setAttribute('fill', 'rgba(255,255,255,0.12)');
+  r3.setAttribute('fill', 'currentColor');
+  r3.setAttribute('fill-opacity', '0.16');
   svg.append(r1, r2, r3);
   return svg;
 }
 
-function makeCardIcon(kind) {
-  const ns = 'http://www.w3.org/2000/svg';
+function makeCardIcon(widgetType) {
   const wrap = el('span', 'tour-card-icon');
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('width', '17');
-  svg.setAttribute('height', '17');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-
-  const path = document.createElementNS(ns, 'path');
-  if (kind === 'notes') {
-    path.setAttribute('d', 'M4 6h16M4 12h16M4 18h10');
-  } else if (kind === 'web') {
-    path.setAttribute('d', 'M3 5h18v14H3zM3 9h18M9 9v10');
-  } else if (kind === 'deadlines') {
-    path.setAttribute('d', 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z');
-  } else {
-    path.setAttribute('d', 'M6 12h4m-2-2v4m7-1h.01M18 11h.01M5 6h14a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3z');
-  }
-  svg.appendChild(path);
-  wrap.appendChild(svg);
+  wrap.appendChild(createWidgetIconSvg(widgetType, 17));
   return wrap;
 }
 
@@ -145,7 +159,8 @@ function makeTipList(keys, hotkeys) {
 }
 
 function makeDoneBadge(visible) {
-  const b = el('span', 'tour-done-badge', t('onboarding.triedBadge'));
+  const b = el('span', 'tour-done-badge');
+  b.append(makeCheckSvg(11), document.createTextNode(t('onboarding.triedBadge')));
   b.hidden = !visible;
   return b;
 }
@@ -157,6 +172,7 @@ export function isTourOverlayOpen() {
 export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
   const existing = document.querySelector('.slate-tour-overlay');
   if (existing) existing.remove();
+  document.querySelectorAll('.slate-tour-spotlight').forEach((n) => n.remove());
 
   let step = 0;
   let closed = false;
@@ -165,8 +181,11 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
 
   const completedChallenges = new Set();
   let activeWidgetTab = 'notes';
-  let activeAutoPreset = 'work';
   let calcQueryValue = '';
+
+  const spotlight = el('div', 'slate-tour-spotlight');
+  spotlight.hidden = true;
+  spotlight.setAttribute('aria-hidden', 'true');
 
   const overlay = el('div', 'slate-tour-overlay');
   overlay.setAttribute('role', 'dialog');
@@ -198,25 +217,46 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
   card.append(head, body, foot);
   overlay.appendChild(card);
 
+  const syncSpotlight = (selector) => {
+    if (!selector || closed) {
+      spotlight.hidden = true;
+      return;
+    }
+    const target = document.querySelector(selector);
+    if (!target || !target.isConnected || target.hidden) {
+      spotlight.hidden = true;
+      return;
+    }
+    const rect = target.getBoundingClientRect();
+    if (rect.width <= 4 || rect.height <= 4) {
+      spotlight.hidden = true;
+      return;
+    }
+    const pad = 5;
+    spotlight.style.left = `${Math.max(2, rect.left - pad)}px`;
+    spotlight.style.top = `${Math.max(2, rect.top - pad)}px`;
+    spotlight.style.width = `${rect.width + pad * 2}px`;
+    spotlight.style.height = `${rect.height + pad * 2}px`;
+    spotlight.hidden = false;
+  };
+
   const syncHeaderProgress = () => {
     const count = completedChallenges.size;
     if (count > 0) {
       progressPill.hidden = false;
-      progressPill.textContent = t('onboarding.headerProgress', {
-        done: count,
-        total: TOTAL_CHALLENGES,
-      });
+      progressPill.replaceChildren(
+        makeCheckSvg(11),
+        document.createTextNode(t('onboarding.headerProgress', { done: count, total: TOTAL_CHALLENGES })),
+      );
     } else {
       progressPill.hidden = true;
     }
   };
 
   const markChallengeDone = (id, localBadge) => {
-    if (!completedChallenges.has(id)) {
-      completedChallenges.add(id);
-    }
+    completedChallenges.add(id);
     if (localBadge) {
-      localBadge.textContent = t('onboarding.triedBadge');
+      localBadge.replaceChildren(makeCheckSvg(11), document.createTextNode(t('onboarding.triedBadge')));
       localBadge.hidden = false;
     }
     syncHeaderProgress();
@@ -231,11 +271,15 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
 
   let unsubscribeLang = () => {};
 
+  const onResize = () => syncSpotlight(STEP_TARGETS[step]);
+
   const close = (shouldPersist = true) => {
     if (closed) return;
     closed = true;
     unsubscribeLang();
     window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('resize', onResize);
+    spotlight.remove();
     if (shouldPersist) persistDone();
     overlay.classList.add('is-closing');
     setTimeout(() => {
@@ -244,11 +288,16 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     }, 160);
   };
 
+  // Step 1: Spaces & Surface Engine
   const buildStep1 = (slide) => {
     const visual = el('div', 'slate-tour-visual is-guide');
     const row = el('div', 'tour-mini-chips');
-    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', '0% CPU'));
-    visual.appendChild(row);
+    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', 'v2.2.0'));
+    const shells = el('div', 'tour-mini-dock');
+    SHELL_NAMES.forEach((name, idx) => {
+      shells.appendChild(el('span', `tour-mini-pill${idx === 0 ? ' is-active' : ''}`, name));
+    });
+    visual.append(row, shells);
 
     const langWrap = el('div', 'slate-tour-lang-wrap');
     langWrap.appendChild(el('span', 'slate-tour-lang-hint', t('onboarding.langHint')));
@@ -273,10 +322,18 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     );
   };
 
+  // Step 2: Windows Panel & Canvas Modules
   const buildStep2 = (slide) => {
     const box = el('div', 'tour-interactive-box');
     const switcher = el('div', 'tour-switcher-bar');
     const detail = el('div', 'tour-detail-card');
+
+    const iconForTab = (id) => {
+      if (id === 'notes') return 'note';
+      if (id === 'web') return 'webclip';
+      if (id === 'pomo') return 'pomodoro';
+      return 'monitor';
+    };
 
     const renderDetail = () => {
       const id = activeWidgetTab;
@@ -294,11 +351,15 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
         el('span', 'tour-mini-chip', t(`onboarding.w_${id}_tag2`)),
       );
       copy.appendChild(tags);
-      detail.replaceChildren(makeCardIcon(id), copy);
+      detail.replaceChildren(makeCardIcon(iconForTab(id)), copy);
     };
 
     WIDGET_IDS.forEach((id) => {
-      const btn = el('button', `tour-interactive-chip${id === activeWidgetTab ? ' is-active' : ''}`, t(`onboarding.w_${id}_chip`));
+      const btn = el(
+        'button',
+        `tour-interactive-chip${id === activeWidgetTab ? ' is-active' : ''}`,
+        t(`onboarding.w_${id}_chip`),
+      );
       btn.type = 'button';
       btn.dataset.widget = id;
       btn.addEventListener('click', () => {
@@ -319,11 +380,70 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     );
   };
 
+  // Step 3: New v2.2 Toolkit (Drop Studio, Image Converter, PDF Tools)
   const buildStep3 = (slide) => {
+    const grid = el('div', 'tour-v22-grid');
+    const tools = [
+      { icon: 'drop-studio', key: 'drop' },
+      { icon: 'image-converter', key: 'img' },
+      { icon: 'pdf-tools', key: 'pdf' },
+    ];
+    tools.forEach(({ icon, key }) => {
+      const tile = el('div', 'tour-v22-card');
+      const headRow = el('div', 'tour-v22-head');
+      headRow.append(makeCardIcon(icon), el('div', 'tour-detail-title', t(`onboarding.s3_${key}_title`)));
+      tile.append(headRow, el('div', 'tour-detail-desc', t(`onboarding.s3_${key}_desc`)));
+      grid.appendChild(tile);
+    });
+
+    slide.append(
+      el('h2', 'slate-tour-title', t('onboarding.s3Title')),
+      el('p', 'slate-tour-desc', t('onboarding.s3Desc')),
+      grid,
+      makeTipList(['onboarding.s3Tip1', 'onboarding.s3Tip2'], hotkeys),
+    );
+  };
+
+  // Step 4: Dynamic & Static Island, Mic & Keep Awake
+  const buildStep4 = (slide) => {
+    const box = el('div', 'tour-interactive-box');
+    const boxHead = el('div', 'tour-interactive-head');
+    const doneBadge = makeDoneBadge(completedChallenges.has('island'));
+    boxHead.append(el('span', 'tour-interactive-label', t('onboarding.s4LabLabel')), doneBadge);
+
+    const stage = el('div', 'tour-action-row');
+    const capsule = el('div', 'tour-mini-island');
+    const eq = el('div', 'tour-eq');
+    eq.append(el('span'), el('span'), el('span'));
+    capsule.append(eq, el('span', '', hotkeys.toggleIsland));
+
+    const testBtn = el('button', 'slate-btn slate-btn-sm slate-btn-primary', t('onboarding.tryIslandBtn'));
+    testBtn.type = 'button';
+    testBtn.addEventListener('click', () => {
+      markChallengeDone('island', doneBadge);
+      invokeTauri('push_test_island_notification', { longMode: true });
+    });
+    stage.append(capsule, testBtn);
+    box.append(boxHead, stage);
+
+    const dndNote = el('div', 'tour-tip-box');
+    appendFormattedText(dndNote, t('onboarding.s4DndHint'));
+
+    slide.append(
+      el('h2', 'slate-tour-title', t('onboarding.s4Title')),
+      el('p', 'slate-tour-desc', t('onboarding.s4Desc')),
+      box,
+      makeTipList(['onboarding.s4Tip1', 'onboarding.s4Tip2'], hotkeys),
+      dndNote,
+    );
+  };
+
+  // Step 5: Command Palette (Alt + Space) & QR Bridge
+  const buildStep5 = (slide) => {
     const box = el('div', 'tour-interactive-box');
     const boxHead = el('div', 'tour-interactive-head');
     const doneBadge = makeDoneBadge(completedChallenges.has('palette'));
-    boxHead.append(el('span', 'tour-interactive-label', t('onboarding.s3LabLabel')), doneBadge);
+    boxHead.append(el('span', 'tour-interactive-label', t('onboarding.s5LabLabel')), doneBadge);
 
     const calcRow = el('div', 'tour-calc-row');
     const calcInput = el('input', 'tour-calc-input');
@@ -377,18 +497,19 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     box.append(boxHead, calcRow, examples, actions);
 
     slide.append(
-      el('h2', 'slate-tour-title', t('onboarding.s3Title')),
-      el('p', 'slate-tour-desc', t('onboarding.s3Desc')),
+      el('h2', 'slate-tour-title', t('onboarding.s5Title')),
+      el('p', 'slate-tour-desc', t('onboarding.s5Desc')),
       box,
-      makeTipList(['onboarding.s3Tip1', 'onboarding.s3Tip2'], hotkeys),
+      makeTipList(['onboarding.s5Tip1', 'onboarding.s5Tip2'], hotkeys),
     );
   };
 
-  const buildStep4 = (slide) => {
+  // Step 6: Screen Utilities & Quick OCR
+  const buildStep6 = (slide) => {
     const box = el('div', 'tour-interactive-box');
     const boxHead = el('div', 'tour-interactive-head');
     const doneBadge = makeDoneBadge(completedChallenges.has('ocr'));
-    boxHead.append(el('span', 'tour-interactive-label', t('onboarding.s4LabLabel')), doneBadge);
+    boxHead.append(el('span', 'tour-interactive-label', t('onboarding.s6LabLabel')), doneBadge);
 
     const sample = el('div', 'tour-ocr-sample', t('onboarding.ocrSampleText'));
     const actions = el('div', 'tour-action-row');
@@ -402,109 +523,27 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     box.append(boxHead, sample, actions);
 
     slide.append(
-      el('h2', 'slate-tour-title', t('onboarding.s4Title')),
-      el('p', 'slate-tour-desc', t('onboarding.s4Desc')),
-      box,
-      makeTipList(['onboarding.s4Tip1', 'onboarding.s4Tip2'], hotkeys),
-    );
-  };
-
-  const buildStep5 = (slide) => {
-    const box = el('div', 'tour-interactive-box');
-    const boxHead = el('div', 'tour-interactive-head');
-    const doneBadge = makeDoneBadge(completedChallenges.has('island'));
-    boxHead.append(el('span', 'tour-interactive-label', t('onboarding.s5LabLabel')), doneBadge);
-
-    const stage = el('div', 'tour-action-row');
-    const capsule = el('div', 'tour-mini-island');
-    const eq = el('div', 'tour-eq');
-    eq.append(el('span'), el('span'), el('span'));
-    capsule.append(eq, el('span', '', hotkeys.toggleIsland));
-
-    const testBtn = el('button', 'slate-btn slate-btn-sm slate-btn-primary', t('onboarding.tryIslandBtn'));
-    testBtn.type = 'button';
-    testBtn.addEventListener('click', () => {
-      markChallengeDone('island', doneBadge);
-      invokeTauri('push_test_island_notification', { longMode: true });
-    });
-    stage.append(capsule, testBtn);
-    box.append(boxHead, stage);
-
-    const dndNote = el('div', 'tour-tip-box');
-    appendFormattedText(dndNote, t('onboarding.s5DndHint'));
-
-    slide.append(
-      el('h2', 'slate-tour-title', t('onboarding.s5Title')),
-      el('p', 'slate-tour-desc', t('onboarding.s5Desc')),
-      box,
-      makeTipList(['onboarding.s5Tip1', 'onboarding.s5Tip2'], hotkeys),
-      dndNote,
-    );
-  };
-
-  const buildStep6 = (slide) => {
-    const box = el('div', 'tour-interactive-box');
-    const boxHead = el('div', 'tour-interactive-head');
-    const doneBadge = makeDoneBadge(completedChallenges.has('automation'));
-    boxHead.append(el('span', 'tour-interactive-label', t('onboarding.s6LabLabel')), doneBadge);
-
-    const switcher = el('div', 'tour-switcher-bar');
-    const chain = el('div', 'tour-flow-chain');
-    const desc = el('div', 'tour-flow-desc');
-
-    const renderPreset = () => {
-      const p = activeAutoPreset;
-      switcher.querySelectorAll('.tour-interactive-chip').forEach((b) => {
-        b.classList.toggle('is-active', b.dataset.preset === p);
-      });
-      chain.replaceChildren();
-      const stepKeys = [1, 2, 3, 4].map((n) => `onboarding.s6_${p}_${n}`);
-      stepKeys.forEach((key, idx) => {
-        if (idx > 0) chain.appendChild(el('span', 'tour-flow-arrow', '→'));
-        chain.appendChild(el('span', 'tour-flow-node', t(key, hotkeys)));
-      });
-      desc.textContent = t(`onboarding.s6_${p}_desc`, hotkeys);
-    };
-
-    ['work', 'games'].forEach((presetId) => {
-      const btn = el(
-        'button',
-        `tour-interactive-chip${presetId === activeAutoPreset ? ' is-active' : ''}`,
-        t(presetId === 'work' ? 'onboarding.s6PresetWork' : 'onboarding.s6PresetGames'),
-      );
-      btn.type = 'button';
-      btn.dataset.preset = presetId;
-      btn.addEventListener('click', () => {
-        activeAutoPreset = presetId;
-        renderPreset();
-        markChallengeDone('automation', doneBadge);
-      });
-      switcher.appendChild(btn);
-    });
-
-    renderPreset();
-    box.append(boxHead, switcher, chain, desc);
-
-    slide.append(
       el('h2', 'slate-tour-title', t('onboarding.s6Title')),
       el('p', 'slate-tour-desc', t('onboarding.s6Desc')),
       box,
-      makeTipList(['onboarding.s6Tip1', 'onboarding.s6Tip2'], hotkeys),
+      makeTipList(['onboarding.s6Tip1', 'onboarding.s6Tip2', 'onboarding.s6Tip3'], hotkeys),
     );
   };
 
+  // Step 7: Routines, AI Panel, Backup & Hotkey Cheat Sheet
   const buildStep7 = (slide) => {
     const visual = el('div', 'slate-tour-visual is-guide');
     const row = el('div', 'tour-mini-chips');
     row.append(makeSlateMark());
     if (completedChallenges.size > 0) {
-      row.append(
-        el(
-          'span',
-          'tour-done-badge',
+      const donePill = el('span', 'tour-done-badge');
+      donePill.append(
+        makeCheckSvg(11),
+        document.createTextNode(
           t('onboarding.challengesDone', { done: completedChallenges.size, total: TOTAL_CHALLENGES }),
         ),
       );
+      row.append(donePill);
     } else {
       row.append(el('span', 'tour-mini-chip', t('onboarding.readyBadge')));
     }
@@ -515,6 +554,8 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
       ['onboarding.csToggleMain', hotkeys.toggleMain],
       ['onboarding.csQuickCapture', hotkeys.quickCapture],
       ['onboarding.csScreenOcr', hotkeys.screenOcr],
+      ['onboarding.csScreenPin', hotkeys.screenPin],
+      ['onboarding.csColorPicker', hotkeys.colorPicker],
       ['onboarding.csToggleIsland', hotkeys.toggleIsland],
       ['onboarding.csMicMute', hotkeys.toggleMicMute],
       ['onboarding.csAiPanel', 'Alt + A'],
@@ -525,14 +566,12 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
       grid.appendChild(cell);
     });
 
-    const hint = el('div', 'tour-tip-box', t('onboarding.s7SettingsHint'));
-
     slide.append(
       visual,
       el('h2', 'slate-tour-title', t('onboarding.s7Title')),
       el('p', 'slate-tour-desc', t('onboarding.s7Desc')),
       grid,
-      hint,
+      makeTipList(['onboarding.s7Tip1', 'onboarding.s7Tip2'], hotkeys),
     );
   };
 
@@ -574,6 +613,8 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
       });
       dotsWrap.appendChild(dot);
     }
+
+    syncSpotlight(STEP_TARGETS[step]);
   };
 
   const goNext = () => {
@@ -628,12 +669,14 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     if (e.target === overlay) close(true);
   });
   window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('resize', onResize);
   unsubscribeLang = onLanguageChange(() => {
     if (!closed && overlay.isConnected) renderSlide(false);
   });
 
-  renderSlide(false);
+  document.body.appendChild(spotlight);
   document.body.appendChild(overlay);
+  renderSlide(false);
   window.syncWebviewModalOverlay?.();
 
   invokeTauri('get_app_settings').then((cfg) => {
@@ -644,7 +687,11 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
       quickCapture: formatHotkey(cfg.hotkeys.quickCapture, DEFAULT_HOTKEYS.quickCapture),
       toggleMicMute: formatHotkey(cfg.hotkeys.toggleMicMute, DEFAULT_HOTKEYS.toggleMicMute),
       screenOcr: formatHotkey(cfg.hotkeys.screenOcr, DEFAULT_HOTKEYS.screenOcr),
+      screenPin: formatHotkey(cfg.hotkeys.screenPin, DEFAULT_HOTKEYS.screenPin),
+      colorPicker: formatHotkey(cfg.hotkeys.colorPicker, DEFAULT_HOTKEYS.colorPicker),
     };
     renderSlide(false);
   });
+
+  return createChromeIconSvg;
 }

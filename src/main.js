@@ -3081,9 +3081,11 @@ document.addEventListener('DOMContentLoaded', () => {
           { field: 'quickCapture', labelKey: 'settings.hotkeyQuickCapture' },
           { field: 'toggleMicMute', labelKey: 'settings.hotkeyMicMute' },
           { field: 'screenOcr', labelKey: 'settings.hotkeyScreenOcr' },
+          { field: 'screenPin', labelKey: 'settings.hotkeyScreenPin', clearable: true },
+          { field: 'colorPicker', labelKey: 'settings.hotkeyColorPicker', clearable: true },
         ];
         const hkRowRefs = {};
-        hkActions.forEach(({ field, labelKey }) => {
+        hkActions.forEach(({ field, labelKey, clearable }) => {
           const row = document.createElement('div');
           row.className = 'slate-hk-row';
           const lbl = document.createElement('span');
@@ -3092,9 +3094,21 @@ document.addEventListener('DOMContentLoaded', () => {
           const recBtn = document.createElement('button');
           recBtn.type = 'button';
           recBtn.className = 'slate-hk-recorder';
-          row.append(lbl, recBtn);
+          let clearBtn = null;
+          if (clearable) {
+            const controls = document.createElement('div');
+            controls.className = 'slate-hk-controls';
+            clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.className = 'slate-hk-clear';
+            clearBtn.appendChild(createChromeIconSvg('close', 11));
+            controls.append(recBtn, clearBtn);
+            row.append(lbl, controls);
+          } else {
+            row.append(lbl, recBtn);
+          }
           hkList.appendChild(row);
-          hkRowRefs[field] = { lbl, recBtn, labelKey };
+          hkRowRefs[field] = { lbl, recBtn, clearBtn, labelKey, clearable: Boolean(clearable) };
         });
 
         const hkStatusEl = document.createElement('div');
@@ -3408,6 +3422,14 @@ document.addEventListener('DOMContentLoaded', () => {
             quickCapture: loadedCfg?.hotkeys?.quickCapture || 'Alt+Space',
             toggleMicMute: loadedCfg?.hotkeys?.toggleMicMute || 'Alt+G',
             screenOcr: loadedCfg?.hotkeys?.screenOcr || 'Alt+Shift+T',
+            screenPin:
+              typeof loadedCfg?.hotkeys?.screenPin === 'string'
+                ? loadedCfg.hotkeys.screenPin
+                : 'Alt+Shift+P',
+            colorPicker:
+              typeof loadedCfg?.hotkeys?.colorPicker === 'string'
+                ? loadedCfg.hotkeys.colorPicker
+                : 'Alt+Shift+C',
           },
           disable_hotkeys_in_fullscreen_games:
             typeof loadedCfg?.disable_hotkeys_in_fullscreen_games === 'boolean'
@@ -3508,17 +3530,49 @@ document.addEventListener('DOMContentLoaded', () => {
             quickCapture: 'Alt+Space',
             toggleMicMute: 'Alt+G',
             screenOcr: 'Alt+Shift+T',
+            screenPin: 'Alt+Shift+P',
+            colorPicker: 'Alt+Shift+C',
           };
           hkActions.forEach(({ field, labelKey }) => {
             const ref = hkRowRefs[field];
             if (!ref) return;
             ref.lbl.textContent = t(labelKey);
             const active = recordingField === field;
+            const rawVal = typeof hk[field] === 'string' ? hk[field].trim() : '';
             ref.recBtn.classList.toggle('is-recording', active);
+            ref.recBtn.classList.toggle('is-unset', !active && !rawVal);
             ref.recBtn.textContent = active
               ? t('settings.hotkeyPressCombo')
-              : formatHotkeyDisplay(hk[field]);
+              : rawVal
+                ? formatHotkeyDisplay(rawVal)
+                : t('settings.hotkeyUnset');
+            if (ref.clearBtn) {
+              ref.clearBtn.hidden = !rawVal;
+              ref.clearBtn.title = t('settings.hotkeyClearTitle');
+              ref.clearBtn.setAttribute('aria-label', t('settings.hotkeyClearTitle'));
+            }
           });
+        };
+
+        const applyHotkeyCombo = async (targetField, combo, successKey = 'settings.hotkeySaved') => {
+          const prevHk = { ...currentCfg.hotkeys };
+          const nextHk = { ...prevHk, [targetField]: combo };
+          recordingField = null;
+          window.removeEventListener('keydown', onHotkeyKeyDown, true);
+          renderHotkeysUI();
+
+          try {
+            const res = await tauriInvoke('update_hotkeys', { hotkeys: nextHk });
+            hkSuspended = false;
+            currentCfg.hotkeys = res?.hotkeys || nextHk;
+            setHkStatus(successKey, false);
+          } catch (err) {
+            currentCfg.hotkeys = prevHk;
+            hkSuspended = false;
+            tauriInvoke('set_hotkeys_suspended', { suspended: false }).catch(() => {});
+            setHkStatus(mapHotkeyErrorKey(err), true);
+          }
+          renderHotkeysUI();
         };
 
         const stopHotkeyRecording = (resume = true) => {
@@ -3541,6 +3595,16 @@ document.addEventListener('DOMContentLoaded', () => {
             stopHotkeyRecording(true);
             return;
           }
+          if (
+            (e.key === 'Backspace' || e.key === 'Delete') &&
+            !e.ctrlKey &&
+            !e.altKey &&
+            !e.shiftKey &&
+            hkRowRefs[recordingField]?.clearable
+          ) {
+            await applyHotkeyCombo(recordingField, '', 'settings.hotkeyCleared');
+            return;
+          }
           if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
             return;
           }
@@ -3560,25 +3624,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
 
           const combo = [...mods, keyName].join('+');
-          const targetField = recordingField;
-          const prevHk = { ...currentCfg.hotkeys };
-          const nextHk = { ...prevHk, [targetField]: combo };
-          recordingField = null;
-          window.removeEventListener('keydown', onHotkeyKeyDown, true);
-          renderHotkeysUI();
-
-          try {
-            const res = await tauriInvoke('update_hotkeys', { hotkeys: nextHk });
-            hkSuspended = false;
-            currentCfg.hotkeys = res?.hotkeys || nextHk;
-            setHkStatus('settings.hotkeySaved', false);
-          } catch (err) {
-            currentCfg.hotkeys = prevHk;
-            hkSuspended = false;
-            tauriInvoke('set_hotkeys_suspended', { suspended: false }).catch(() => {});
-            setHkStatus(mapHotkeyErrorKey(err), true);
-          }
-          renderHotkeysUI();
+          await applyHotkeyCombo(recordingField, combo, 'settings.hotkeySaved');
         };
 
         const startHotkeyRecording = async (field) => {
@@ -3599,6 +3645,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         hkActions.forEach(({ field }) => {
           hkRowRefs[field].recBtn.addEventListener('click', () => startHotkeyRecording(field));
+          if (hkRowRefs[field].clearBtn) {
+            hkRowRefs[field].clearBtn.addEventListener('click', () => {
+              applyHotkeyCombo(field, '', 'settings.hotkeyCleared');
+            });
+          }
         });
 
         hkResetBtn.addEventListener('click', async () => {
@@ -3612,6 +3663,8 @@ document.addEventListener('DOMContentLoaded', () => {
               quickCapture: 'Alt+Space',
               toggleMicMute: 'Alt+G',
               screenOcr: 'Alt+Shift+T',
+              screenPin: 'Alt+Shift+P',
+              colorPicker: 'Alt+Shift+C',
             };
             if (res?.errorCode) {
               setHkStatus(mapHotkeyErrorKey(res.errorCode), true);

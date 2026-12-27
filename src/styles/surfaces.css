@@ -2564,3 +2564,179 @@
   background: rgba(185, 28, 28, 0.14);
   color: #991b1b;
 }
+
+/* --- 11. Onboarding & Release History Tours (all 4 shells) --------------- */
+:root[data-surface] .slate-tour-head {
+  background: transparent;
+}
+
+:root[data-surface="slate-noir"] .slate-tour-card {
+  background: rgba(12, 12, 18, 0.96);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="material-you"] .slate-tour-card {
+  background: var(--my-surface, #1d2028);
+  border-color: var(--my-outline-variant, rgba(255, 255, 255, 0.12));
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] :is(.tour-interactive-box, .tour-detail-card, .tour-v22-card, .tour-tip-item, .tour-cheatsheet-cell) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .tour-card-icon {
+  background: var(--my-primary-container, #2d4368);
+  border-color: transparent;
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .slate-tour-dot.is-active {
+  background: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="native-fluent"] .slate-tour-card {
+  background: #2b2b2f;
+  border-color: rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+}
+
+:root[data-surface="native-fluent"] :is(.tour-interactive-box, .tour-detail-card, .tour-v22-card, .tour-tip-item, .tour-cheatsheet-cell) {
+  background: #343438;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] .slate-tour-overlay {
+  background: rgba(38, 35, 31, 0.36);
+}
+
+:root[data-surface="soft-paper"] .slate-tour-card {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: 0 22px 54px rgba(38, 35, 31, 0.22);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-tour-title, .slate-tour-changelog-heading, .tour-detail-title, .tour-cheatsheet-label) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-tour-desc, .slate-tour-changelog-sub, .tour-detail-desc, .tour-tip-item, .slate-tour-step-meta, .slate-tour-lang-hint) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-tour-visual, .tour-interactive-box) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] :is(.tour-detail-card, .tour-v22-card, .tour-tip-item, .tour-cheatsheet-cell, .tour-mini-dock, .tour-mini-chip, .tour-ocr-sample, .tour-calc-input) {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .tour-mini-pill {
+  background: var(--paper-elev);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .tour-mini-pill.is-active {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] .tour-mini-island {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: 0 6px 18px rgba(38, 35, 31, 0.14);
+}
+
+:root[data-surface="soft-paper"] :is(.tour-card-icon, .slate-tour-badge, .slate-tour-tag, .tour-tip-box, .tour-calc-result:not(.is-empty)) {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: rgba(78, 110, 93, 0.34);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .tour-done-badge {
+  background: rgba(54, 89, 71, 0.16);
+  border-color: rgba(54, 89, 71, 0.38);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] :is(.slate-kbd, .slate-tour-lang-btn, .tour-interactive-chip) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] :is(.slate-tour-lang-btn.is-active, .tour-interactive-chip.is-active) {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .slate-tour-foot {
+  border-top-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .slate-tour-dot {
+  background: rgba(38, 35, 31, 0.2);
+}
+
+:root[data-surface="soft-paper"] .slate-tour-dot.is-active {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-tour-skip, .slate-tour-close-x) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-tour-skip, .slate-tour-close-x):hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-tour-history-link {
+  color: #365947;
+}
+
+:root[data-surface="soft-paper"] .slate-tour-history-link:hover {
+  background: rgba(78, 110, 93, 0.12);
+  color: #223b2e;
+}
+
+:root[data-surface="soft-paper"] .slate-hk-row {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .slate-hk-label {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-hk-recorder {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] .slate-hk-clear {
+  border-color: var(--paper-border);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .slate-hk-clear:hover {
+  background: rgba(185, 28, 28, 0.12);
+  border-color: rgba(185, 28, 28, 0.34);
+  color: #991b1b;
+}

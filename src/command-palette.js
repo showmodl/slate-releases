@@ -798,6 +798,48 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   let isExecuting = false;
   let isSnippetsView = false;
   let editingSnippetId = null;
+  let paletteHotkeys = {
+    screenOcr: 'Alt + Shift + T',
+    screenPin: 'Alt + Shift + P',
+    colorPicker: 'Alt + Shift + C',
+  };
+
+  const formatHotkeyLabel = (raw) =>
+    String(raw || '')
+      .split('+')
+      .map((p) => {
+        const s = p.trim();
+        return s === 'Control' ? 'Ctrl' : s;
+      })
+      .filter(Boolean)
+      .join(' + ');
+
+  const applyHotkeySettingsObj = (hk) => {
+    if (!hk || typeof hk !== 'object') return;
+    paletteHotkeys = {
+      screenOcr: typeof hk.screenOcr === 'string' ? formatHotkeyLabel(hk.screenOcr) : 'Alt + Shift + T',
+      screenPin: typeof hk.screenPin === 'string' ? formatHotkeyLabel(hk.screenPin) : 'Alt + Shift + P',
+      colorPicker: typeof hk.colorPicker === 'string' ? formatHotkeyLabel(hk.colorPicker) : 'Alt + Shift + C',
+    };
+  };
+
+  invoke?.('get_app_settings')
+    ?.then((cfg) => {
+      if (cfg?.hotkeys) {
+        applyHotkeySettingsObj(cfg.hotkeys);
+        renderList();
+      }
+    })
+    ?.catch?.(() => {});
+
+  window.__TAURI__?.event
+    ?.listen?.('slate://hotkeys-changed', (ev) => {
+      if (ev?.payload) {
+        applyHotkeySettingsObj(ev.payload);
+        renderList();
+      }
+    })
+    ?.catch?.(() => {});
 
   const setStatus = (text, clearAfterMs = 0) => {
     if (statusTimer !== null) {
@@ -981,7 +1023,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         category: 'slate',
         icon: 'ocr',
         title: t('palette.actionScreenOcr'),
-        subtitle: '',
+        subtitle: paletteHotkeys.screenOcr,
         keywords: 'ocr extract scan text screen photo video \u0442\u0435\u043a\u0441\u0442 \u0441\u043a\u0440\u0438\u043d \u0444\u043e\u0442\u043e \u0432\u0438\u0434\u0435\u043e \u0440\u043e\u0437\u043f\u0456\u0437\u043d\u0430\u0442\u0438 \u0440\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0442\u044c',
         kind: 'screen-ocr',
       },
@@ -990,7 +1032,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         category: 'slate',
         icon: 'pin',
         title: t('palette.actionScreenPin'),
-        subtitle: 'Alt + Shift + P',
+        subtitle: paletteHotkeys.screenPin,
         keywords: 'pin screen pin freeze region float crop \u0437\u0430\u043a\u0440\u0435\u043f\u0438\u0442\u044c \u043f\u0438\u043d \u044d\u043a\u0440\u0430\u043d \u0444\u0440\u0430\u0433\u043c\u0435\u043d\u0442 \u0437\u0430\u043a\u0440\u0456\u043f\u0438\u0442\u0438 \u0435\u043a\u0440\u0430\u043d',
         kind: 'screen-pin',
       },
@@ -999,7 +1041,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         category: 'slate',
         icon: 'eyedropper',
         title: t('palette.actionColorPicker'),
-        subtitle: 'Alt + Shift + C',
+        subtitle: paletteHotkeys.colorPicker,
         keywords: 'color picker eyedropper hex rgb hsl pip \u0446\u0432\u0435\u0442 \u043f\u0438\u043f\u0435\u0442\u043a\u0430 \u043a\u043e\u043b\u0456\u0440 \u043f\u0456\u043f\u0435\u0442\u043a\u0430',
         kind: 'color-picker',
       },

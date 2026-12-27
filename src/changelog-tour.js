@@ -1,7 +1,16 @@
 import { t, onLanguageChange } from './i18n.js';
+import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
+  {
+    version: '2.2.0',
+    slides: [
+      { id: 'v220-design', keyPrefix: 'changelog.v220_s1' },
+      { id: 'v220-studio', keyPrefix: 'changelog.v220_s2' },
+      { id: 'v220-screen', keyPrefix: 'changelog.v220_s3' },
+    ],
+  },
   {
     version: '2.1.0',
     slides: [
@@ -130,7 +139,49 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v210-island') {
+  if (cardId === 'v220-design') {
+    const dock = el('div', 'tour-mini-dock');
+    dock.append(
+      el('span', 'tour-mini-pill is-active', 'Slate Noir'),
+      el('span', 'tour-mini-pill', 'Material You'),
+      el('span', 'tour-mini-pill', 'Native Fluent'),
+      el('span', 'tour-mini-pill', 'Soft Paper'),
+    );
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'SVG UI'),
+      el('span', 'tour-mini-chip', 'Pomodoro'),
+    );
+    box.append(dock, chips);
+  } else if (cardId === 'v220-studio') {
+    const icons = el('div', 'tour-mini-chips');
+    ['drop-studio', 'image-converter', 'pdf-tools'].forEach((type) => {
+      const wrap = el('span', 'tour-card-icon');
+      wrap.appendChild(createWidgetIconSvg(type, 16));
+      icons.appendChild(wrap);
+    });
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Slate Drop'),
+      el('span', 'tour-mini-chip', 'QR'),
+      el('span', 'tour-mini-chip', 'WEBP / JPG / PNG'),
+      el('span', 'tour-mini-chip', 'PDF'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v220-screen') {
+    const cap = el('div', 'tour-mini-island');
+    const eq = el('div', 'tour-eq');
+    eq.append(el('span'), el('span'), el('span'));
+    cap.append(eq, el('span', '', 'OCR · Pin · Keep Awake'));
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Alt + Shift + T'),
+      el('span', 'tour-mini-chip', 'Alt + Shift + P'),
+      el('span', 'tour-mini-chip', 'Alt + Shift + C'),
+    );
+    box.append(cap, chips);
+  } else if (cardId === 'v210-island') {
     const cap = el('div', 'tour-mini-island');
     const eq = el('div', 'tour-eq');
     eq.append(el('span'), el('span'), el('span'));
@@ -380,8 +431,9 @@ export function openChangelogTour({ version = '', isReplay = false, showHistory 
   const headingEl = el('div', 'slate-tour-changelog-heading');
   const subEl = el('div', 'slate-tour-changelog-sub');
 
-  const closeBtn = el('button', 'slate-tour-close-x', '×');
+  const closeBtn = el('button', 'slate-tour-close-x');
   closeBtn.type = 'button';
+  closeBtn.appendChild(createChromeIconSvg('close', 14));
   head.append(headLeft, headingEl, subEl, closeBtn);
 
   const verStrip = el('div', 'slate-tour-ver-strip');

@@ -37,6 +37,12 @@ const LAZY_REGISTRY = {
     renderExport: 'renderLinksBody',
     cleanupExport: 'cleanupLinksWidget',
   },
+  today: {
+    modulePath: './today.js',
+    cssPath: 'today.css',
+    renderExport: 'renderTodayBody',
+    cleanupExport: 'cleanupTodayWidget',
+  },
 };
 
 const cssPromises = new Map();

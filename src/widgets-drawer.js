@@ -21,6 +21,7 @@ export const WIDGET_MODULE_GROUPS = [
     id: 'planning',
     labelKey: 'drawer.groupPlanning',
     items: [
+      { type: 'today', labelKey: 'drawer.widgetToday' },
       { type: 'schedule', labelKey: 'drawer.widgetSchedule' },
       { type: 'habits', labelKey: 'drawer.widgetHabits' },
       { type: 'deadlines', labelKey: 'drawer.widgetDeadlines' },

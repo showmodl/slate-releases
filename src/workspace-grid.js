@@ -57,6 +57,7 @@ const WIDGET_TITLE_KEYS = {
   'drop-studio': 'drawer.widgetDropStudio',
   'image-converter': 'drawer.widgetImageConverter',
   'pdf-tools': 'drawer.widgetPdfTools',
+  today: 'drawer.widgetToday',
   schedule: 'drawer.widgetSchedule',
   habits: 'drawer.widgetHabits',
   links: 'drawer.widgetLinks'
@@ -105,6 +106,7 @@ const WIDGET_META = {
   'drop-studio': { titleKey: 'drawer.widgetDropStudio', icon: '📡', width: 430, height: 520, minW: 340, minH: 340, colSpan: 5, rowSpan: 6 },
   'image-converter': { titleKey: 'drawer.widgetImageConverter', icon: '', width: 440, height: 530, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 },
   'pdf-tools': { titleKey: 'drawer.widgetPdfTools', icon: '', width: 440, height: 540, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 },
+  today: { titleKey: 'drawer.widgetToday', icon: '', width: 420, height: 540, minW: 320, minH: 340, colSpan: 5, rowSpan: 6 },
   schedule: { titleKey: 'drawer.widgetSchedule', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
   habits: { titleKey: 'drawer.widgetHabits', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
   links: { titleKey: 'drawer.widgetLinks', icon: '', width: 430, height: 510, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 }
@@ -1898,6 +1900,16 @@ function renderChecklistBody(bodyEl, widget, state) {
       if (it) refreshBadges(li, it);
     });
   });
+  state.checklistSyncMap?.set(widget.id, () => {
+    list.querySelectorAll('.todo-item').forEach((li) => {
+      const it = widget.data.items.find((x) => x.id === li.dataset.itemId);
+      if (!it) return;
+      li.classList.toggle('done', Boolean(it.done));
+      const cb = li.querySelector('input[type="checkbox"]');
+      if (cb) cb.checked = Boolean(it.done);
+    });
+    syncProgress();
+  });
   bodyEl.append(form, progressRow, list, emptyEl);
 }
 
@@ -2971,8 +2983,12 @@ function createWidgetCard(widget, state) {
   bodyEl.className = 'widget-body';
 
   const extraHelpers = {
+    spaceId: state.spaceId,
     save: () => saveWidgets(state.spaceId, state.widgets),
     generateId,
+    openModule: (type) => focusOrOpenSpaceWidget(state.spaceId, type),
+    toggleChecklistTask: (targetSpaceId, targetWidgetId, itemId) =>
+      toggleChecklistItemAcrossSpaces(targetSpaceId, targetWidgetId, itemId),
     invoke: (cmd, args = {}) => {
       const fn = window.__TAURI__?.core?.invoke;
       return typeof fn === 'function' ? Promise.resolve(fn(cmd, args)) : Promise.resolve(null);
@@ -3445,6 +3461,50 @@ export function addWidgetToSpace(spaceId, type) {
   return addWidget(spaceId, type);
 }
 
+export function focusOrOpenSpaceWidget(spaceId, type) {
+  const state = spaces.get(spaceId);
+  if (!state) return null;
+  const existing = state.widgets.find((w) => w.type === type);
+  if (existing) {
+    activateSpaceWindow(spaceId, existing.id);
+    return existing;
+  }
+  return addWidget(spaceId, type);
+}
+
+export function toggleChecklistItemAcrossSpaces(targetSpaceId, targetWidgetId, itemId) {
+  const state = spaces.get(targetSpaceId);
+  if (state) {
+    const w = state.widgets.find((item) => item.id === targetWidgetId && item.type === 'checklist');
+    if (w && Array.isArray(w.data?.items)) {
+      const task = w.data.items.find((it) => it.id === itemId);
+      if (!task) return false;
+      task.done = !task.done;
+      task.updatedAt = Date.now();
+      saveWidgets(targetSpaceId, state.widgets);
+      state.checklistSyncMap?.get(targetWidgetId)?.();
+      return true;
+    }
+  }
+  // Fallback when target space is not mounted in memory.
+  const key = STORAGE_PREFIX + targetSpaceId;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return false;
+    const widgets = JSON.parse(raw);
+    if (!Array.isArray(widgets)) return false;
+    const w = widgets.find((item) => item && item.id === targetWidgetId && item.type === 'checklist');
+    const task = w?.data?.items?.find((it) => it && it.id === itemId);
+    if (!task) return false;
+    task.done = !task.done;
+    task.updatedAt = Date.now();
+    localStorage.setItem(key, JSON.stringify(widgets));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getSpaceWindowsSnapshot(spaceId) {
   const state = spaces.get(spaceId);
   if (!state) return [];
@@ -3526,6 +3586,7 @@ export function closeSpaceWindow(spaceId, widgetId) {
   state.occludedMap?.delete(widgetId);
   state.maxBtnSyncMap?.delete(widgetId);
   state.langSyncMap?.delete(widgetId);
+  state.checklistSyncMap?.delete(widgetId);
   cardEl?.remove();
 
   if (state.focusedId === widgetId) {
@@ -4359,6 +4420,7 @@ export function initWorkspaceGrid(spaceId) {
     occludedMap: new Map(),
     maxBtnSyncMap: new Map(),
     langSyncMap: new Map(),
+    checklistSyncMap: new Map(),
     resizeObserver: null
   };
   state.focusedId = pickTopVisibleWidgetId(state);

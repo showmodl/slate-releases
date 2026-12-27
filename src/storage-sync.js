@@ -137,6 +137,17 @@ function scheduleSave() {
   }, DEBOUNCE_MS);
 }
 
+function emitModuleDataChanged(key) {
+  let mod = null;
+  if (key === 'slate_schedule_v1') mod = 'schedule';
+  else if (key === 'slate_habits_v1') mod = 'habits';
+  else if (key === 'slate_links_v1') mod = 'links';
+  else if (key === 'slate_disabled_modules') mod = 'modules';
+  else if (key.startsWith('slate_workspace_')) mod = 'workspace';
+  if (!mod) return;
+  window.dispatchEvent(new CustomEvent('slate:module-data-changed', { detail: { module: mod, key } }));
+}
+
 function installStorageHooks() {
   if (installed) return;
   installed = true;
@@ -148,6 +159,7 @@ function installStorageHooks() {
   Storage.prototype.setItem = function setItemPatched(key, value) {
     origSetItem.call(this, key, value);
     if (this === window.localStorage && !suppressSync && isSyncedSlateKey(String(key))) {
+      emitModuleDataChanged(String(key));
       scheduleSave();
     }
   };
@@ -155,6 +167,7 @@ function installStorageHooks() {
   Storage.prototype.removeItem = function removeItemPatched(key) {
     origRemoveItem.call(this, key);
     if (this === window.localStorage && !suppressSync && isSyncedSlateKey(String(key))) {
+      emitModuleDataChanged(String(key));
       scheduleSave();
     }
   };

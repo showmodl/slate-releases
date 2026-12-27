@@ -3594,3 +3594,104 @@
 :root[data-surface="soft-paper"] .slate-diag-status.is-ok { color: #2f5440; }
 :root[data-surface="soft-paper"] .slate-diag-status.is-off { color: var(--paper-muted); }
 :root[data-surface="soft-paper"] .slate-diag-status.is-err { color: #8c2b32; }
+
+/* --- 17. Unified Today Summary Window (all 4 shells) --------------------- */
+:root[data-surface="slate-noir"] .tdy-slot:not(.is-now) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface="material-you"] .tdy-root {
+  --tdy-accent: var(--my-primary, #9ec5ff);
+  --tdy-hairline: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface="material-you"] .tdy-slot:not(.is-now) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .tdy-stepper {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .tdy-dl-badge.is-today {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="native-fluent"] .tdy-slot:not(.is-now) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] .tdy-root {
+  --tdy-accent: var(--paper-accent, #4e6e5d);
+  --tdy-hairline: rgba(38, 35, 31, 0.1);
+  --tdy-overdue: #9e2d38;
+}
+
+:root[data-surface="soft-paper"] .tdy-root [data-color="indigo"] { --tdy-color: #4f46e5; }
+:root[data-surface="soft-paper"] .tdy-root [data-color="teal"] { --tdy-color: #0d9488; }
+:root[data-surface="soft-paper"] .tdy-root [data-color="amber"] { --tdy-color: #b45309; }
+:root[data-surface="soft-paper"] .tdy-root [data-color="rose"] { --tdy-color: #be123c; }
+:root[data-surface="soft-paper"] .tdy-root [data-color="violet"] { --tdy-color: #7e22ce; }
+:root[data-surface="soft-paper"] .tdy-root [data-color="slate"] { --tdy-color: #64748b; }
+
+:root[data-surface="soft-paper"] :is(.tdy-date, .tdy-slot-title, .tdy-row-title, .tdy-step-btn, .tdy-step-val, .tdy-empty-title, .tdy-quick-pill) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.tdy-summary, .tdy-sec-title, .tdy-sec-meta, .tdy-open-link, .tdy-slot-time, .tdy-slot-wait, .tdy-row-meta:not(.is-clean):not(.is-overdue), .tdy-muted-line, .tdy-more-line, .tdy-empty-sub) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .tdy-slot:not(.is-now) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .tdy-slot.is-now {
+  background: color-mix(in srgb, var(--tdy-color) 12%, var(--paper-card));
+  border-color: color-mix(in srgb, var(--tdy-color) 32%, transparent);
+}
+
+:root[data-surface="soft-paper"] .tdy-prog-track {
+  background: rgba(38, 35, 31, 0.12);
+}
+
+:root[data-surface="soft-paper"] .tdy-check:not(.is-done) {
+  border-color: rgba(38, 35, 31, 0.3);
+}
+
+:root[data-surface="soft-paper"] .tdy-stepper {
+  background: rgba(38, 35, 31, 0.06);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] :is(.tdy-step-btn:hover:not(:disabled), .tdy-quick-pill:hover) {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .tdy-quick-pill {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .tdy-dl-badge {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .tdy-dl-badge.is-today {
+  background: rgba(78, 110, 93, 0.16);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .tdy-dl-badge.is-overdue {
+  background: rgba(185, 56, 68, 0.14);
+  color: #9e2d38;
+}

@@ -9,7 +9,7 @@ const LAZY_REGISTRY = {
   },
   'image-converter': {
     modulePath: './image-converter.js',
-    cssPath: 'media-tools.css',
+    cssPath: 'image-converter.css',
     renderExport: 'renderImageConverterBody',
     cleanupExport: 'cleanupImageConverterWidget',
   },

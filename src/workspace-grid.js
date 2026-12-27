@@ -104,7 +104,7 @@ const WIDGET_META = {
   monitor: { titleKey: 'drawer.widgetMonitor', icon: '📊', width: 350, height: 290, minW: DEFAULT_MIN_W, minH: DEFAULT_MIN_H, colSpan: 4, rowSpan: 3 },
   deadlines: { titleKey: 'drawer.widgetDeadlines', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 },
   'drop-studio': { titleKey: 'drawer.widgetDropStudio', icon: '📡', width: 430, height: 520, minW: 340, minH: 340, colSpan: 5, rowSpan: 6 },
-  'image-converter': { titleKey: 'drawer.widgetImageConverter', icon: '', width: 440, height: 530, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 },
+  'image-converter': { titleKey: 'drawer.widgetImageConverter', icon: '', width: 700, height: 490, minW: 360, minH: 360, colSpan: 8, rowSpan: 6 },
   'pdf-tools': { titleKey: 'drawer.widgetPdfTools', icon: '', width: 440, height: 540, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 },
   today: { titleKey: 'drawer.widgetToday', icon: '', width: 420, height: 540, minW: 320, minH: 340, colSpan: 5, rowSpan: 6 },
   schedule: { titleKey: 'drawer.widgetSchedule', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },

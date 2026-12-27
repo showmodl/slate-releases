@@ -22,6 +22,7 @@ export const WIDGET_MODULE_GROUPS = [
     labelKey: 'drawer.groupPlanning',
     items: [
       { type: 'schedule', labelKey: 'drawer.widgetSchedule' },
+      { type: 'habits', labelKey: 'drawer.widgetHabits' },
       { type: 'deadlines', labelKey: 'drawer.widgetDeadlines' },
       { type: 'checklist', labelKey: 'drawer.widgetChecklist' },
       { type: 'pomodoro', labelKey: 'drawer.widgetPomodoro' },
@@ -32,6 +33,7 @@ export const WIDGET_MODULE_GROUPS = [
     labelKey: 'drawer.groupWorkspace',
     items: [
       { type: 'note', labelKey: 'drawer.widgetNote' },
+      { type: 'links', labelKey: 'drawer.widgetLinks' },
       { type: 'webclip', labelKey: 'drawer.widgetWebclip' },
       { type: 'shelf', labelKey: 'drawer.widgetShelf' },
     ],

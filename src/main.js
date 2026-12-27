@@ -9,6 +9,8 @@ import {
   enableAllModules,
 } from './widgets-drawer.js';
 import { SCHEDULE_STORAGE_KEY } from './schedule.js';
+import { HABITS_STORAGE_KEY } from './habits.js';
+import { LINKS_STORAGE_KEY } from './links.js';
 import { createChromeIconSvg, createWidgetIconSvg } from './ui-icons.js';
 import {
   formatDeadlineCountdown,
@@ -4218,6 +4220,8 @@ document.addEventListener('DOMContentLoaded', () => {
     key === HIDE_AFTER_LAYOUT_KEY ||
     key === DISABLED_MODULES_KEY ||
     key === SCHEDULE_STORAGE_KEY ||
+    key === HABITS_STORAGE_KEY ||
+    key === LINKS_STORAGE_KEY ||
     key.startsWith('slate_workspace_') ||
     key.startsWith('slate_routine_');
 

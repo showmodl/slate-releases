@@ -2865,3 +2865,171 @@
 :root[data-surface="soft-paper"] .sch-form-error {
   color: #991b1b;
 }
+
+/* --- 13. Habit Tracker & Link Library (all 4 shells) --------------------- */
+:root[data-surface="slate-noir"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] :is(.hab-input, .lnk-input, .lnk-search-input) {
+  background: #0a0a0e;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-surface="material-you"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .lnk-cat-chip {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .lnk-cat-chip.is-active {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] :is(.hab-input, .lnk-input, .lnk-search-input) {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] :is(.hab-add-btn, .lnk-add-btn, .hab-mini-btn.is-primary, .hab-mini-btn.is-active, .lnk-mini-btn.is-primary) {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .hab-progress-fill {
+  background: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] .hab-streak.is-hot {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .lnk-badge {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="native-fluent"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .lnk-cat-chip {
+  border-radius: 999px;
+}
+
+:root[data-surface="native-fluent"] :is(.hab-input, .lnk-input, .lnk-search-input) {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="soft-paper"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .lnk-cat-chip.is-active {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.hab-input, .lnk-input, .lnk-search-input) {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  color-scheme: light;
+}
+
+:root[data-surface="soft-paper"] .lnk-select option {
+  background: var(--paper-card);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.hab-card-title, .hab-progress-val, .hab-matrix-name, .hab-matrix-pct, .hab-mini-btn, .hab-icon-btn, .lnk-title-btn, .lnk-mini-btn, .lnk-icon-btn, .lnk-check-row) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.hab-card-note, .hab-progress-label, .hab-field-lbl, .hab-form-title, .hab-matrix-head, .hab-matrix-streak, .hab-empty, .hab-rest-toggle, .lnk-host, .lnk-note, .lnk-form-title, .lnk-empty, .lnk-cat-count, .lnk-search-clear) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.hab-add-btn, .lnk-add-btn, .hab-mini-btn.is-primary, .hab-mini-btn.is-active, .lnk-mini-btn.is-primary) {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .hab-progress-track {
+  background: rgba(38, 35, 31, 0.12);
+}
+
+:root[data-surface="soft-paper"] .hab-progress-fill {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .hab-check-btn:not(.is-done),
+:root[data-surface="soft-paper"] .hab-cell:not(.is-done) {
+  border-color: rgba(38, 35, 31, 0.28);
+}
+
+:root[data-surface="soft-paper"] .hab-streak {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .hab-streak.is-hot {
+  background: rgba(78, 110, 93, 0.16);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .hab-color-dot.is-active {
+  border-color: var(--paper-ink);
+  box-shadow: 0 0 0 2px rgba(38, 35, 31, 0.18);
+}
+
+:root[data-surface="soft-paper"] .hab-card[data-color="indigo"], :root[data-surface="soft-paper"] .hab-cell[data-color="indigo"] { --hab-color: #4f46e5; }
+:root[data-surface="soft-paper"] .hab-card[data-color="teal"], :root[data-surface="soft-paper"] .hab-cell[data-color="teal"] { --hab-color: #0d9488; }
+:root[data-surface="soft-paper"] .hab-card[data-color="amber"], :root[data-surface="soft-paper"] .hab-cell[data-color="amber"] { --hab-color: #b45309; }
+:root[data-surface="soft-paper"] .hab-card[data-color="rose"], :root[data-surface="soft-paper"] .hab-cell[data-color="rose"] { --hab-color: #be123c; }
+:root[data-surface="soft-paper"] .hab-card[data-color="violet"], :root[data-surface="soft-paper"] .hab-cell[data-color="violet"] { --hab-color: #7e22ce; }
+:root[data-surface="soft-paper"] .hab-card[data-color="slate"], :root[data-surface="soft-paper"] .hab-cell[data-color="slate"] { --hab-color: #64748b; }
+
+:root[data-surface="soft-paper"] .lnk-badge {
+  background: rgba(78, 110, 93, 0.14);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .lnk-tag {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .lnk-pin-btn.is-pinned {
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] :is(.hab-mini-btn, .hab-icon-btn, .lnk-mini-btn, .lnk-icon-btn, .lnk-search-clear, .lnk-cat-add):hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] :is(.hab-icon-btn.is-danger, .lnk-icon-btn.is-danger):hover {
+  background: rgba(185, 28, 28, 0.14);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] :is(.hab-form-error, .lnk-form-error) {
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .lnk-icon-btn.is-copied {
+  color: #2f5440;
+}

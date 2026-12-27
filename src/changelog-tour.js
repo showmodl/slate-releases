@@ -4,6 +4,14 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.6.0',
+    slides: [
+      { id: 'v260-studio', keyPrefix: 'changelog.v260_s1' },
+      { id: 'v260-canvas', keyPrefix: 'changelog.v260_s2' },
+      { id: 'v260-smart', keyPrefix: 'changelog.v260_s3' },
+    ],
+  },
+  {
     version: '2.5.1',
     slides: [
       { id: 'v251-settings', keyPrefix: 'changelog.v251_s1' },
@@ -172,7 +180,37 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v251-settings') {
+  if (cardId === 'v260-studio') {
+    const icons = el('div', 'tour-mini-chips');
+    const wrap = el('span', 'tour-card-icon');
+    wrap.appendChild(createChromeIconSvg('image', 16));
+    icons.appendChild(wrap);
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'PNG · JPEG · WebP'),
+      el('span', 'tour-mini-chip', 'Multi-ICO'),
+      el('span', 'tour-mini-chip', 'SVG · TIFF · QOI'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v260-canvas') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Blur Canvas'),
+      el('span', 'tour-mini-chip', '9-Point Crop'),
+      el('span', 'tour-mini-chip', 'Padding & Radius'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v260-smart') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Size Limit'),
+      el('span', 'tour-mini-chip', 'Ctrl + V'),
+      el('span', 'tour-mini-chip', 'Copy Result'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v251-settings') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       makeMiniIcon('layers'),

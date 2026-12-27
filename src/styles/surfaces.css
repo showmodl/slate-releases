@@ -4045,7 +4045,8 @@
 /* --- 21. Image Converter 2.0 across 4 shells ----------------------------- */
 :root[data-surface="slate-noir"] .ic-controls-col,
 :root[data-surface="slate-noir"] .ic-empty-stage {
-  background: #121218;
+  --ic-panel-bg: #121218;
+  background: var(--ic-panel-bg);
   border-color: rgba(255, 255, 255, 0.08);
 }
 
@@ -4056,9 +4057,18 @@
 
 :root[data-surface="material-you"] .ic-controls-col,
 :root[data-surface="material-you"] .ic-empty-stage {
-  background: var(--my-surface-high, #252b37);
+  --ic-panel-bg: var(--my-surface-high, #252b37);
+  background: var(--ic-panel-bg);
   border-color: transparent;
   border-radius: 16px;
+}
+
+:root[data-surface="material-you"] .ic-controls-head {
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface="material-you"] .ic-controls-foot {
+  border-top-color: rgba(255, 255, 255, 0.07);
 }
 
 :root[data-surface="material-you"] .ic-preview-wrap {
@@ -4081,7 +4091,8 @@
 
 :root[data-surface="native-fluent"] .ic-controls-col,
 :root[data-surface="native-fluent"] .ic-empty-stage {
-  background: #323236;
+  --ic-panel-bg: #323236;
+  background: var(--ic-panel-bg);
   border-color: rgba(255, 255, 255, 0.09);
   border-radius: 8px;
 }
@@ -4098,9 +4109,18 @@
 
 :root[data-surface="soft-paper"] .ic-controls-col,
 :root[data-surface="soft-paper"] .ic-empty-stage {
-  background: var(--paper-elev);
+  --ic-panel-bg: var(--paper-elev);
+  background: var(--ic-panel-bg);
   border-color: var(--paper-border);
   color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .ic-controls-head {
+  border-bottom-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .ic-controls-foot {
+  border-top-color: var(--paper-border);
 }
 
 :root[data-surface="soft-paper"] .ic-empty-stage:hover,
@@ -4209,5 +4229,62 @@
 :root[data-surface="soft-paper"] :is(.ic-label, .ic-hint, .ic-dim-sub, .ic-empty-formats) {
   color: var(--paper-muted);
   opacity: 1;
+}
+
+:root[data-surface="soft-paper"] .ic-edge-btn {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .ic-edge-dot {
+  border-color: rgba(38, 35, 31, 0.3);
+}
+
+:root[data-surface="soft-paper"] .ic-spoiler {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .ic-spoiler-badge {
+  background: rgba(78, 110, 93, 0.16);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .ic-limit-warn {
+  color: #8a5314;
+}
+
+:root[data-surface="soft-paper"] .ic-empty-hint {
+  color: var(--paper-muted);
+  opacity: 1;
+}
+
+:root[data-surface="soft-paper"] .ic-more-toggle {
+  color: var(--paper-muted);
+  opacity: 1;
+}
+
+:root[data-surface="soft-paper"] .ic-more-toggle:hover,
+:root[data-surface="soft-paper"] .ic-more-toggle.is-open {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="material-you"] .ic-edge-btn,
+:root[data-surface="material-you"] .ic-spoiler-badge {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .ic-spoiler {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+  border-radius: 12px;
+}
+
+:root[data-surface="native-fluent"] .ic-spoiler,
+:root[data-surface="native-fluent"] .ic-edge-btn {
+  border-radius: 6px;
 }
 

@@ -19,6 +19,12 @@ const SIZE_PRESETS = [
   { id: 'icon', labelKey: 'imgConverter.presetIcon', w: 256, h: 256 },
 ];
 const BG_SWATCHES = ['#ffffff', '#111111', '#888888', '#f2ede4'];
+const LIMIT_PRESETS = [
+  { kb: 250, label: '250 KB' },
+  { kb: 500, label: '500 KB' },
+  { kb: 1024, label: '1 MB' },
+  { kb: 8192, label: '8 MB' },
+];
 const ANCHORS = [
   'top-left', 'top-center', 'top-right',
   'center-left', 'center', 'center-right',
@@ -104,6 +110,12 @@ function makeIcon(name, size = 14) {
   } else if (name === 'reset') {
     path('M3 12a9 9 0 1 0 3-6.7L3 8');
     path('M3 3v5h5');
+  } else if (name === 'chevron-down') {
+    path('M6 9l6 6 6-6');
+  } else if (name === 'pipette') {
+    path('m18 2 4 4');
+    path('m17 7 3-3');
+    path('M19 9 8.7 19.3a2.4 2.4 0 0 1-3.4 0l-.6-.6a2.4 2.4 0 0 1 0-3.4L15 5');
   }
   return svg;
 }
@@ -143,9 +155,18 @@ export function normalizeImageConverterData(rawData) {
   const anchor = ANCHORS.includes(rawData?.anchor) ? rawData.anchor : 'center';
   const rotateRaw = Number(rawData?.rotate) || 0;
   const rotate = [0, 90, 180, 270].includes(rotateRaw) ? rotateRaw : 0;
+  const bgModeRaw = rawData?.bgMode;
+  const bgMode = bgModeRaw === 'color' || bgModeRaw === 'blur' ? bgModeRaw : 'transparent';
+  const sizeLimitMode = rawData?.sizeLimitMode === 'limit' ? 'limit' : 'quality';
+  const rawKb = Math.round(Number(rawData?.targetMaxKb));
+  const targetMaxKb = Number.isFinite(rawKb) && rawKb > 0 ? Math.min(50000, rawKb) : null;
+  const padRaw = Math.round(Number(rawData?.paddingPx) || 0);
+  const radRaw = Math.round(Number(rawData?.cornerRadiusPx) || 0);
   return {
     targetFormat: fmt,
     quality: clampQuality(rawData?.quality ?? 88),
+    sizeLimitMode,
+    targetMaxKb,
     icoMode: rawData?.icoMode === '256' ? '256' : 'auto',
     outputMode: rawData?.outputMode === 'folder' ? 'folder' : 'alongside',
     outputDir: typeof rawData?.outputDir === 'string' ? rawData.outputDir : '',
@@ -156,8 +177,10 @@ export function normalizeImageConverterData(rawData) {
     lockAspect: typeof rawData?.lockAspect === 'boolean' ? rawData.lockAspect : true,
     scalePercent: Number(rawData?.scalePercent) > 0 ? Number(rawData.scalePercent) : null,
     noUpscale: typeof rawData?.noUpscale === 'boolean' ? rawData.noUpscale : true,
-    bgMode: rawData?.bgMode === 'color' ? 'color' : 'transparent',
+    bgMode,
     bgColor: normalizeHex(rawData?.bgColor),
+    paddingPx: Math.max(0, Math.min(120, padRaw)),
+    cornerRadiusPx: Math.max(0, Math.min(120, radRaw)),
     anchor,
     filter: rawData?.filter === 'nearest' ? 'nearest' : 'lanczos3',
     rotate,
@@ -216,6 +239,12 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     anchor: data.anchor,
     filter: data.filter,
     icoSizes: data.targetFormat === 'ico' ? (data.icoMode === '256' ? [256] : [16, 32, 48, 64, 256]) : null,
+    paddingPx: Math.max(0, Math.min(120, Math.round(Number(data.paddingPx) || 0))),
+    cornerRadiusPx: Math.max(0, Math.min(120, Math.round(Number(data.cornerRadiusPx) || 0))),
+    targetMaxKb:
+      data.targetFormat === 'jpeg' && data.sizeLimitMode === 'limit' && Number(data.targetMaxKb) > 0
+        ? Math.round(Number(data.targetMaxKb))
+        : null,
   });
 
   const save = () => helpers?.save?.();
@@ -228,12 +257,19 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   const emptyIcon = el('div', 'ic-empty-icon');
   emptyIcon.appendChild(createChromeIconSvg('upload', 20));
   const emptyTitle = el('div', 'ic-empty-title');
+  const emptyHint = el('div', 'ic-empty-hint');
+  const emptyActions = el('div', 'ic-empty-actions');
   const emptyPickBtn = el('button', 'ic-btn-primary');
   emptyPickBtn.type = 'button';
   emptyPickBtn.style.flex = '0 0 auto';
   emptyPickBtn.style.padding = '0 20px';
+  const emptyPasteBtn = el('button', 'ic-btn-secondary ic-btn-copy');
+  emptyPasteBtn.type = 'button';
+  emptyPasteBtn.append(createChromeIconSvg('copy', 13), el('span', '', ''));
+  const emptyPasteLabel = emptyPasteBtn.querySelector('span');
+  emptyActions.append(emptyPickBtn, emptyPasteBtn);
   const emptyFormats = el('div', 'ic-empty-formats');
-  emptyStage.append(emptyIcon, emptyTitle, emptyPickBtn, emptyFormats);
+  emptyStage.append(emptyIcon, emptyTitle, emptyHint, emptyActions, emptyFormats);
 
   // Workspace (2 columns)
   const workspace = el('div', 'ic-workspace');
@@ -293,7 +329,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
 
   stageCol.append(previewWrap, metaBar, thumbStrip);
 
-  // Right: controls column
+  // Right: 3 non-overlapping flex layers (head / scroll / foot)
   const controlsCol = el('div', 'ic-controls-col');
 
   const tabsWrap = el('div', 'slate-pill-switch ic-tabs');
@@ -317,8 +353,21 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   const formatPane = el('div', 'ic-pane');
 
   const fmtField = el('div', 'ic-field');
+  const fmtHead = el('div', 'ic-field-head');
   const fmtLabel = el('span', 'ic-label');
-  const primaryRow = el('div', 'ic-chip-row');
+  const moreBtn = el('button', 'ic-more-toggle');
+  moreBtn.type = 'button';
+  const moreBtnLabel = el('span', 'ic-more-label');
+  const moreBtnChev = el('span', 'ic-more-chev');
+  moreBtnChev.appendChild(makeIcon('chevron-down', 12));
+  moreBtn.append(moreBtnLabel, moreBtnChev);
+  moreBtn.addEventListener('click', () => {
+    moreFormatsOpen = !moreFormatsOpen;
+    syncControls();
+  });
+  fmtHead.append(fmtLabel, moreBtn);
+
+  const primaryRow = el('div', 'ic-format-grid-4');
   const fmtBtns = {};
   PRIMARY_FORMATS.forEach((fmt) => {
     const b = el('button', 'ic-chip', fmt.toUpperCase());
@@ -327,15 +376,8 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     fmtBtns[fmt] = b;
     primaryRow.appendChild(b);
   });
-  const moreBtn = el('button', 'ic-chip is-ghost');
-  moreBtn.type = 'button';
-  moreBtn.addEventListener('click', () => {
-    moreFormatsOpen = !moreFormatsOpen;
-    syncControls();
-  });
-  primaryRow.appendChild(moreBtn);
 
-  const secondaryRow = el('div', 'ic-chip-row');
+  const secondaryRow = el('div', 'ic-format-grid-5');
   SECONDARY_FORMATS.forEach((fmt) => {
     const b = el('button', 'ic-chip is-sm', fmt.toUpperCase());
     b.type = 'button';
@@ -343,10 +385,31 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     fmtBtns[fmt] = b;
     secondaryRow.appendChild(b);
   });
-  fmtField.append(fmtLabel, primaryRow, secondaryRow);
+  fmtField.append(fmtHead, primaryRow, secondaryRow);
 
-  // Quality slider (only for JPEG)
+  // Quality / Size Limit (only for JPEG)
   const qualField = el('div', 'ic-field');
+  const qualModeSwitch = el('div', 'slate-pill-switch ic-seg-full');
+  const qualModeBtn = el('button', 'slate-pill-btn');
+  qualModeBtn.type = 'button';
+  const limitModeBtn = el('button', 'slate-pill-btn');
+  limitModeBtn.type = 'button';
+  qualModeBtn.addEventListener('click', () => {
+    data.sizeLimitMode = 'quality';
+    save();
+    syncControls();
+    schedulePreview();
+  });
+  limitModeBtn.addEventListener('click', () => {
+    data.sizeLimitMode = 'limit';
+    if (!data.targetMaxKb || data.targetMaxKb <= 0) data.targetMaxKb = 500;
+    save();
+    syncControls();
+    schedulePreview();
+  });
+  qualModeSwitch.append(qualModeBtn, limitModeBtn);
+
+  const qualSliderBox = el('div', 'ic-field');
   const qualHead = el('div', 'ic-field-head');
   const qualLabel = el('span', 'ic-label');
   const qualVal = el('span', 'ic-value');
@@ -363,7 +426,43 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     schedulePreview();
   });
   qualRange.addEventListener('change', () => save());
-  qualField.append(qualHead, qualRange);
+  qualSliderBox.append(qualHead, qualRange);
+
+  const limitBox = el('div', 'ic-field');
+  const limitRow = el('div', 'ic-limit-row');
+  const limitBtns = {};
+  LIMIT_PRESETS.forEach(({ kb, label }) => {
+    const b = el('button', 'ic-chip is-sm', label);
+    b.type = 'button';
+    b.addEventListener('click', () => {
+      data.targetMaxKb = kb;
+      data.sizeLimitMode = 'limit';
+      save();
+      syncControls();
+      schedulePreview();
+    });
+    limitBtns[kb] = b;
+    limitRow.appendChild(b);
+  });
+  const limitInput = document.createElement('input');
+  limitInput.type = 'number';
+  limitInput.min = '5';
+  limitInput.max = '50000';
+  limitInput.className = 'ic-input ic-limit-input';
+  limitInput.addEventListener('input', () => {
+    const n = Math.round(Number(limitInput.value));
+    data.targetMaxKb = Number.isFinite(n) && n > 0 ? Math.min(50000, n) : null;
+    data.sizeLimitMode = 'limit';
+    save();
+    syncLimitChips();
+    schedulePreview();
+  });
+  limitRow.appendChild(limitInput);
+  const limitWarnEl = el('div', 'ic-limit-warn');
+  limitWarnEl.hidden = true;
+  limitBox.append(limitRow, limitWarnEl);
+
+  qualField.append(qualModeSwitch, qualSliderBox, limitBox);
 
   const webpHint = el('div', 'ic-hint');
 
@@ -589,7 +688,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   });
   noUpscaleLabel.append(noUpscaleCheck, noUpscaleText);
 
-  // Canvas fill (only for contain)
+  // Canvas fill (contain always, other modes only when paddingPx > 0; Blur only in contain)
   const fillField = el('div', 'ic-field');
   const fillLabel = el('span', 'ic-label');
   const fillSwitch = el('div', 'slate-pill-switch ic-seg-full');
@@ -597,6 +696,8 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   fillTransBtn.type = 'button';
   const fillColorBtn = el('button', 'slate-pill-btn');
   fillColorBtn.type = 'button';
+  const fillBlurBtn = el('button', 'slate-pill-btn');
+  fillBlurBtn.type = 'button';
   fillTransBtn.addEventListener('click', () => {
     data.bgMode = 'transparent';
     save();
@@ -609,7 +710,13 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     syncControls();
     schedulePreview();
   });
-  fillSwitch.append(fillTransBtn, fillColorBtn);
+  fillBlurBtn.addEventListener('click', () => {
+    data.bgMode = 'blur';
+    save();
+    syncControls();
+    schedulePreview();
+  });
+  fillSwitch.append(fillTransBtn, fillColorBtn, fillBlurBtn);
 
   const colorRow = el('div', 'ic-color-row');
   const colorInput = document.createElement('input');
@@ -637,6 +744,21 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     colorRow.appendChild(s);
     return { hex, btn: s };
   });
+  const edgeBtn = el('button', 'ic-edge-btn');
+  edgeBtn.type = 'button';
+  const edgeDot = el('span', 'ic-edge-dot');
+  const edgeText = el('span', '', '');
+  edgeBtn.append(edgeDot, makeIcon('pipette', 11), edgeText);
+  edgeBtn.addEventListener('click', () => {
+    const item = getActiveItem();
+    if (!item?.edgeColor) return;
+    data.bgColor = normalizeHex(item.edgeColor);
+    data.bgMode = 'color';
+    save();
+    syncControls();
+    schedulePreview();
+  });
+  colorRow.appendChild(edgeBtn);
   fillField.append(fillLabel, fillSwitch, colorRow);
 
   // 3x3 anchor grid (only for cover)
@@ -658,6 +780,61 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     anchorGrid.appendChild(cell);
   });
   anchorField.append(anchorLabel, anchorGrid);
+
+  // Collapsible Frame & Rounding spoiler (collapsed by default)
+  const frameSpoiler = document.createElement('details');
+  frameSpoiler.className = 'ic-spoiler';
+  const frameSummary = document.createElement('summary');
+  frameSummary.className = 'ic-spoiler-summary';
+  const frameTitle = el('span', '', '');
+  const frameRight = el('span', 'ic-spoiler-right');
+  const frameBadge = el('span', 'ic-spoiler-badge');
+  frameBadge.hidden = true;
+  const frameChev = el('span', 'ic-spoiler-chev');
+  frameChev.appendChild(makeIcon('chevron-down', 13));
+  frameRight.append(frameBadge, frameChev);
+  frameSummary.append(frameTitle, frameRight);
+
+  const frameBody = el('div', 'ic-spoiler-body');
+  const padHead = el('div', 'ic-field-head');
+  const padLabel = el('span', 'ic-label');
+  const padVal = el('span', 'ic-value');
+  padHead.append(padLabel, padVal);
+  const padRange = document.createElement('input');
+  padRange.type = 'range';
+  padRange.className = 'ic-range';
+  padRange.min = '0';
+  padRange.max = '120';
+  padRange.step = '1';
+  padRange.addEventListener('input', () => {
+    data.paddingPx = Math.max(0, Math.min(120, Math.round(Number(padRange.value) || 0)));
+    padVal.textContent = `${data.paddingPx} px`;
+    syncFrameBadge();
+    syncFillVisibility();
+    schedulePreview();
+  });
+  padRange.addEventListener('change', () => save());
+
+  const radHead = el('div', 'ic-field-head');
+  const radLabel = el('span', 'ic-label');
+  const radVal = el('span', 'ic-value');
+  radHead.append(radLabel, radVal);
+  const radRange = document.createElement('input');
+  radRange.type = 'range';
+  radRange.className = 'ic-range';
+  radRange.min = '0';
+  radRange.max = '120';
+  radRange.step = '1';
+  radRange.addEventListener('input', () => {
+    data.cornerRadiusPx = Math.max(0, Math.min(120, Math.round(Number(radRange.value) || 0)));
+    radVal.textContent = `${data.cornerRadiusPx} px`;
+    syncFrameBadge();
+    schedulePreview();
+  });
+  radRange.addEventListener('change', () => save());
+
+  frameBody.append(padHead, padRange, radHead, radRange);
+  frameSpoiler.append(frameSummary, frameBody);
 
   // Resampling switch (hidden in original mode)
   const filterField = el('div', 'ic-field');
@@ -690,10 +867,11 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     noUpscaleLabel,
     fillField,
     anchorField,
+    frameSpoiler,
     filterField,
   );
 
-  tabBody.append(formatPane, resizePane);
+  tabBody.append(tabsWrap, formatPane, resizePane);
 
   // Inline result & error banners
   const resultBar = el('div', 'ic-result-bar');
@@ -723,12 +901,21 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   const convertBtn = el('button', 'ic-btn-primary');
   convertBtn.type = 'button';
   convertBtn.addEventListener('click', () => runConvert());
-  const resetBtn = el('button', 'ic-btn-secondary');
+  const copyBtn = el('button', 'ic-btn-secondary ic-btn-copy');
+  copyBtn.type = 'button';
+  copyBtn.append(createChromeIconSvg('copy', 13), el('span', 'ic-copy-label', ''));
+  const copyBtnLabel = copyBtn.querySelector('span');
+  copyBtn.addEventListener('click', () => runCopyToClipboard());
+  const resetBtn = el('button', 'ic-btn-secondary ic-btn-reset');
   resetBtn.type = 'button';
+  resetBtn.appendChild(makeIcon('reset', 14));
   resetBtn.addEventListener('click', () => resetOptions());
-  footer.append(convertBtn, resetBtn);
+  footer.append(convertBtn, copyBtn, resetBtn);
 
-  controlsCol.append(tabsWrap, tabBody, resultBar, errorBar, footer);
+  const controlsFoot = el('div', 'ic-controls-foot');
+  controlsFoot.append(resultBar, errorBar, footer);
+  controlsCol.append(tabBody, controlsFoot);
+
   workspace.append(stageCol, controlsCol);
   root.append(emptyStage, workspace);
   bodyEl.replaceChildren(root);
@@ -774,6 +961,63 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     });
   };
 
+  const syncLimitChips = () => {
+    LIMIT_PRESETS.forEach(({ kb }) => {
+      limitBtns[kb].classList.toggle('is-active', Number(data.targetMaxKb) === kb);
+    });
+  };
+
+  const syncFrameBadge = () => {
+    const parts = [];
+    if (data.paddingPx > 0) parts.push(`+${data.paddingPx} px`);
+    if (data.cornerRadiusPx > 0) parts.push(`R${data.cornerRadiusPx}`);
+    frameBadge.hidden = parts.length === 0;
+    frameBadge.textContent = parts.join(' · ');
+  };
+
+  const syncFillVisibility = () => {
+    const isContain = data.fitMode === 'contain';
+    fillField.hidden = !(isContain || data.paddingPx > 0);
+    fillBlurBtn.hidden = !isContain;
+    if (!isContain && data.bgMode === 'blur') {
+      data.bgMode = 'transparent';
+      fillTransBtn.classList.add('is-active');
+      fillBlurBtn.classList.remove('is-active');
+      colorRow.hidden = true;
+    }
+  };
+
+  const syncMoreBtnLabel = () => {
+    moreBtnLabel.textContent = moreFormatsOpen
+      ? t('imgConverter.collapseFormats')
+      : t('imgConverter.moreFormatsCount', { count: SECONDARY_FORMATS.length });
+    moreBtn.classList.toggle('is-open', moreFormatsOpen);
+    moreBtn.setAttribute('aria-expanded', String(moreFormatsOpen));
+  };
+
+  const syncEdgeBtn = () => {
+    const item = getActiveItem();
+    const hex = item?.edgeColor || '';
+    edgeBtn.disabled = !hex;
+    edgeDot.style.background = hex || 'transparent';
+    edgeBtn.title = hex
+      ? `${t('imgConverter.edgeColorTooltip')} (${hex})`
+      : t('imgConverter.edgeColorTooltip');
+  };
+
+  const syncLimitWarning = () => {
+    const show =
+      data.targetFormat === 'jpeg' &&
+      data.sizeLimitMode === 'limit' &&
+      Boolean(previewInfo?.targetSizeExceeded);
+    limitWarnEl.hidden = !show;
+    if (show) {
+      limitWarnEl.textContent = t('imgConverter.limitExceededHint', {
+        min: formatBytes(previewInfo.estimatedBytes),
+      });
+    }
+  };
+
   const syncScaleChips = () => {
     SCALE_PRESETS.forEach((pct) => {
       scaleBtns[pct].classList.toggle('is-active', data.scalePercent === pct);
@@ -810,7 +1054,17 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     if (previewInfo) {
       metaStats.append(
         el('span', 'ic-meta-arrow', '→'),
-        el('span', '', `${previewInfo.outWidth} × ${previewInfo.outHeight} · ~${formatBytes(previewInfo.estimatedBytes)}`),
+        el(
+          'span',
+          '',
+          `${previewInfo.outWidth} × ${previewInfo.outHeight} · ~${formatBytes(previewInfo.estimatedBytes)}${
+            data.targetFormat === 'jpeg' &&
+            data.sizeLimitMode === 'limit' &&
+            previewInfo.chosenQuality
+              ? ` · Q${previewInfo.chosenQuality}`
+              : ''
+          }`,
+        ),
       );
       if (item.sizeBytes > 0 && previewInfo.estimatedBytes > 0) {
         const deltaPct = Math.round(((previewInfo.estimatedBytes - item.sizeBytes) / item.sizeBytes) * 100);
@@ -854,6 +1108,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
         renderThumbs();
         if (item.thumbDataUrl) previewImg.src = item.thumbDataUrl;
         renderMetaBar();
+        syncEdgeBtn();
         schedulePreview(true);
       });
       btn.append(img, rm);
@@ -869,6 +1124,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
 
   const syncConvertBtn = () => {
     convertBtn.disabled = busy || queue.length === 0;
+    copyBtn.disabled = busy || queue.length === 0;
     if (busy) {
       convertBtn.textContent = t('imgConverter.converting');
     } else if (queue.length > 1) {
@@ -898,12 +1154,23 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     [...PRIMARY_FORMATS, ...SECONDARY_FORMATS].forEach((fmt) => {
       fmtBtns[fmt]?.classList.toggle('is-active', data.targetFormat === fmt);
     });
-    moreBtn.classList.toggle('is-open', moreFormatsOpen);
+    syncMoreBtnLabel();
     secondaryRow.hidden = !moreFormatsOpen;
 
-    qualField.hidden = data.targetFormat !== 'jpeg';
+    const isJpeg = data.targetFormat === 'jpeg';
+    const isLimitMode = data.sizeLimitMode === 'limit';
+    qualField.hidden = !isJpeg;
+    qualModeBtn.classList.toggle('is-active', !isLimitMode);
+    limitModeBtn.classList.toggle('is-active', isLimitMode);
+    qualSliderBox.hidden = !isJpeg || isLimitMode;
+    limitBox.hidden = !isJpeg || !isLimitMode;
     qualRange.value = String(data.quality);
     qualVal.textContent = `${data.quality}%`;
+    if (document.activeElement !== limitInput) {
+      limitInput.value = data.targetMaxKb ? String(data.targetMaxKb) : '';
+    }
+    syncLimitChips();
+    syncLimitWarning();
     webpHint.hidden = data.targetFormat !== 'webp';
     icoField.hidden = data.targetFormat !== 'ico';
     icoAutoBtn.classList.toggle('is-active', data.icoMode !== '256');
@@ -932,7 +1199,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     dimsField.hidden = isOrig;
     scaleRow.hidden = !isResize;
     noUpscaleLabel.hidden = !(isResize || isContain);
-    fillField.hidden = !isContain;
+    syncFillVisibility();
     anchorField.hidden = !isCover;
     filterField.hidden = isOrig;
 
@@ -943,10 +1210,17 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     linkSwapBtn.title = t(isResize ? 'imgConverter.lockAspectTitle' : 'imgConverter.swapDimsTitle');
 
     noUpscaleCheck.checked = Boolean(data.noUpscale);
-    fillTransBtn.classList.toggle('is-active', data.bgMode !== 'color');
+    fillTransBtn.classList.toggle('is-active', data.bgMode === 'transparent');
     fillColorBtn.classList.toggle('is-active', data.bgMode === 'color');
+    fillBlurBtn.classList.toggle('is-active', data.bgMode === 'blur');
     colorRow.hidden = data.bgMode !== 'color';
     syncSwatches();
+    syncEdgeBtn();
+    padRange.value = String(data.paddingPx);
+    padVal.textContent = `${data.paddingPx} px`;
+    radRange.value = String(data.cornerRadiusPx);
+    radVal.textContent = `${data.cornerRadiusPx} px`;
+    syncFrameBadge();
     syncScaleChips();
     syncPresetSelection();
 
@@ -973,10 +1247,12 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
       if (item && !previewInfo && item.thumbDataUrl) previewImg.src = item.thumbDataUrl;
       renderThumbs();
       renderMetaBar();
+      syncEdgeBtn();
     } else {
       previewImg.removeAttribute('src');
       previewInfo = null;
       metaStats.replaceChildren();
+      syncEdgeBtn();
     }
     syncConvertBtn();
   };
@@ -1002,6 +1278,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
         previewInfo = res;
         if (res.previewDataUrl) previewImg.src = res.previewDataUrl;
         renderMetaBar();
+        syncLimitWarning();
       } catch {
         // Keep last preview frame on transient error
       } finally {
@@ -1093,6 +1370,10 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     data.noUpscale = true;
     data.bgMode = 'transparent';
     data.bgColor = '#ffffff';
+    data.paddingPx = 0;
+    data.cornerRadiusPx = 0;
+    data.sizeLimitMode = 'quality';
+    data.targetMaxKb = null;
     data.anchor = 'center';
     data.filter = 'lanczos3';
     data.quality = 88;
@@ -1100,6 +1381,105 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     save();
     syncControls();
     schedulePreview(true);
+  };
+
+  let lastPasteAt = 0;
+  let pasteFallbackTimer = null;
+
+  const isTypingTarget = (node) => {
+    if (!node || !(node instanceof HTMLElement)) return false;
+    const tag = node.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return node.isContentEditable;
+  };
+
+  const canHandleShortcutPaste = () => {
+    if (disposed || !root.isConnected) return false;
+    if (document.querySelector('.slate-modal-overlay, .slate-tour-overlay')) return false;
+    return !isTypingTarget(document.activeElement);
+  };
+
+  const pasteFromNativeClipboard = async ({ silentEmpty = false } = {}) => {
+    if (disposed) return false;
+    showError('');
+    try {
+      const savedPath = await invoke('media_paste_clipboard_image');
+      if (disposed) return false;
+      if (!savedPath) {
+        if (!silentEmpty) showError(t('imgConverter.clipboardEmptyErr'));
+        return false;
+      }
+      await addPaths([savedPath]);
+      return true;
+    } catch (err) {
+      if (!silentEmpty) showError(t('common.errorPrefix', { error: err }));
+      return false;
+    }
+  };
+
+  const onPasteEvent = async (e) => {
+    if (!canHandleShortcutPaste()) return;
+    const items = e.clipboardData?.items;
+    if (items && items.length > 0) {
+      for (const item of items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (!file) continue;
+          e.preventDefault();
+          lastPasteAt = Date.now();
+          if (pasteFallbackTimer !== null) {
+            clearTimeout(pasteFallbackTimer);
+            pasteFallbackTimer = null;
+          }
+          try {
+            const buf = new Uint8Array(await file.arrayBuffer());
+            const tempPath = await invoke('media_save_temp_bytes', {
+              bytes: Array.from(buf),
+              name: file.name || 'clipboard.png',
+            });
+            if (tempPath && !disposed) await addPaths([tempPath]);
+          } catch (err) {
+            showError(t('common.errorPrefix', { error: err }));
+          }
+          return;
+        }
+      }
+    }
+    if (Date.now() - lastPasteAt < 120) return;
+    lastPasteAt = Date.now();
+    await pasteFromNativeClipboard({ silentEmpty: true });
+  };
+
+  const onKeyDownPaste = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (e.code !== 'KeyV') return;
+    if (!canHandleShortcutPaste()) return;
+    if (pasteFallbackTimer !== null) clearTimeout(pasteFallbackTimer);
+    pasteFallbackTimer = setTimeout(() => {
+      pasteFallbackTimer = null;
+      if (Date.now() - lastPasteAt < 120) return;
+      lastPasteAt = Date.now();
+      pasteFromNativeClipboard({ silentEmpty: true });
+    }, 40);
+  };
+
+  const runCopyToClipboard = async () => {
+    const item = getActiveItem();
+    if (busy || !item) return;
+    busy = true;
+    showError('');
+    syncConvertBtn();
+    try {
+      await invoke('media_copy_result_to_clipboard', {
+        path: item.path,
+        options: buildOptionsPayload(),
+      });
+    } catch (err) {
+      if (!disposed) showError(t('common.errorPrefix', { error: err }));
+    } finally {
+      busy = false;
+      if (!disposed) syncConvertBtn();
+    }
   };
 
   const runConvert = async () => {
@@ -1130,14 +1510,19 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   };
 
   emptyStage.addEventListener('click', (e) => {
-    if (e.target === emptyPickBtn) return;
+    if (emptyActions.contains(e.target)) return;
     pickFiles();
   });
   emptyPickBtn.addEventListener('click', () => pickFiles());
+  emptyPasteBtn.addEventListener('click', () => pasteFromNativeClipboard({ silentEmpty: false }));
+  window.addEventListener('paste', onPasteEvent);
+  window.addEventListener('keydown', onKeyDownPaste);
 
   const applyTranslations = () => {
     emptyTitle.textContent = t('imgConverter.emptyTitle');
+    emptyHint.textContent = t('imgConverter.emptyHint');
     emptyPickBtn.textContent = t('imgConverter.pickFilesBtn');
+    emptyPasteLabel.textContent = t('imgConverter.pasteClipboardBtn');
     emptyFormats.textContent = t('imgConverter.supportedFormatsLine');
     rotLeftBtn.title = t('imgConverter.rotateLeftTitle');
     rotRightBtn.title = t('imgConverter.rotateRightTitle');
@@ -1148,8 +1533,11 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     tabFormatBtn.textContent = t('imgConverter.tabFormat');
     tabResizeBtn.textContent = t('imgConverter.tabResize');
     fmtLabel.textContent = t('imgConverter.formatLabel');
-    moreBtn.textContent = t('imgConverter.moreFormatsBtn');
+    syncMoreBtnLabel();
+    qualModeBtn.textContent = t('imgConverter.modeQuality');
+    limitModeBtn.textContent = t('imgConverter.modeSizeLimit');
     qualLabel.textContent = t('imgConverter.qualityLabel');
+    limitInput.placeholder = t('imgConverter.limitKbPlaceholder');
     webpHint.textContent = t('imgConverter.qualityWebpLosslessHint');
     icoLabel.textContent = t('imgConverter.icoSizesLabel');
     icoAutoBtn.textContent = t('imgConverter.icoSizesAuto');
@@ -1170,12 +1558,21 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     fillLabel.textContent = t('imgConverter.canvasFillLabel');
     fillTransBtn.textContent = t('imgConverter.fillTransparent');
     fillColorBtn.textContent = t('imgConverter.fillColor');
+    fillBlurBtn.textContent = t('imgConverter.fillBlur');
+    edgeText.textContent = t('imgConverter.edgeColorBtn');
+    frameTitle.textContent = t('imgConverter.frameSpoilerTitle');
+    padLabel.textContent = t('imgConverter.paddingLabel');
+    radLabel.textContent = t('imgConverter.radiusLabel');
     anchorLabel.textContent = t('imgConverter.cropAnchorLabel');
     filterLabel.textContent = t('imgConverter.filterLabel');
     filterSharpBtn.textContent = t('imgConverter.filterSharp');
     filterPixelBtn.textContent = t('imgConverter.filterPixel');
     openFolderBtn.textContent = t('imgConverter.openFolderBtn');
-    resetBtn.textContent = t('imgConverter.resetBtn');
+    copyBtnLabel.textContent = t('imgConverter.copyBtn');
+    copyBtn.title = t('imgConverter.copyBtnTitle');
+    copyBtn.setAttribute('aria-label', t('imgConverter.copyBtnTitle'));
+    resetBtn.title = t('imgConverter.resetSettingsTitle');
+    resetBtn.setAttribute('aria-label', t('imgConverter.resetSettingsTitle'));
     renderPresetOptions();
     syncControls();
     renderThumbs();
@@ -1205,6 +1602,9 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     dispose: () => {
       disposed = true;
       if (previewTimer !== null) clearTimeout(previewTimer);
+      if (pasteFallbackTimer !== null) clearTimeout(pasteFallbackTimer);
+      window.removeEventListener('paste', onPasteEvent);
+      window.removeEventListener('keydown', onKeyDownPaste);
       unregisterExternalDropTarget(widget.id);
       offLang?.();
     },

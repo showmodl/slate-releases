@@ -121,6 +121,12 @@ pub struct ImageProcessOptions {
     #[serde(default = "default_filter")]
     pub filter: String,
     pub ico_sizes: Option<Vec<u32>>,
+    #[serde(default)]
+    pub padding_px: u32,
+    #[serde(default)]
+    pub corner_radius_px: u32,
+    #[serde(default)]
+    pub target_max_kb: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -134,12 +140,23 @@ pub struct InspectedImage {
     pub size_bytes: u64,
     pub has_alpha: bool,
     pub thumb_data_url: String,
+    pub edge_color: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePreviewResult {
     pub preview_data_url: String,
+    pub out_width: u32,
+    pub out_height: u32,
+    pub estimated_bytes: u64,
+    pub chosen_quality: Option<u8>,
+    pub target_size_exceeded: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyResultInfo {
     pub out_width: u32,
     pub out_height: u32,
     pub estimated_bytes: u64,
@@ -163,6 +180,7 @@ pub struct ImageConvertReport {
     pub total_after_bytes: u64,
     pub output_dir: String,
     pub items: Vec<ImageConvertItem>,
+    pub target_size_exceeded: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -618,6 +636,148 @@ pub(crate) fn process_dynamic_image(
     process_decoded_image(img, opts, false)
 }
 
+fn compute_edge_color(img: &DynamicImage) -> Option<String> {
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let band = (w.min(h) / 16).clamp(1, 6);
+    let step_x = (w / 64).max(1);
+    let step_y = (h / 64).max(1);
+    let mut sum_r = 0u64;
+    let mut sum_g = 0u64;
+    let mut sum_b = 0u64;
+    let mut count = 0u64;
+
+    let mut sample = |x: u32, y: u32| {
+        let px = rgba.get_pixel(x, y).0;
+        if px[3] >= 128 {
+            sum_r += px[0] as u64;
+            sum_g += px[1] as u64;
+            sum_b += px[2] as u64;
+            count += 1;
+        }
+    };
+
+    for y in 0..band.min(h) {
+        let mut x = 0;
+        while x < w {
+            sample(x, y);
+            x += step_x;
+        }
+    }
+    for y in h.saturating_sub(band)..h {
+        let mut x = 0;
+        while x < w {
+            sample(x, y);
+            x += step_x;
+        }
+    }
+    for x in 0..band.min(w) {
+        let mut y = band;
+        while y + band < h {
+            sample(x, y);
+            y += step_y;
+        }
+    }
+    for x in w.saturating_sub(band)..w {
+        let mut y = band;
+        while y + band < h {
+            sample(x, y);
+            y += step_y;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let r = (sum_r / count) as u8;
+    let g = (sum_g / count) as u8;
+    let b = (sum_b / count) as u8;
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+fn apply_rounded_corners(rgba: &mut RgbaImage, radius: u32) {
+    if radius == 0 {
+        return;
+    }
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return;
+    }
+    let r = (radius as f32).min(w as f32 * 0.5).min(h as f32 * 0.5);
+    let r_ceil = (r.ceil() as u32).min(w).min(h);
+
+    for ly in 0..r_ceil {
+        for lx in 0..r_ceil {
+            let px = lx as f32 + 0.5;
+            let py = ly as f32 + 0.5;
+            let dx = r - px;
+            let dy = r - py;
+            if dx <= 0.0 || dy <= 0.0 {
+                continue;
+            }
+            let dist = (dx * dx + dy * dy).sqrt() - r;
+            let cov = (0.5 - dist).clamp(0.0, 1.0);
+            if cov >= 1.0 {
+                continue;
+            }
+            for (x, y) in [
+                (lx, ly),
+                (w - 1 - lx, ly),
+                (lx, h - 1 - ly),
+                (w - 1 - lx, h - 1 - ly),
+            ] {
+                let p = rgba.get_pixel_mut(x, y);
+                p.0[3] = ((p.0[3] as f32) * cov).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+fn build_blur_canvas(src: &DynamicImage, tw: u32, th: u32) -> RgbaImage {
+    let sw = src.width().max(1);
+    let sh = src.height().max(1);
+    let thumb_scale = (80.0 / sw.max(sh) as f32).min(1.0);
+    let bw = ((sw as f32 * thumb_scale).round() as u32).clamp(1, 80);
+    let bh = ((sh as f32 * thumb_scale).round() as u32).clamp(1, 80);
+    let small = src.resize_exact(bw, bh, ResizeFilter::Triangle);
+    let blurred = imageops::blur(&small.to_rgba8(), 4.5);
+    let cover_scale = (tw as f32 / bw as f32).max(th as f32 / bh as f32);
+    let cw = ((bw as f32 * cover_scale).ceil() as u32).clamp(tw, MAX_IMAGE_DIM);
+    let ch = ((bh as f32 * cover_scale).ceil() as u32).clamp(th, MAX_IMAGE_DIM);
+    let scaled = DynamicImage::ImageRgba8(blurred).resize_exact(cw, ch, ResizeFilter::Triangle);
+    let cx = scaled.width().saturating_sub(tw) / 2;
+    let cy = scaled.height().saturating_sub(th) / 2;
+    let mut canvas = scaled.crop_imm(cx, cy, tw, th).to_rgba8();
+    // Apply subtle ~12% darkening veil and force full opacity so no transparent holes remain.
+    for px in canvas.pixels_mut() {
+        px.0[0] = ((px.0[0] as f32) * 0.88).round().clamp(0.0, 255.0) as u8;
+        px.0[1] = ((px.0[1] as f32) * 0.88).round().clamp(0.0, 255.0) as u8;
+        px.0[2] = ((px.0[2] as f32) * 0.88).round().clamp(0.0, 255.0) as u8;
+        px.0[3] = 255;
+    }
+    canvas
+}
+
+fn make_canvas_bg(
+    src_for_blur: &DynamicImage,
+    cw: u32,
+    ch: u32,
+    opts: &ImageProcessOptions,
+    norm_fmt: &str,
+) -> RgbaImage {
+    let mode = opts.bg_mode.trim().to_ascii_lowercase();
+    if mode == "blur" {
+        build_blur_canvas(src_for_blur, cw, ch)
+    } else if mode == "transparent" && format_supports_alpha(norm_fmt) {
+        RgbaImage::from_pixel(cw, ch, Rgba([0, 0, 0, 0]))
+    } else {
+        let [r, g, b] = parse_hex_rgb(&opts.bg_color);
+        RgbaImage::from_pixel(cw, ch, Rgba([r, g, b, 255]))
+    }
+}
+
 fn process_decoded_image(
     mut img: DynamicImage,
     opts: &ImageProcessOptions,
@@ -643,6 +803,8 @@ fn process_decoded_image(
     let sw = img.width().max(1);
     let sh = img.height().max(1);
     let mode = opts.fit_mode.trim().to_ascii_lowercase();
+    let pad = opts.padding_px.min(200);
+    let rad = opts.corner_radius_px.min(200);
 
     let out = match mode.as_str() {
         "resize" if !already_scaled => {
@@ -668,28 +830,24 @@ fn process_decoded_image(
         "contain" => {
             let tw = opts.target_w.filter(|v| *v > 0).unwrap_or(sw).clamp(1, MAX_IMAGE_DIM);
             let th = opts.target_h.filter(|v| *v > 0).unwrap_or(sh).clamp(1, MAX_IMAGE_DIM);
-            let scale = (tw as f32 / sw as f32).min(th as f32 / sh as f32);
+            let eff_pad = pad.min(tw.saturating_sub(1) / 2).min(th.saturating_sub(1) / 2);
+            let inner_w = tw.saturating_sub(eff_pad * 2).max(1);
+            let inner_h = th.saturating_sub(eff_pad * 2).max(1);
+            let scale = (inner_w as f32 / sw as f32).min(inner_h as f32 / sh as f32);
             let eff_scale = if opts.no_upscale { scale.min(1.0) } else { scale };
-            let dw = ((sw as f32 * eff_scale).round() as u32).clamp(1, tw);
-            let dh = ((sh as f32 * eff_scale).round() as u32).clamp(1, th);
-            let resized = if dw == sw && dh == sh {
-                img
+            let dw = ((sw as f32 * eff_scale).round() as u32).clamp(1, inner_w);
+            let dh = ((sh as f32 * eff_scale).round() as u32).clamp(1, inner_h);
+            let mut fg = if dw == sw && dh == sh {
+                img.to_rgba8()
             } else {
-                img.resize_exact(dw, dh, filter)
+                img.resize_exact(dw, dh, filter).to_rgba8()
             };
-            let use_transparent =
-                opts.bg_mode.trim().eq_ignore_ascii_case("transparent") && format_supports_alpha(norm_fmt);
-            let fill_px = if use_transparent {
-                Rgba([0, 0, 0, 0])
-            } else {
-                let [r, g, b] = parse_hex_rgb(&opts.bg_color);
-                Rgba([r, g, b, 255])
-            };
-            let mut canvas = RgbaImage::from_pixel(tw, th, fill_px);
+            apply_rounded_corners(&mut fg, rad);
+            let mut canvas = make_canvas_bg(&img, tw, th, opts, norm_fmt);
             let dx = ((tw - dw) / 2) as i64;
             let dy = ((th - dh) / 2) as i64;
-            imageops::overlay(&mut canvas, &resized.to_rgba8(), dx, dy);
-            DynamicImage::ImageRgba8(canvas)
+            imageops::overlay(&mut canvas, &fg, dx, dy);
+            return Ok(DynamicImage::ImageRgba8(canvas));
         }
         "cover" => {
             let tw = opts.target_w.filter(|v| *v > 0).unwrap_or(sw).clamp(1, MAX_IMAGE_DIM);
@@ -721,7 +879,23 @@ fn process_decoded_image(
         _ => img,
     };
 
-    Ok(out)
+    if rad == 0 && pad == 0 {
+        return Ok(out);
+    }
+
+    let mut fg = out.to_rgba8();
+    apply_rounded_corners(&mut fg, rad);
+    if pad == 0 {
+        return Ok(DynamicImage::ImageRgba8(fg));
+    }
+    let cw = fg.width().saturating_add(pad * 2).min(MAX_IMAGE_DIM);
+    let ch = fg.height().saturating_add(pad * 2).min(MAX_IMAGE_DIM);
+    let bg_src = DynamicImage::ImageRgba8(fg.clone());
+    let mut canvas = make_canvas_bg(&bg_src, cw, ch, opts, norm_fmt);
+    let dx = (cw.saturating_sub(fg.width()) / 2) as i64;
+    let dy = (ch.saturating_sub(fg.height()) / 2) as i64;
+    imageops::overlay(&mut canvas, &fg, dx, dy);
+    Ok(DynamicImage::ImageRgba8(canvas))
 }
 
 fn encode_png_bytes(img: &DynamicImage, compression: CompressionType) -> Result<Vec<u8>, String> {
@@ -766,10 +940,42 @@ fn build_ico_frame_image(img: &DynamicImage, size: u32, filter: ResizeFilter) ->
     canvas
 }
 
-pub(crate) fn encode_image_with_options(
+struct EncodedImageMeta {
+    ext: &'static str,
+    bytes: Vec<u8>,
+    chosen_quality: Option<u8>,
+    target_size_exceeded: bool,
+}
+
+fn encode_jpeg_within_limit(rgb: &RgbImage, max_bytes: usize) -> Result<(Vec<u8>, u8, bool), String> {
+    let mut lo: i32 = 1;
+    let mut hi: i32 = 98;
+    let mut best: Option<(Vec<u8>, u8)> = None;
+    for _ in 0..7 {
+        if lo > hi {
+            break;
+        }
+        let mid = ((lo + hi) / 2) as u8;
+        let bytes = encode_jpeg_bytes(rgb, mid)?;
+        if bytes.len() <= max_bytes {
+            best = Some((bytes, mid));
+            lo = mid as i32 + 1;
+        } else {
+            hi = mid as i32 - 1;
+        }
+    }
+    if let Some((bytes, q)) = best {
+        Ok((bytes, q, false))
+    } else {
+        let min_bytes = encode_jpeg_bytes(rgb, 1)?;
+        Ok((min_bytes, 1, true))
+    }
+}
+
+fn encode_image_with_options_meta(
     img: &DynamicImage,
     opts: &ImageProcessOptions,
-) -> Result<(&'static str, Vec<u8>), String> {
+) -> Result<EncodedImageMeta, String> {
     let norm_fmt = normalize_target_format(&opts.target_format)?;
     let opaque_bg = if opts.bg_mode.trim().eq_ignore_ascii_case("color") {
         parse_hex_rgb(&opts.bg_color)
@@ -777,10 +983,23 @@ pub(crate) fn encode_image_with_options(
         [255, 255, 255]
     };
 
+    let mut chosen_quality: Option<u8> = None;
+    let mut target_size_exceeded = false;
+
     let bytes = match norm_fmt {
         "jpg" => {
             let rgb = composite_rgba_on_color(img, opaque_bg);
-            encode_jpeg_bytes(&rgb, opts.quality)?
+            if let Some(limit_kb) = opts.target_max_kb.filter(|v| *v > 0) {
+                let (buf, q, exceeded) =
+                    encode_jpeg_within_limit(&rgb, (limit_kb as usize).saturating_mul(1024))?;
+                chosen_quality = Some(q);
+                target_size_exceeded = exceeded;
+                buf
+            } else {
+                let q = opts.quality.clamp(1, 100);
+                chosen_quality = Some(q);
+                encode_jpeg_bytes(&rgb, q)?
+            }
         }
         "bmp" => {
             let rgb = composite_rgba_on_color(img, opaque_bg);
@@ -877,7 +1096,12 @@ pub(crate) fn encode_image_with_options(
         other => return Err(format!("Unsupported target format: {other}")),
     };
 
-    Ok((norm_fmt, bytes))
+    Ok(EncodedImageMeta {
+        ext: norm_fmt,
+        bytes,
+        chosen_quality,
+        target_size_exceeded,
+    })
 }
 
 fn sanitize_suffix(raw: &str) -> String {
@@ -892,19 +1116,30 @@ fn sanitize_suffix(raw: &str) -> String {
     cleaned.trim().chars().take(48).collect()
 }
 
+#[cfg(test)]
 pub(crate) fn convert_image_with_options(
     src: &Path,
     dst_dir: &Path,
     opts: &ImageProcessOptions,
     suffix: &str,
 ) -> Result<(PathBuf, u64, u64), String> {
+    let (dst, before, after, _) = convert_image_with_options_meta(src, dst_dir, opts, suffix)?;
+    Ok((dst, before, after))
+}
+
+fn convert_image_with_options_meta(
+    src: &Path,
+    dst_dir: &Path,
+    opts: &ImageProcessOptions,
+    suffix: &str,
+) -> Result<(PathBuf, u64, u64, bool), String> {
     let before_bytes = fs::metadata(src)
         .map_err(|e| format!("Cannot read metadata for {}: {e}", src.display()))?
         .len();
     let is_svg = is_svg_path(src);
     let img = decode_image_for_options(src, opts)?;
     let processed = process_decoded_image(img, opts, is_svg)?;
-    let (ext, bytes) = encode_image_with_options(&processed, opts)?;
+    let encoded = encode_image_with_options_meta(&processed, opts)?;
 
     fs::create_dir_all(dst_dir).map_err(|e| format!("Failed to create output folder: {e}"))?;
     let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
@@ -914,9 +1149,15 @@ pub(crate) fn convert_image_with_options(
     } else {
         format!("{stem}{safe_suffix}")
     };
-    let dst = unique_output_path(dst_dir, &out_stem, ext, Some(src));
-    fs::write(&dst, &bytes).map_err(|e| format!("Failed to write {}: {e}", dst.display()))?;
-    Ok((dst, before_bytes, bytes.len() as u64))
+    let dst = unique_output_path(dst_dir, &out_stem, encoded.ext, Some(src));
+    fs::write(&dst, &encoded.bytes)
+        .map_err(|e| format!("Failed to write {}: {e}", dst.display()))?;
+    Ok((
+        dst,
+        before_bytes,
+        encoded.bytes.len() as u64,
+        encoded.target_size_exceeded,
+    ))
 }
 
 fn inspect_single_image(path: &Path) -> Option<InspectedImage> {
@@ -948,6 +1189,7 @@ fn inspect_single_image(path: &Path) -> Option<InspectedImage> {
     };
 
     let has_alpha = img.color().has_alpha();
+    let edge_color = compute_edge_color(&img);
     let thumb = if img.width() > THUMB_MAX_SIDE || img.height() > THUMB_MAX_SIDE {
         img.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE)
     } else {
@@ -969,6 +1211,7 @@ fn inspect_single_image(path: &Path) -> Option<InspectedImage> {
         size_bytes: meta.len(),
         has_alpha,
         thumb_data_url: format!("data:image/png;base64,{}", encode_base64(&thumb_bytes)),
+        edge_color,
     })
 }
 
@@ -1691,6 +1934,7 @@ pub async fn img_convert_batch(
             total_after_bytes: total_after,
             output_dir: out_dir_str,
             items,
+            target_size_exceeded: false,
         })
     })
     .await
@@ -1745,33 +1989,71 @@ pub async fn media_preview_image(
         };
 
         let max_side = processed.width().max(processed.height());
-        let (preview_data_url, estimated_bytes) = if max_side <= 2200 {
-            let (_, full_bytes) = encode_image_with_options(&processed, &options)?;
-            let est = full_bytes.len() as u64;
-            let data_url = if matches!(norm_fmt, "png" | "jpg" | "webp" | "gif")
-                && max_side <= PREVIEW_MAX_SIDE
-            {
-                let mime = match norm_fmt {
-                    "jpg" => "image/jpeg",
-                    "webp" => "image/webp",
-                    "gif" => "image/gif",
-                    _ => "image/png",
-                };
-                format!("data:{mime};base64,{}", encode_base64(&full_bytes))
-            } else {
-                let preview_img = if norm_fmt == "ico" {
-                    let max_sz = out_width.clamp(1, 256);
-                    DynamicImage::ImageRgba8(build_ico_frame_image(&processed, max_sz, filter))
-                } else if processed.width() > PREVIEW_MAX_SIDE
-                    || processed.height() > PREVIEW_MAX_SIDE
+        let has_limit = norm_fmt == "jpg" && options.target_max_kb.is_some_and(|v| v > 0);
+        let encode_full = max_side <= 2200 || (has_limit && max_side <= 4096);
+
+        let (preview_data_url, estimated_bytes, chosen_quality, target_size_exceeded) =
+            if encode_full {
+                let encoded = encode_image_with_options_meta(&processed, &options)?;
+                let est = encoded.bytes.len() as u64;
+                let data_url = if matches!(norm_fmt, "png" | "jpg" | "webp" | "gif")
+                    && max_side <= PREVIEW_MAX_SIDE
                 {
-                    processed.resize(PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE, filter)
+                    let mime = match norm_fmt {
+                        "jpg" => "image/jpeg",
+                        "webp" => "image/webp",
+                        "gif" => "image/gif",
+                        _ => "image/png",
+                    };
+                    format!("data:{mime};base64,{}", encode_base64(&encoded.bytes))
                 } else {
-                    processed
+                    let preview_img = if norm_fmt == "ico" {
+                        let max_sz = out_width.clamp(1, 256);
+                        DynamicImage::ImageRgba8(build_ico_frame_image(&processed, max_sz, filter))
+                    } else if processed.width() > PREVIEW_MAX_SIDE
+                        || processed.height() > PREVIEW_MAX_SIDE
+                    {
+                        processed.resize(PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE, filter)
+                    } else {
+                        processed
+                    };
+                    if norm_fmt == "jpg" {
+                        let rgb = composite_rgba_on_color(&preview_img, opaque_bg);
+                        let q = encoded.chosen_quality.unwrap_or(options.quality);
+                        let bytes = encode_jpeg_bytes(&rgb, q)?;
+                        format!("data:image/jpeg;base64,{}", encode_base64(&bytes))
+                    } else if norm_fmt == "bmp" {
+                        let rgb = composite_rgba_on_color(&preview_img, opaque_bg);
+                        let bytes = encode_png_bytes(
+                            &DynamicImage::ImageRgb8(rgb),
+                            CompressionType::Fast,
+                        )?;
+                        format!("data:image/png;base64,{}", encode_base64(&bytes))
+                    } else {
+                        let bytes = encode_png_bytes(&preview_img, CompressionType::Fast)?;
+                        format!("data:image/png;base64,{}", encode_base64(&bytes))
+                    }
                 };
-                if matches!(norm_fmt, "jpg") {
+                (
+                    data_url,
+                    est,
+                    encoded.chosen_quality,
+                    encoded.target_size_exceeded,
+                )
+            } else {
+                let preview_img = processed.resize(PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE, filter);
+                let preview_encoded = encode_image_with_options_meta(&preview_img, &options)?;
+                let out_area = (out_width as f64 * out_height as f64).max(1.0);
+                let prev_area =
+                    (preview_img.width() as f64 * preview_img.height() as f64).max(1.0);
+                let est = ((preview_encoded.bytes.len() as f64)
+                    * (out_area / prev_area).powf(0.85))
+                .round()
+                .max(1.0) as u64;
+                let data_url = if norm_fmt == "jpg" {
                     let rgb = composite_rgba_on_color(&preview_img, opaque_bg);
-                    let bytes = encode_jpeg_bytes(&rgb, options.quality)?;
+                    let q = preview_encoded.chosen_quality.unwrap_or(options.quality);
+                    let bytes = encode_jpeg_bytes(&rgb, q)?;
                     format!("data:image/jpeg;base64,{}", encode_base64(&bytes))
                 } else if norm_fmt == "bmp" {
                     let rgb = composite_rgba_on_color(&preview_img, opaque_bg);
@@ -1783,41 +2065,22 @@ pub async fn media_preview_image(
                 } else {
                     let bytes = encode_png_bytes(&preview_img, CompressionType::Fast)?;
                     format!("data:image/png;base64,{}", encode_base64(&bytes))
-                }
+                };
+                (
+                    data_url,
+                    est,
+                    preview_encoded.chosen_quality,
+                    preview_encoded.target_size_exceeded,
+                )
             };
-            (data_url, est)
-        } else {
-            let preview_img = processed.resize(PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE, filter);
-            let (_, preview_encoded) = encode_image_with_options(&preview_img, &options)?;
-            let out_area = (out_width as f64 * out_height as f64).max(1.0);
-            let prev_area =
-                (preview_img.width() as f64 * preview_img.height() as f64).max(1.0);
-            let est = ((preview_encoded.len() as f64) * (out_area / prev_area).powf(0.85))
-                .round()
-                .max(1.0) as u64;
-            let data_url = if norm_fmt == "jpg" {
-                let rgb = composite_rgba_on_color(&preview_img, opaque_bg);
-                let bytes = encode_jpeg_bytes(&rgb, options.quality)?;
-                format!("data:image/jpeg;base64,{}", encode_base64(&bytes))
-            } else if norm_fmt == "bmp" {
-                let rgb = composite_rgba_on_color(&preview_img, opaque_bg);
-                let bytes = encode_png_bytes(
-                    &DynamicImage::ImageRgb8(rgb),
-                    CompressionType::Fast,
-                )?;
-                format!("data:image/png;base64,{}", encode_base64(&bytes))
-            } else {
-                let bytes = encode_png_bytes(&preview_img, CompressionType::Fast)?;
-                format!("data:image/png;base64,{}", encode_base64(&bytes))
-            };
-            (data_url, est)
-        };
 
         Ok(ImagePreviewResult {
             preview_data_url,
             out_width,
             out_height,
             estimated_bytes,
+            chosen_quality,
+            target_size_exceeded,
         })
     })
     .await
@@ -1852,6 +2115,7 @@ pub async fn media_convert_batch(
         let mut failed = Vec::new();
         let mut total_before = 0u64;
         let mut total_after = 0u64;
+        let mut any_exceeded = false;
         let mut report_dir = custom_dir.clone();
 
         for raw in paths {
@@ -1866,10 +2130,11 @@ pub async fn media_convert_batch(
             if report_dir.is_none() {
                 report_dir = Some(dst_dir.clone());
             }
-            match convert_image_with_options(&src, &dst_dir, &options, &suffix) {
-                Ok((dst, before, after)) => {
+            match convert_image_with_options_meta(&src, &dst_dir, &options, &suffix) {
+                Ok((dst, before, after, exceeded)) => {
                     total_before = total_before.saturating_add(before);
                     total_after = total_after.saturating_add(after);
+                    any_exceeded |= exceeded;
                     items.push(ImageConvertItem {
                         src: src.to_string_lossy().into_owned(),
                         dst: dst.to_string_lossy().into_owned(),
@@ -1914,10 +2179,216 @@ pub async fn media_convert_batch(
             total_after_bytes: total_after,
             output_dir: out_dir_str,
             items,
+            target_size_exceeded: any_exceeded,
         })
     })
     .await
     .map_err(|e| format!("media_convert_batch task failed: {e}"))?
+}
+
+fn image_studio_temp_dir() -> PathBuf {
+    std::env::temp_dir().join("slate-image-studio")
+}
+
+fn cleanup_old_temp_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let cutoff = std::time::Duration::from_secs(24 * 60 * 60);
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if let Ok(age) = now.duration_since(modified)
+            && age > cutoff
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+fn save_temp_image_file(bytes: &[u8], stem_hint: &str, ext: &str) -> Result<String, String> {
+    let dir = image_studio_temp_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp folder: {e}"))?;
+    cleanup_old_temp_files(&dir);
+    let path = unique_output_path(&dir, stem_hint, ext, None);
+    fs::write(&path, bytes).map_err(|e| format!("Failed to save temp image: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn media_paste_clipboard_image() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(clip) = crate::clipboard::read_live_clipboard_image()? else {
+            return Ok(None);
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let seq = TOAST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let stem = format!("clipboard-{ts}-{seq}");
+
+        match clip {
+            crate::clipboard::LiveClipboardImage::Png(bytes) => {
+                save_temp_image_file(&bytes, &stem, "png").map(Some)
+            }
+            crate::clipboard::LiveClipboardImage::Bgra32Dib { dib, width, height } => {
+                let w = width as usize;
+                let h = height as usize;
+                let expected = w.saturating_mul(h).saturating_mul(4);
+                if dib.len() < 40 + expected || w == 0 || h == 0 {
+                    return Err("Invalid clipboard bitmap".to_string());
+                }
+                let src_px = &dib[40..40 + expected];
+                let mut rgba = RgbaImage::new(width, height);
+                for y in 0..h {
+                    // Canonical normalized DIB is bottom-up BGRA32.
+                    let src_row = (h - 1 - y) * w * 4;
+                    for x in 0..w {
+                        let s = src_row + x * 4;
+                        rgba.put_pixel(
+                            x as u32,
+                            y as u32,
+                            Rgba([src_px[s + 2], src_px[s + 1], src_px[s], src_px[s + 3]]),
+                        );
+                    }
+                }
+                let png = encode_png_bytes(&DynamicImage::ImageRgba8(rgba), CompressionType::Fast)?;
+                save_temp_image_file(&png, &stem, "png").map(Some)
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("media_paste_clipboard_image task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn media_save_temp_bytes(
+    bytes: Vec<u8>,
+    name: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        const MAX_TEMP_BYTES: usize = 64 * 1024 * 1024;
+        if bytes.is_empty() || bytes.len() > MAX_TEMP_BYTES {
+            return Err("Invalid image size".to_string());
+        }
+        let hint_name = name.as_deref().unwrap_or("clipboard");
+        let hint_path = Path::new(hint_name);
+        let ext_from_name = hint_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .filter(|e| SUPPORTED_IMAGE_EXTS.contains(&e.as_str()));
+
+        let ext = if let Ok(fmt) = image::guess_format(&bytes) {
+            match fmt {
+                ImageFormat::Png => "png",
+                ImageFormat::Jpeg => "jpg",
+                ImageFormat::WebP => "webp",
+                ImageFormat::Bmp => "bmp",
+                ImageFormat::Tiff => "tiff",
+                ImageFormat::Tga => "tga",
+                ImageFormat::Gif => "gif",
+                ImageFormat::Ico => "ico",
+                ImageFormat::Qoi => "qoi",
+                _ => ext_from_name.as_deref().unwrap_or("png"),
+            }
+        } else {
+            let head = std::str::from_utf8(&bytes[..bytes.len().min(512)]).unwrap_or("");
+            if head.to_ascii_lowercase().contains("<svg") {
+                "svg"
+            } else if let Some(ref e) = ext_from_name {
+                e.as_str()
+            } else {
+                return Err("Unsupported image format".to_string());
+            }
+        };
+
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let seq = TOAST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let stem_base = hint_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("clipboard");
+        let stem = format!("{}-{ts}-{seq}", sanitize_stem(stem_base));
+        save_temp_image_file(&bytes, &stem, ext)
+    })
+    .await
+    .map_err(|e| format!("media_save_temp_bytes task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn media_copy_result_to_clipboard(
+    app: AppHandle,
+    path: String,
+    options: ImageProcessOptions,
+) -> Result<CopyResultInfo, String> {
+    let lang = crate::settings::app_effective_language(&app);
+    let app_clone = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = PathBuf::from(path.trim());
+        if !src.is_file() {
+            return Err("File not found".to_string());
+        }
+        let norm_fmt = normalize_target_format(&options.target_format)?;
+        let is_svg = is_svg_path(&src);
+        let img = decode_image_for_options(&src, &options)?;
+        let processed = process_decoded_image(img, &options, is_svg)?;
+        let encoded = encode_image_with_options_meta(&processed, &options)?;
+        let estimated_bytes = encoded.bytes.len() as u64;
+
+        let opaque_bg = if options.bg_mode.trim().eq_ignore_ascii_case("color") {
+            parse_hex_rgb(&options.bg_color)
+        } else {
+            [255, 255, 255]
+        };
+
+        let clip_img = if norm_fmt == "ico" {
+            let max_sz = *resolve_ico_sizes(options.ico_sizes.as_deref())
+                .last()
+                .unwrap_or(&256);
+            let filter = resolve_resize_filter(&options.filter);
+            DynamicImage::ImageRgba8(build_ico_frame_image(&processed, max_sz, filter))
+        } else if norm_fmt == "jpg" || norm_fmt == "bmp" {
+            DynamicImage::ImageRgb8(composite_rgba_on_color(&processed, opaque_bg))
+        } else {
+            processed
+        };
+
+        let (out_width, out_height) = (clip_img.width(), clip_img.height());
+        let clip_png = encode_png_bytes(&clip_img, CompressionType::Fast)?;
+        crate::clipboard::write_png_to_clipboard(&clip_png)?;
+
+        let title = match lang.as_str() {
+            "en" => "Copied to clipboard".to_string(),
+            "uk" => "Скопійовано в буфер".to_string(),
+            _ => "Скопировано в буфер".to_string(),
+        };
+        let subtitle = format!("{out_width} × {out_height} · {}", format_bytes_short(estimated_bytes));
+        notify_media_toast(&app_clone, title, subtitle);
+
+        Ok(CopyResultInfo {
+            out_width,
+            out_height,
+            estimated_bytes,
+        })
+    })
+    .await
+    .map_err(|e| format!("media_copy_result_to_clipboard task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -2275,6 +2746,9 @@ mod tests {
             anchor: "center".to_string(),
             filter: "lanczos3".to_string(),
             ico_sizes: None,
+            padding_px: 0,
+            corner_radius_px: 0,
+            target_max_kb: None,
         }
     }
 
@@ -2411,5 +2885,83 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_edge_color_detects_solid_border() {
+        let mut raw = RgbaImage::new(40, 40);
+        for (x, y, px) in raw.enumerate_pixels_mut() {
+            let is_border = x < 4 || x >= 36 || y < 4 || y >= 36;
+            *px = if is_border {
+                Rgba([0x20, 0x60, 0xa0, 255])
+            } else {
+                Rgba([250, 10, 10, 255])
+            };
+        }
+        let color = compute_edge_color(&DynamicImage::ImageRgba8(raw));
+        assert_eq!(color.as_deref(), Some("#2060a0"));
+    }
+
+    #[test]
+    fn test_contain_with_blur_canvas_has_exact_size_and_no_alpha_holes() {
+        let mut raw = RgbaImage::new(60, 20);
+        for (x, _y, px) in raw.enumerate_pixels_mut() {
+            *px = if x < 30 {
+                Rgba([20, 140, 240, 255])
+            } else {
+                Rgba([240, 100, 30, 255])
+            };
+        }
+        let mut opts = base_opts("png");
+        opts.fit_mode = "contain".to_string();
+        opts.target_w = Some(64);
+        opts.target_h = Some(64);
+        opts.bg_mode = "blur".to_string();
+        let out = process_dynamic_image(DynamicImage::ImageRgba8(raw), &opts)
+            .expect("contain blur")
+            .to_rgba8();
+        assert_eq!(out.dimensions(), (64, 64));
+        assert!(out.pixels().all(|p| p.0[3] == 255), "blur canvas must have zero transparent holes");
+    }
+
+    #[test]
+    fn test_padding_and_rounded_corners_png() {
+        let raw = RgbaImage::from_pixel(40, 40, Rgba([50, 180, 120, 255]));
+        let mut opts = base_opts("png");
+        opts.padding_px = 10;
+        opts.corner_radius_px = 12;
+        opts.bg_mode = "transparent".to_string();
+        let out = process_dynamic_image(DynamicImage::ImageRgba8(raw), &opts)
+            .expect("pad + radius")
+            .to_rgba8();
+        assert_eq!(out.dimensions(), (60, 60));
+        // Outer padding corner must be transparent
+        assert_eq!(out.get_pixel(0, 0).0[3], 0);
+        // Inner rounded corner (10, 10) must be rounded out (transparent)
+        assert_eq!(out.get_pixel(10, 10).0[3], 0);
+        // Center pixel must be fully opaque original color
+        assert_eq!(out.get_pixel(30, 30).0, [50, 180, 120, 255]);
+    }
+
+    #[test]
+    fn test_target_max_kb_binary_search_jpeg() {
+        let mut raw = RgbaImage::new(320, 240);
+        for (x, y, px) in raw.enumerate_pixels_mut() {
+            // Pseudo-noise + gradient so JPEG size varies meaningfully across quality levels
+            let h = x
+                .wrapping_mul(374761393)
+                .wrapping_add(y.wrapping_mul(668265263));
+            let r = ((h ^ (h >> 13)) & 0xff) as u8;
+            let g = (((x * 3 + y) % 256) ^ ((h >> 8) & 0x7f)) as u8;
+            let b = (((y * 5 + x * 2) % 256) ^ ((h >> 16) & 0x7f)) as u8;
+            *px = Rgba([r, g, b, 255]);
+        }
+        let mut opts = base_opts("jpeg");
+        opts.target_max_kb = Some(18);
+        let encoded = encode_image_with_options_meta(&DynamicImage::ImageRgba8(raw), &opts)
+            .expect("target max kb encode");
+        assert!(!encoded.target_size_exceeded, "18 KB should fit for 320x240");
+        assert!(encoded.bytes.len() <= 18 * 1024);
+        assert!(matches!(encoded.chosen_quality, Some(q) if (1..=98).contains(&q)));
     }
 }

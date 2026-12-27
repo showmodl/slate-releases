@@ -1452,6 +1452,26 @@ mod win_listener {
         Ok(())
     }
 
+    pub fn read_live_clipboard_image() -> Result<Option<super::LiveClipboardImage>, String> {
+        unsafe {
+            let Some(_guard) = open_clipboard_with_retry() else {
+                return Err("Clipboard is busy".to_string());
+            };
+            if let Some(png) = read_clipboard_png() {
+                return Ok(Some(super::LiveClipboardImage::Png(png)));
+            }
+            if let Some(raw_dib) = read_clipboard_dib_v5().or_else(|| read_clipboard_dib()) {
+                let (dib, width, height) = normalize_dib_to_bgra32(&raw_dib)?;
+                return Ok(Some(super::LiveClipboardImage::Bgra32Dib {
+                    dib,
+                    width,
+                    height,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     enum CapturedClipboard {
         Text(String),
         Png(Vec<u8>),
@@ -1807,6 +1827,9 @@ mod win_listener {
     pub fn write_clipboard_png(_png: &[u8], _content_hash: Option<&str>) -> Result<(), String> {
         Err("Clipboard manager is only supported on Windows".to_string())
     }
+    pub fn read_live_clipboard_image() -> Result<Option<super::LiveClipboardImage>, String> {
+        Err("Clipboard manager is only supported on Windows".to_string())
+    }
     pub fn start(_app: tauri::AppHandle) {}
     pub fn stop() {}
 }
@@ -1848,6 +1871,19 @@ pub(crate) fn read_clipboard_image_bmp_bytes(
     }
     let dib = fs::read(dib_file_path(&dir, clean)).map_err(|_| "not_found".to_string())?;
     wrap_dib_as_bmp(&dib)
+}
+
+pub(crate) enum LiveClipboardImage {
+    Png(Vec<u8>),
+    Bgra32Dib { dib: Vec<u8>, width: u32, height: u32 },
+}
+
+pub(crate) fn read_live_clipboard_image() -> Result<Option<LiveClipboardImage>, String> {
+    win_listener::read_live_clipboard_image()
+}
+
+pub(crate) fn write_png_to_clipboard(png: &[u8]) -> Result<(), String> {
+    win_listener::write_clipboard_png(png, None)
 }
 
 pub(crate) fn write_dib_to_clipboard(dib: &[u8]) -> Result<(), String> {

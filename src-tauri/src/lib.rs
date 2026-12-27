@@ -17,6 +17,7 @@ mod ocr;
 mod power_timer;
 mod quick_capture;
 mod routines;
+mod storage;
 mod screen_tools;
 mod sessions;
 mod settings;
@@ -459,7 +460,15 @@ pub fn run() {
             media_tools::pdf_extract_pages,
             updater::get_app_version,
             updater::check_for_update,
-            updater::install_available_update
+            updater::install_available_update,
+            storage::storage_load,
+            storage::storage_save,
+            storage::storage_list_backups,
+            storage::storage_restore_backup,
+            storage::storage_set_data_dir,
+            storage::storage_pick_data_dir,
+            storage::storage_inspect_dir,
+            storage::storage_open_data_dir
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

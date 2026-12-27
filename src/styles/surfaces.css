@@ -728,8 +728,10 @@
 }
 
 :root[data-surface="soft-paper"] .island-capsule {
-  border-color: rgba(38, 35, 31, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+  background: #d5cebf;
+  color: var(--paper-ink);
+  border-color: rgba(38, 35, 31, 0.16);
+  box-shadow: 0 6px 18px rgba(38, 35, 31, 0.12) !important;
 }
 
 :root[data-surface="soft-paper"] .dock-btn:not(.active):hover,
@@ -3108,4 +3110,447 @@
 
 :root[data-surface="soft-paper"] .lnk-icon-btn.is-copied {
   color: #2f5440;
+}
+
+/* --- 14. Soft Paper: Calm Dynamic Island, Static Island & Toasts --------- */
+:root[data-surface="soft-paper"] .island-title,
+:root[data-surface="soft-paper"] .island-sys-title {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-artist,
+:root[data-surface="soft-paper"] .island-sys-source,
+:root[data-surface="soft-paper"] .island-sys-body,
+:root[data-surface="soft-paper"] .island-mixer-empty {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .island-sys-body {
+  scrollbar-color: rgba(38, 35, 31, 0.24) transparent;
+}
+
+:root[data-surface="soft-paper"] .island-bottom {
+  border-top-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .island-eq span {
+  background: rgba(38, 35, 31, 0.26);
+}
+
+:root[data-surface="soft-paper"] .island-eq.is-playing span {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .island-btn {
+  background: rgba(38, 35, 31, 0.06);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-btn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-btn.is-close:hover {
+  background: rgba(168, 56, 63, 0.15);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-mute-btn.is-muted {
+  background: rgba(168, 56, 63, 0.14);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-mic-btn {
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-mic-btn:hover:not(:disabled):not(.is-muted) {
+  background: rgba(78, 110, 93, 0.16);
+  border-color: rgba(78, 110, 93, 0.36);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-mic-btn.is-muted,
+:root[data-surface="soft-paper"] .top-mic-btn.is-muted {
+  background: rgba(168, 56, 63, 0.15);
+  border-color: rgba(168, 56, 63, 0.36);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-mic-btn.is-muted:hover:not(:disabled),
+:root[data-surface="soft-paper"] .top-mic-btn.is-muted:hover:not(:disabled) {
+  background: rgba(168, 56, 63, 0.22);
+  border-color: rgba(168, 56, 63, 0.48);
+  color: #742228;
+}
+
+:root[data-surface="soft-paper"] :is(.island-awake-btn, .keep-awake-btn) {
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.island-awake-btn, .keep-awake-btn):hover {
+  background: rgba(161, 108, 28, 0.14);
+  border-color: rgba(161, 108, 28, 0.34);
+  color: #7c5214;
+}
+
+:root[data-surface="soft-paper"] :is(.island-awake-btn, .keep-awake-btn).is-active {
+  background: rgba(161, 108, 28, 0.18);
+  border-color: rgba(161, 108, 28, 0.42);
+  color: #6e4710;
+}
+
+:root[data-surface="soft-paper"] .island-awake-btn.is-expanded {
+  box-shadow: 0 0 0 1px rgba(161, 108, 28, 0.32);
+}
+
+:root[data-surface="soft-paper"] :is(.island-awake-dot, .keep-awake-dot) {
+  background: #9a6518;
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] .island-awake-chips {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .island-awake-chip {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .island-awake-chip:not(.is-active):hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-awake-chip.is-active {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .island-vol-target {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: rgba(78, 110, 93, 0.3);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-vol-target:hover {
+  background: rgba(78, 110, 93, 0.22);
+  border-color: rgba(78, 110, 93, 0.44);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-vol-target.is-system,
+:root[data-surface="soft-paper"] .island-device-btn {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.island-vol-target.is-system, .island-device-btn):hover,
+:root[data-surface="soft-paper"] :is(.island-vol-target, .island-device-btn).is-expanded {
+  background: var(--paper-hover);
+  border-color: rgba(38, 35, 31, 0.22);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.island-vol-slider, .island-mixer-slider) {
+  background: rgba(38, 35, 31, 0.18);
+}
+
+:root[data-surface="soft-paper"] :is(.island-vol-slider, .island-mixer-slider)::-webkit-slider-thumb {
+  background: var(--paper-card);
+  border-color: var(--paper-accent);
+  box-shadow: 0 1px 3px rgba(38, 35, 31, 0.22);
+}
+
+:root[data-surface="soft-paper"] :is(.island-vol-slider, .island-mixer-slider):hover::-webkit-slider-thumb {
+  background: var(--paper-on-accent);
+  box-shadow: 0 0 0 3px rgba(78, 110, 93, 0.2);
+}
+
+:root[data-surface="soft-paper"] :is(.island-mixer-row, .island-device-row):hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .island-device-row.is-active {
+  background: rgba(78, 110, 93, 0.16);
+  border-color: rgba(78, 110, 93, 0.32);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-device-row.is-active :is(.island-device-row-icon, .island-device-check) {
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] :is(.island-mixer-auto-btn:not(.is-active), .island-mixer-mute, .island-mixer-media-btn, .island-mixer-hide-btn, .island-mixer-quiet-btn, .island-device-row-icon) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.island-mixer-auto-btn:not(.is-active), .island-mixer-mute, .island-mixer-media-btn, .island-mixer-hide-btn, .island-mixer-quiet-btn):hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.is-sys-notif:hover {
+  background: #cfc8ba;
+  border-color: rgba(38, 35, 31, 0.24);
+}
+
+:root[data-surface="soft-paper"] .island-sys-icon {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .island-sys-media-badge {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .island-sys-queue-badge {
+  background: rgba(78, 110, 93, 0.16);
+  border-color: rgba(78, 110, 93, 0.32);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-sys-icon-btn {
+  background: rgba(38, 35, 31, 0.06);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .island-capsule:hover .island-sys-icon-btn {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-sys-icon-btn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-sys-icon-btn:is(.is-close, .is-block):hover {
+  background: rgba(168, 56, 63, 0.16);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-sys-scroll-fade {
+  background: linear-gradient(180deg, rgba(213, 206, 191, 0) 0%, rgba(213, 206, 191, 0.96) 100%);
+}
+
+:root[data-surface="soft-paper"] .island-sys-media-wrap {
+  border-color: var(--paper-border);
+  background: var(--paper-elev);
+}
+
+:root[data-surface="soft-paper"] .island-toast-icon {
+  background: rgba(78, 110, 93, 0.14);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-toast-close {
+  background: rgba(38, 35, 31, 0.07);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .island-toast-close:hover {
+  background: rgba(168, 56, 63, 0.16);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-toast-btn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-toast-progress-track {
+  background: rgba(38, 35, 31, 0.11);
+}
+
+:root[data-surface="soft-paper"] .island-toast-progress-bar {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-warn {
+  border-color: rgba(161, 108, 28, 0.42);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-warn .island-toast-icon {
+  background: rgba(161, 108, 28, 0.16);
+  color: #7c5214;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-warn .island-toast-badge {
+  color: #7c5214;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-warn .island-toast-progress-bar {
+  background: #9a6518;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-critical {
+  border-color: rgba(168, 56, 63, 0.44);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-critical .island-toast-icon {
+  background: rgba(168, 56, 63, 0.16);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-critical .island-toast-badge {
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.toast-urgency-critical .island-toast-progress-bar {
+  background: #a8383f;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-mic-muted {
+  background: #d9cac5;
+  border-color: rgba(168, 56, 63, 0.36);
+  box-shadow: 0 6px 18px rgba(38, 35, 31, 0.12) !important;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-mic-muted .island-toast-icon {
+  background: rgba(168, 56, 63, 0.15);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-mic-muted .island-toast-progress-bar {
+  background: #a8383f;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-mic-unmuted {
+  background: #ccd5cc;
+  border-color: rgba(78, 110, 93, 0.38);
+  box-shadow: 0 6px 18px rgba(38, 35, 31, 0.12) !important;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-mic-unmuted .island-toast-icon {
+  background: rgba(78, 110, 93, 0.16);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-mic-unmuted .island-toast-progress-bar {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.island-capsule.island-toast-mic-muted, .island-capsule.island-toast-mic-unmuted) .island-toast-title {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.island-capsule.island-toast-mic-muted, .island-capsule.island-toast-mic-unmuted) .island-toast-subtitle {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.island-capsule.island-toast-mic-muted, .island-capsule.island-toast-mic-unmuted) .island-toast-progress-track {
+  background: rgba(38, 35, 31, 0.11);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-ocr-ok {
+  border-color: rgba(45, 92, 108, 0.36);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-ocr-ok .island-toast-icon {
+  background: rgba(45, 92, 108, 0.14);
+  color: #2d5c6c;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-ocr-ok .island-toast-progress-bar {
+  background: #3a6b7c;
+}
+
+:root[data-surface="soft-paper"] :is(.island-capsule.island-toast-ocr-empty, .island-capsule.island-toast-keep-awake, .island-capsule.island-toast-deadline-reminder) {
+  border-color: rgba(161, 108, 28, 0.36);
+}
+
+:root[data-surface="soft-paper"] :is(.island-capsule.island-toast-ocr-empty, .island-capsule.island-toast-keep-awake, .island-capsule.island-toast-deadline-reminder) .island-toast-icon {
+  background: rgba(161, 108, 28, 0.16);
+  color: #7c5214;
+}
+
+:root[data-surface="soft-paper"] :is(.island-capsule.island-toast-keep-awake, .island-capsule.island-toast-deadline-reminder) .island-toast-progress-bar {
+  background: #9a6518;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-pomodoro {
+  border-color: rgba(78, 110, 93, 0.38);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-pomodoro .island-toast-icon {
+  background: rgba(78, 110, 93, 0.16);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-pomodoro .island-toast-progress-bar {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-deadline-expired {
+  border-color: rgba(168, 56, 63, 0.42);
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-deadline-expired .island-toast-icon {
+  background: rgba(168, 56, 63, 0.16);
+  color: #8c2b32;
+}
+
+:root[data-surface="soft-paper"] .island-capsule.island-toast-deadline-expired .island-toast-progress-bar {
+  background: #a8383f;
+}
+
+:root[data-surface="soft-paper"] .island-toast-color-swatch {
+  border-color: rgba(38, 35, 31, 0.25);
+  box-shadow: none;
+}
+
+/* --- 15. Data & Sync Settings Section (all 4 shells) --------------------- */
+:root[data-surface="slate-noir"] :is(.slate-storage-path, .slate-storage-conflict, .slate-storage-backup-row) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="material-you"] :is(.slate-storage-path, .slate-storage-conflict, .slate-storage-backup-row) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 12px;
+}
+
+:root[data-surface="material-you"] .slate-storage-badge.is-sync {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="native-fluent"] :is(.slate-storage-path, .slate-storage-conflict, .slate-storage-backup-row) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] :is(.slate-storage-path, .slate-storage-conflict, .slate-storage-backup-row) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-storage-size, .slate-storage-hint, .slate-storage-conflict-meta, .slate-storage-empty, .slate-storage-toggle) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .slate-storage-badge {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .slate-storage-badge.is-sync {
+  background: rgba(78, 110, 93, 0.16);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .slate-storage-conflict-title {
+  color: var(--paper-ink);
 }

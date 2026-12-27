@@ -11,6 +11,7 @@ import {
 import { SCHEDULE_STORAGE_KEY } from './schedule.js';
 import { HABITS_STORAGE_KEY, initHabitReminders } from './habits.js';
 import { LINKS_STORAGE_KEY } from './links.js';
+import { initStorageSync, flushStorageSync, applyHydratedEntries } from './storage-sync.js';
 import { createChromeIconSvg, createWidgetIconSvg } from './ui-icons.js';
 import {
   formatDeadlineCountdown,
@@ -60,7 +61,8 @@ const LAST_WORKSPACE_KEY = 'slate_last_workspace';
 const SETTINGS_KEY = 'slate_settings';
 const SPACE_THEMES_KEY = 'slate_space_themes';
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  const storageSyncInit = await initStorageSync();
   // Capture before initAllWorkspaces() writes default slate_workspace_* keys on a fresh install.
   const hasExistingUserProfileAtBoot = (() => {
     try {
@@ -83,6 +85,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
   applyTranslations(document);
   initI18n();
+  if (storageSyncInit?.recoveredFromBackup) {
+    setTimeout(() => {
+      tauriInvoke('push_island_notification', {
+        payload: {
+          id: 'storage-recovered',
+          kind: 'info',
+          title: t('storage.recoveredToastTitle'),
+          subtitle: t('storage.recoveredToastSub'),
+          urgency: 'normal',
+          durationMs: 6000,
+          sound: 'normal',
+          interactive: false,
+          actions: [],
+        },
+      }).catch(() => {});
+    }, 1200);
+  }
   initSurface({ windowKind: 'main' }).then(() => {
     syncSurfaceForSpace(getSpaceTheme(activeSpaceId).surfaceShell);
   });
@@ -3331,6 +3350,7 @@ document.addEventListener('DOMContentLoaded', () => {
               hasWarn ? 'backup.restoreSuccessWithHotkeyWarn' : 'backup.restoreSuccessReloading',
               false,
             );
+            await flushStorageSync();
             setTimeout(() => window.location.reload(), 500);
           } catch (err) {
             backupRestoreBtn.disabled = false;
@@ -3425,9 +3445,306 @@ document.addEventListener('DOMContentLoaded', () => {
         syncModulesUi();
         modSec.append(modHead, modDesc, modGroupsWrap);
 
+        // --- Data & Sync section (v2.4) ---
+        const dataSyncSec = document.createElement('div');
+        dataSyncSec.className = 'slate-modal-section';
+        const dsHead = document.createElement('div');
+        dsHead.className = 'slate-storage-head';
+        const dsTitle = document.createElement('div');
+        dsTitle.className = 'slate-section-label';
+        const dsBadge = document.createElement('span');
+        dsBadge.className = 'slate-storage-badge';
+        const dsSize = document.createElement('span');
+        dsSize.className = 'slate-storage-size';
+        dsHead.append(dsTitle, dsBadge, dsSize);
+
+        const dsPathEl = document.createElement('div');
+        dsPathEl.className = 'slate-storage-path';
+        dsPathEl.textContent = '—';
+
+        const dsBtnRow = document.createElement('div');
+        dsBtnRow.className = 'slate-row';
+        const dsOpenBtn = document.createElement('button');
+        dsOpenBtn.type = 'button';
+        dsOpenBtn.className = 'slate-btn';
+        const dsChangeBtn = document.createElement('button');
+        dsChangeBtn.type = 'button';
+        dsChangeBtn.className = 'slate-btn';
+        const dsResetBtn = document.createElement('button');
+        dsResetBtn.type = 'button';
+        dsResetBtn.className = 'slate-btn';
+        dsResetBtn.hidden = true;
+        dsBtnRow.append(dsOpenBtn, dsChangeBtn, dsResetBtn);
+
+        const dsConflictCard = document.createElement('div');
+        dsConflictCard.className = 'slate-storage-conflict';
+        dsConflictCard.hidden = true;
+        const dsConflictTitle = document.createElement('div');
+        dsConflictTitle.className = 'slate-storage-conflict-title';
+        const dsConflictMeta = document.createElement('div');
+        dsConflictMeta.className = 'slate-storage-conflict-meta';
+        const dsConflictActs = document.createElement('div');
+        dsConflictActs.className = 'slate-storage-conflict-actions';
+        const dsUseFolderBtn = document.createElement('button');
+        dsUseFolderBtn.type = 'button';
+        dsUseFolderBtn.className = 'slate-btn slate-btn-primary';
+        const dsOverwriteBtn = document.createElement('button');
+        dsOverwriteBtn.type = 'button';
+        dsOverwriteBtn.className = 'slate-btn';
+        const dsConflictCancelBtn = document.createElement('button');
+        dsConflictCancelBtn.type = 'button';
+        dsConflictCancelBtn.className = 'slate-btn';
+        dsConflictActs.append(dsUseFolderBtn, dsOverwriteBtn, dsConflictCancelBtn);
+        dsConflictCard.append(dsConflictTitle, dsConflictMeta, dsConflictActs);
+
+        const dsHint = document.createElement('div');
+        dsHint.className = 'slate-storage-hint';
+
+        const dsBackupsToggle = document.createElement('button');
+        dsBackupsToggle.type = 'button';
+        dsBackupsToggle.className = 'slate-storage-toggle';
+        const dsBackupsToggleLbl = document.createElement('span');
+        dsBackupsToggle.append(createChromeIconSvg('chevron-right', 12), dsBackupsToggleLbl);
+        const dsBackupsList = document.createElement('div');
+        dsBackupsList.className = 'slate-storage-backups';
+        dsBackupsList.hidden = true;
+
+        const dsStatusEl = document.createElement('div');
+        dsStatusEl.className = 'slate-modal-status slate-backup-status';
+
+        let dsState = null;
+        let dsBackups = [];
+        let dsBackupsOpen = false;
+        let dsPendingDir = null;
+        let dsPendingInspect = null;
+        let dsConfirmBackup = null;
+        let dsStatusKey = null;
+        let dsStatusIsErr = false;
+
+        const formatStorageBytes = (bytes) => {
+          const n = Math.max(0, Number(bytes) || 0);
+          if (n >= 1024 * 1024) {
+            return t('storage.unitMb', { value: (n / (1024 * 1024)).toFixed(1) });
+          }
+          if (n >= 1024) {
+            return t('storage.unitKb', { value: Math.max(1, Math.round(n / 1024)) });
+          }
+          return t('storage.unitBytes', { value: Math.round(n) });
+        };
+
+        const setDsStatus = (key, isErr) => {
+          dsStatusKey = key;
+          dsStatusIsErr = Boolean(isErr);
+          dsStatusEl.textContent = key ? t(key) : '';
+          dsStatusEl.classList.toggle('is-error', dsStatusIsErr);
+        };
+
+        const renderDsConflict = () => {
+          if (!dsPendingDir || !dsPendingInspect) {
+            dsConflictCard.hidden = true;
+            return;
+          }
+          dsConflictCard.hidden = false;
+          dsConflictTitle.textContent = t('storage.conflictTitle');
+          dsConflictMeta.textContent = t('storage.conflictMeta', {
+            count: dsPendingInspect.entry_count || 0,
+            date: formatBackupDate(dsPendingInspect.updated_at_ms),
+          });
+          dsUseFolderBtn.textContent = t('storage.useFolderBtn');
+          dsOverwriteBtn.textContent = t('storage.overwriteBtn');
+          dsConflictCancelBtn.textContent = t('common.cancel');
+        };
+
+        const renderDsBackups = () => {
+          dsBackupsToggle.classList.toggle('is-open', dsBackupsOpen);
+          dsBackupsList.hidden = !dsBackupsOpen;
+          dsBackupsToggleLbl.textContent = t('storage.backupsToggle');
+          if (!dsBackupsOpen) return;
+          if (!dsBackups.length) {
+            const empty = document.createElement('div');
+            empty.className = 'slate-storage-empty';
+            empty.textContent = t('storage.backupsEmpty');
+            dsBackupsList.replaceChildren(empty);
+            return;
+          }
+          dsBackupsList.replaceChildren(
+            ...dsBackups.map((item) => {
+              const row = document.createElement('div');
+              row.className = 'slate-storage-backup-row';
+              const meta = document.createElement('span');
+              meta.className = 'slate-storage-backup-meta';
+              meta.textContent = `${item.date} · ${formatStorageBytes(item.size_bytes)}`;
+              const acts = document.createElement('div');
+              acts.className = 'slate-storage-backup-acts';
+              if (dsConfirmBackup === item.filename) {
+                const confirmBtn = document.createElement('button');
+                confirmBtn.type = 'button';
+                confirmBtn.className = 'slate-btn slate-btn-primary';
+                confirmBtn.textContent = t('storage.confirmRestoreBtn');
+                confirmBtn.addEventListener('click', async () => {
+                  confirmBtn.disabled = true;
+                  try {
+                    const entries = await tauriInvoke('storage_restore_backup', {
+                      filename: item.filename,
+                    });
+                    applyHydratedEntries(entries, Date.now());
+                    setDsStatus('storage.reloadingStatus', false);
+                    setTimeout(() => window.location.reload(), 450);
+                  } catch {
+                    setDsStatus('storage.errRestoreFailed', true);
+                    dsConfirmBackup = null;
+                    renderDsBackups();
+                  }
+                });
+                const cancelB = document.createElement('button');
+                cancelB.type = 'button';
+                cancelB.className = 'slate-btn';
+                cancelB.textContent = t('common.cancel');
+                cancelB.addEventListener('click', () => {
+                  dsConfirmBackup = null;
+                  renderDsBackups();
+                });
+                acts.append(confirmBtn, cancelB);
+              } else {
+                const restBtn = document.createElement('button');
+                restBtn.type = 'button';
+                restBtn.className = 'slate-btn';
+                restBtn.textContent = t('storage.restoreBtn');
+                restBtn.addEventListener('click', () => {
+                  dsConfirmBackup = item.filename;
+                  renderDsBackups();
+                });
+                acts.append(restBtn);
+              }
+              row.append(meta, acts);
+              return row;
+            }),
+          );
+        };
+
+        const renderDataSyncUI = () => {
+          dsTitle.textContent = t('storage.sectionTitle');
+          dsOpenBtn.textContent = t('storage.openFolderBtn');
+          dsChangeBtn.textContent = t('storage.changeFolderBtn');
+          dsResetBtn.textContent = t('storage.resetDefaultBtn');
+          dsHint.textContent = t('storage.syncHint');
+          if (dsState) {
+            const isSync = Boolean(dsState.is_custom_dir);
+            dsBadge.textContent = isSync ? t('storage.badgeSync') : t('storage.badgeDefault');
+            dsBadge.classList.toggle('is-sync', isSync);
+            dsSize.textContent = t('storage.sizeLabel', {
+              size: formatStorageBytes(dsState.file_size_bytes),
+            });
+            dsPathEl.textContent = dsState.data_dir || '—';
+            dsPathEl.title = dsState.data_dir || '';
+            dsResetBtn.hidden = !isSync;
+          } else {
+            dsBadge.textContent = t('storage.badgeDefault');
+            dsBadge.classList.remove('is-sync');
+            dsSize.textContent = '';
+          }
+          renderDsConflict();
+          renderDsBackups();
+          if (dsStatusKey) dsStatusEl.textContent = t(dsStatusKey);
+        };
+
+        const applyDataDirSwitch = async (newDir, copyExisting) => {
+          dsOpenBtn.disabled = true;
+          dsChangeBtn.disabled = true;
+          dsResetBtn.disabled = true;
+          dsUseFolderBtn.disabled = true;
+          dsOverwriteBtn.disabled = true;
+          try {
+            if (copyExisting) await flushStorageSync();
+            const res = await tauriInvoke('storage_set_data_dir', { newDir, copyExisting });
+            if (res?.exists && res.entries && typeof res.entries === 'object') {
+              applyHydratedEntries(res.entries, res.updated_at_ms || 0);
+            }
+            dsPendingDir = null;
+            dsPendingInspect = null;
+            renderDsConflict();
+            setDsStatus(
+              newDir === null ? 'storage.folderResetStatus' : 'storage.reloadingStatus',
+              false,
+            );
+            setTimeout(() => window.location.reload(), 450);
+          } catch {
+            setDsStatus('storage.errSwitchFailed', true);
+            dsOpenBtn.disabled = false;
+            dsChangeBtn.disabled = false;
+            dsResetBtn.disabled = false;
+            dsUseFolderBtn.disabled = false;
+            dsOverwriteBtn.disabled = false;
+          }
+        };
+
+        dsOpenBtn.addEventListener('click', () => {
+          tauriInvoke('storage_open_data_dir').catch(() => setDsStatus('storage.errOpenFailed', true));
+        });
+        dsChangeBtn.addEventListener('click', async () => {
+          setDsStatus(null, false);
+          try {
+            const picked = await tauriInvoke('storage_pick_data_dir');
+            if (!picked) return;
+            const info = await tauriInvoke('storage_inspect_dir', { path: picked });
+            if (info?.has_existing_data) {
+              dsPendingDir = picked;
+              dsPendingInspect = info;
+              renderDsConflict();
+            } else {
+              await applyDataDirSwitch(picked, true);
+            }
+          } catch {
+            setDsStatus('storage.errSwitchFailed', true);
+          }
+        });
+        dsResetBtn.addEventListener('click', () => applyDataDirSwitch(null, true));
+        dsUseFolderBtn.addEventListener('click', () => {
+          if (dsPendingDir) applyDataDirSwitch(dsPendingDir, false);
+        });
+        dsOverwriteBtn.addEventListener('click', () => {
+          if (dsPendingDir) applyDataDirSwitch(dsPendingDir, true);
+        });
+        dsConflictCancelBtn.addEventListener('click', () => {
+          dsPendingDir = null;
+          dsPendingInspect = null;
+          renderDsConflict();
+        });
+        dsBackupsToggle.addEventListener('click', async () => {
+          dsBackupsOpen = !dsBackupsOpen;
+          dsConfirmBackup = null;
+          if (dsBackupsOpen) {
+            try {
+              const list = await tauriInvoke('storage_list_backups');
+              dsBackups = Array.isArray(list) ? list : [];
+            } catch {
+              dsBackups = [];
+            }
+          }
+          renderDsBackups();
+        });
+
+        dataSyncSec.append(
+          dsHead,
+          dsPathEl,
+          dsBtnRow,
+          dsConflictCard,
+          dsHint,
+          dsBackupsToggle,
+          dsBackupsList,
+          dsStatusEl,
+        );
+        renderDataSyncUI();
+        tauriInvoke('storage_load')
+          .then((res) => {
+            dsState = res;
+            renderDataSyncUI();
+          })
+          .catch(() => {});
+
         backupSec.append(backupTitle, backupDesc, backupClipLabel, backupBtnRow, backupPreviewCard, backupStatusEl);
 
-        body.append(sec, statusEl, modSec, hkSec, backupSec, updSec, guideSec);
+        body.append(sec, statusEl, modSec, hkSec, dataSyncSec, backupSec, updSec, guideSec);
 
         const renderUpdateSection = () => {
           if (!updSec.isConnected) return false;
@@ -3968,6 +4285,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           renderHotkeysUI();
           if (hkStatusKey) hkStatusEl.textContent = t(hkStatusKey);
+          renderDataSyncUI();
           backupTitle.textContent = t('backup.sectionTitle');
           backupDesc.textContent = t('backup.sectionDesc');
           backupClipSpan.textContent = t('backup.includeClipboard');
@@ -4287,6 +4605,7 @@ document.addEventListener('DOMContentLoaded', () => {
       localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
     });
 
+    await flushStorageSync();
     window.location.reload();
   };
 

@@ -4814,6 +4814,154 @@ body.slate-sleeping *::after {
   color: #fca5a5;
 }
 
+/* ---------- Settings Data & Sync (v2.4) ---------- */
+
+.slate-storage-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slate-storage-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+.slate-storage-badge.is-sync {
+  background: rgba(var(--accent-rgb), 0.2);
+  color: #c7d2fe;
+}
+
+.slate-storage-size {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: #9ca3af;
+  font-variant-numeric: tabular-nums;
+}
+
+.slate-storage-path {
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.22);
+  color: #e5e7eb;
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slate-storage-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #9ca3af;
+}
+
+.slate-storage-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(var(--accent-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-rgb), 0.28);
+}
+
+.slate-storage-conflict[hidden] {
+  display: none !important;
+}
+
+.slate-storage-conflict-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.slate-storage-conflict-meta {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.slate-storage-conflict-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.slate-storage-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 3px 0;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  opacity: 0.82;
+}
+
+.slate-storage-toggle:hover {
+  opacity: 1;
+}
+
+.slate-storage-toggle svg {
+  transition: transform 140ms ease;
+}
+
+.slate-storage-toggle.is-open svg {
+  transform: rotate(90deg);
+}
+
+.slate-storage-backups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.slate-storage-backups[hidden] {
+  display: none !important;
+}
+
+.slate-storage-backup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.slate-storage-backup-meta {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.slate-storage-backup-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slate-storage-empty {
+  font-size: 11.5px;
+  color: #9ca3af;
+  padding: 2px 0;
+}
+
 /* ---------- PC Power Timer Modal (v1.8.0) ---------- */
 
 .ptimer-root {

@@ -292,7 +292,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
   const buildStep1 = (slide) => {
     const visual = el('div', 'slate-tour-visual is-guide');
     const row = el('div', 'tour-mini-chips');
-    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', currentVersion ? `v${currentVersion}` : 'v2.3.0'));
+    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', currentVersion ? `v${currentVersion}` : 'v2.4.0'));
     const shells = el('div', 'tour-mini-dock');
     SHELL_NAMES.forEach((name, idx) => {
       shells.appendChild(el('span', `tour-mini-pill${idx === 0 ? ' is-active' : ''}`, name));

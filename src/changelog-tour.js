@@ -4,6 +4,15 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.4.0',
+    slides: [
+      { id: 'v240-today', keyPrefix: 'changelog.v240_s1' },
+      { id: 'v240-storage', keyPrefix: 'changelog.v240_s2' },
+      { id: 'v240-perf', keyPrefix: 'changelog.v240_s3' },
+      { id: 'v240-softpaper', keyPrefix: 'changelog.v240_s4' },
+    ],
+  },
+  {
     version: '2.3.0',
     slides: [
       { id: 'v230-modules', keyPrefix: 'changelog.v230_s1' },
@@ -148,7 +157,51 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v230-modules') {
+  if (cardId === 'v240-today') {
+    const icons = el('div', 'tour-mini-chips');
+    ['today', 'schedule', 'habits'].forEach((type) => {
+      const wrap = el('span', 'tour-card-icon');
+      wrap.appendChild(createWidgetIconSvg(type, 16));
+      icons.appendChild(wrap);
+    });
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Today Hub'),
+      el('span', 'tour-mini-chip', '1-Click'),
+      el('span', 'tour-mini-chip', 'Live Sync'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v240-storage') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('folder'),
+      el('span', 'tour-mini-chip', 'slate-data.json'),
+      el('span', 'tour-mini-chip', '7d Backups'),
+      el('span', 'tour-mini-chip', 'Drive / OneDrive'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v240-perf') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Lazy import()'),
+      el('span', 'tour-mini-chip', 'Diagnostics'),
+      el('span', 'tour-mini-chip', 'Hotkeys Status'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v240-softpaper') {
+    const cap = el('div', 'tour-mini-island');
+    const eq = el('div', 'tour-eq');
+    eq.append(el('span'), el('span'), el('span'));
+    cap.append(eq, el('span', '', 'Soft Paper \u00b7 Island'));
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Warm Parchment'),
+      el('span', 'tour-mini-chip', 'Toasts & Media'),
+    );
+    box.append(cap, chips);
+  } else if (cardId === 'v230-modules') {
     const icons = el('div', 'tour-mini-chips');
     ['schedule', 'habits', 'links'].forEach((type) => {
       const wrap = el('span', 'tour-card-icon');

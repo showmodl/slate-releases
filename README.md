@@ -4,8 +4,6 @@
 
 **Modular local-first desktop workspace and system utilities for Windows 11**
 
-[![Latest Release](https://img.shields.io/github/v/release/showmodl/slate-releases?style=for-the-badge&color=6366f1&label=Release)](https://github.com/showmodl/slate-releases/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/showmodl/slate-releases/total?style=for-the-badge&color=10b981&label=Downloads)](https://github.com/showmodl/slate-releases/releases)
 [![Platform](https://img.shields.io/badge/Windows%2011-x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/showmodl/slate-releases/releases/latest)
 [![Stack](https://img.shields.io/badge/Tauri%20v2-Rust-f97316?style=for-the-badge&logo=tauri&logoColor=white)](#tech-stack)
 
@@ -17,12 +15,16 @@
 
 ---
 
-<!-- СЮДА ВСТАВЬ ГЛАВНЫЙ СКРИНШОТ (просто перетащи PNG прямо в редактор GitHub — он сам сгенерирует ссылку) -->
-<!-- ![Slate Workspace](docs/screenshots/hero-workspace.png) -->
+![Slate Workspace](screenshots/hero.png)
 
 ## What is Slate?
 
 **Slate** replaces a dozen scattered tray utilities and browser tabs with one fast, offline-first workspace built on **Tauri v2 + Rust**. No accounts, no subscriptions, no telemetry — your notes, habits, schedules, and files stay on your machine.
+
+<p align="center">
+  <img src="screenshots/settings.png" width="49%" alt="Slate Settings and Themes" />
+  <img src="screenshots/island.png" width="49%" alt="Dynamic Island and Command Palette" />
+</p>
 
 ---
 

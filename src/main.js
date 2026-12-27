@@ -14,6 +14,7 @@ import {
 } from './diagnostics-logger.js';
 import { getLazyModulesStats } from './lazy-modules.js';
 import { mountDiagnosticsSection } from './diagnostics-ui.js';
+import { mountIslandSoundsSettings } from './island-sounds-ui.js';
 import { initHabitReminders } from './habits/reminders.js';
 const SCHEDULE_STORAGE_KEY = 'slate_schedule_v1';
 const HABITS_STORAGE_KEY = 'slate_habits_v1';
@@ -3021,40 +3022,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           t('settings.startupGreetingDesc'),
         );
 
-        const soundField = document.createElement('div');
-        soundField.className = 'slate-monitor-field';
-        const soundLbl = document.createElement('div');
-        soundLbl.className = 'slate-setting-title';
-        soundLbl.textContent = t('settings.notificationSoundLabel');
-        const soundRow = document.createElement('div');
-        soundRow.style.display = 'flex';
-        soundRow.style.alignItems = 'center';
-        soundRow.style.gap = '8px';
-        const soundSelect = document.createElement('select');
-        soundSelect.className = 'slate-select';
-        soundSelect.style.flex = '1';
-        const renderSoundOptions = (selectedValue) => {
-          const cur = selectedValue ?? soundSelect.value ?? 'critical';
-          soundSelect.replaceChildren();
-          [
-            { value: 'off', label: t('settings.soundOff') },
-            { value: 'critical', label: t('settings.soundCritical') },
-            { value: 'all', label: t('settings.soundAll') },
-          ].forEach((item) => {
-            const opt = document.createElement('option');
-            opt.value = item.value;
-            opt.textContent = item.label;
-            soundSelect.appendChild(opt);
-          });
-          soundSelect.value = ['off', 'critical', 'all'].includes(cur) ? cur : 'critical';
-        };
-        renderSoundOptions('critical');
-        const soundTestBtn = document.createElement('button');
-        soundTestBtn.type = 'button';
-        soundTestBtn.className = 'slate-btn';
-        soundTestBtn.textContent = t('settings.soundTestBtn');
-        soundRow.append(soundSelect, soundTestBtn);
-        soundField.append(soundLbl, soundRow);
+        const islandSoundsWrap = document.createElement('div');
+        const islandSoundsCtrl = mountIslandSoundsSettings(islandSoundsWrap, {
+          onStatus: (msg, isErr) => {
+            lastStatusKey = null;
+            statusEl.textContent = msg || '';
+            statusEl.classList.toggle('is-error', Boolean(isErr));
+          },
+        });
 
         const statusEl = document.createElement('div');
         statusEl.className = 'slate-modal-status';
@@ -3074,7 +3049,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           telegramHintRow,
           sourcesBox,
           testNotifRow,
-          soundField,
+          islandSoundsWrap,
         );
 
         const updSec = document.createElement('div');
@@ -4278,7 +4253,6 @@ document.addEventListener('DOMContentLoaded', async () => {
           gameGuardToggle.input.checked = Boolean(currentCfg.disable_hotkeys_in_fullscreen_games);
           renderHotkeysUI();
           greetingToggle.input.checked = currentCfg.startup_greeting_enabled;
-          soundSelect.value = currentCfg.notification_sound_mode;
           monitorSelect.value = currentCfg.target_monitor || '';
           syncCloseBtnTooltip(currentCfg.close_to_tray);
           saveSlateSettings({ startupGreeting: currentCfg.startup_greeting_enabled });
@@ -4355,9 +4329,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           renderNotificationSourceChips();
           greetingToggle.titleEl.textContent = t('settings.startupGreeting');
           if (greetingToggle.descEl) greetingToggle.descEl.textContent = t('settings.startupGreetingDesc');
-          soundLbl.textContent = t('settings.notificationSoundLabel');
-          renderSoundOptions(currentCfg.notification_sound_mode);
-          soundTestBtn.textContent = t('settings.soundTestBtn');
+          islandSoundsCtrl.refreshTexts();
           modTitle.textContent = t('settings.modulesSection');
           modDesc.textContent = t('settings.modulesDesc');
           modEnableAllBtn.textContent = t('settings.modulesEnableAllBtn');
@@ -4494,17 +4466,6 @@ document.addEventListener('DOMContentLoaded', async () => {
           );
         });
 
-        soundSelect.addEventListener('change', () => {
-          const mode = ['off', 'critical', 'all'].includes(soundSelect.value)
-            ? soundSelect.value
-            : 'critical';
-          persistCfg({ notification_sound_mode: mode }, 'settings.statusSoundUpdated');
-        });
-
-        soundTestBtn.addEventListener('click', () => {
-          tauriInvoke('play_notification_sound', { severity: 'normal', force: true }).catch(() => {});
-        });
-
         islandNotifToggle.input.addEventListener('change', () => {
           const enabled = islandNotifToggle.input.checked;
           persistCfg(
@@ -4576,6 +4537,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             unlistenSources();
             unlistenSources = null;
           }
+          islandSoundsCtrl.cleanup();
           if (typeof prevOnCloseModal === 'function') prevOnCloseModal();
           if (recordingField || hkSuspended) stopHotkeyRecording(true);
         });
@@ -4624,6 +4586,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     key === 'slate_ai_local_history' ||
     key === 'slate_widgets_drawer' ||
     key === 'slate_space_themes' ||
+    key === 'slate_island_sounds' ||
     key === 'slate_custom_games' ||
     key === WINDOW_LAYOUTS_KEY ||
     key === HIDE_AFTER_LAYOUT_KEY ||

@@ -22,6 +22,7 @@ mod storage;
 mod screen_tools;
 mod sessions;
 mod settings;
+mod sounds;
 mod startup_toast;
 mod surface;
 mod sys_monitor;
@@ -366,6 +367,10 @@ pub fn run() {
             notifications::open_windows_notification_settings,
             notifications::get_windows_dnd_active,
             notify_sound::play_notification_sound,
+            sounds::sounds_pick_and_import,
+            sounds::sounds_list_custom,
+            sounds::sounds_read_data_url,
+            sounds::sounds_delete_custom,
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,
             startup_toast::accept_startup_toast,

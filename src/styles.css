@@ -5367,6 +5367,235 @@ body.slate-sleeping *::after {
   min-width: 0;
 }
 
+/* ---------- Dynamic Island Sounds Settings Card (v2.5.0) ---------- */
+.island-sounds-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(12, 14, 21, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.island-sounds-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.island-sounds-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  transition: opacity 160ms ease;
+}
+
+.island-sounds-body.is-muted {
+  opacity: 0.56;
+}
+
+.island-sounds-vol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.island-sounds-vol-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  flex-shrink: 0;
+}
+
+.island-sounds-vol input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.island-sounds-vol-val {
+  min-width: 34px;
+  text-align: right;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.island-sounds-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.island-sounds-sublabel {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #9ca3af;
+}
+
+.island-sounds-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.island-sounds-row .slate-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.island-sounds-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.island-sounds-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.island-sounds-icon-btn.is-danger:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+}
+
+.island-sounds-upload-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.island-sounds-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.island-sounds-hint {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.island-sounds-custom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.island-sounds-custom-list[hidden] {
+  display: none !important;
+}
+
+.island-sounds-custom-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.island-sounds-custom-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #e5e7eb;
+}
+
+.island-sounds-custom-size {
+  font-size: 10.5px;
+  color: #9ca3af;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.island-sounds-custom-item .island-sounds-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.island-sounds-cats {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 7px;
+}
+
+.island-sounds-cats summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.island-sounds-cats summary::-webkit-details-marker {
+  display: none;
+}
+
+.island-sounds-chevron {
+  transition: transform 160ms ease;
+}
+
+.island-sounds-cats[open] .island-sounds-chevron {
+  transform: rotate(180deg);
+}
+
+.island-sounds-cats-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.island-sounds-cat-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(0, 1.3fr) 28px;
+  align-items: center;
+  gap: 6px;
+}
+
+.island-sounds-cat-label {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-sounds-cat-select {
+  height: 28px;
+  font-size: 11.5px;
+}
+
+.island-sounds-cat-row .island-sounds-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
 /* ---------- Unified Reusable Pill Switcher Component ---------- */
 .slate-pill-switch {
   display: inline-flex;

@@ -4,6 +4,14 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.5.0',
+    slides: [
+      { id: 'v250-webblock', keyPrefix: 'changelog.v250_s1' },
+      { id: 'v250-sounds', keyPrefix: 'changelog.v250_s2' },
+      { id: 'v250-wallpapers', keyPrefix: 'changelog.v250_s3' },
+    ],
+  },
+  {
     version: '2.4.0',
     slides: [
       { id: 'v240-today', keyPrefix: 'changelog.v240_s1' },
@@ -157,7 +165,40 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v240-today') {
+  if (cardId === 'v250-webblock') {
+    const icons = el('div', 'tour-mini-chips');
+    const wrap = el('span', 'tour-card-icon');
+    wrap.appendChild(createWidgetIconSvg('webclip', 16));
+    icons.appendChild(wrap);
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Locators 2.0'),
+      el('span', 'tour-mini-chip', 'DOM Observer'),
+      el('span', 'tour-mini-chip', 'Step Log'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v250-sounds') {
+    const cap = el('div', 'tour-mini-island');
+    const eq = el('div', 'tour-eq');
+    eq.append(el('span'), el('span'), el('span'));
+    cap.append(eq, el('span', '', '6 Sounds \u00b7 MP3/WAV'));
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('bell'),
+      el('span', 'tour-mini-chip', 'Volume'),
+      el('span', 'tour-mini-chip', 'Categories'),
+    );
+    box.append(cap, chips);
+  } else if (cardId === 'v250-wallpapers') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'All Spaces'),
+      el('span', 'tour-mini-chip', 'Custom Image'),
+      el('span', 'tour-mini-chip', '1-Click Sync'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v240-today') {
     const icons = el('div', 'tour-mini-chips');
     ['today', 'schedule', 'habits'].forEach((type) => {
       const wrap = el('span', 'tour-card-icon');

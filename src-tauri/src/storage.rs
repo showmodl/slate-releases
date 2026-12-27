@@ -583,6 +583,13 @@ fn resolve_active_dir(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String>
     Ok((default_data_dir(app)?, false))
 }
 
+pub fn active_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let _guard = lock_storage();
+    let (dir, _) = resolve_active_dir(app)?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
+    Ok(dir)
+}
+
 #[tauri::command]
 pub fn storage_load(app: tauri::AppHandle) -> Result<StorageLoadResult, String> {
     let _guard = lock_storage();

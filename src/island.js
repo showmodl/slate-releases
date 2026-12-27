@@ -7,6 +7,11 @@ import {
   getBaseSpaceName,
 } from './i18n.js';
 import { initSurface } from './surface.js';
+import {
+  playIslandSound,
+  classifyIslandToastCategory,
+  invalidateCustomSoundCache,
+} from './island-sounds.js';
 
 const AUTO_HIDE_MS = 3500;
 const HIDE_ANIM_MS = 240;
@@ -1000,6 +1005,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     setLayerDom('toast');
     renderActiveToastText(item);
+    if (!item._soundPlayed) {
+      item._soundPlayed = true;
+      playIslandSound(classifyIslandToastCategory(item, false));
+    }
 
     const isInteractive = Boolean(
       item.interactive || (Array.isArray(item.actions) && item.actions.length > 0),
@@ -1137,6 +1146,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     setLayerDom('sys-notif');
     capsule.classList.add('is-sys-notif');
+    if (!item._soundPlayed) {
+      item._soundPlayed = true;
+      playIslandSound('system');
+    }
 
     if (sysIconEl) {
       if (item.iconDataUrl) {
@@ -2761,6 +2774,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (event?.payload) {
         applyKeepAwakeState(event.payload);
       }
+    });
+    listen('slate://island-sounds-changed', (event) => {
+      invalidateCustomSoundCache(event?.payload?.deletedFilename || null);
     });
   }
 

@@ -152,6 +152,8 @@ const webClipEditingSet = new Set();
 const webClipAddingTabSet = new Set();
 const webClipSettingsOpenSet = new Set();
 const webPanelStatusMap = new Map();
+const webPanelReplayMap = new Map();
+const webClipLogOpenSet = new Set();
 let panelRetryTimer = null;
 
 let isLayoutDragging = false;
@@ -281,6 +283,7 @@ function syncActiveWebTabMirror(widget) {
     widget.data.url = '';
     widget.data.selector = '';
     widget.data.actions = [];
+    widget.data.clipProfile = null;
     widget.data.lastHash = '';
     widget.data.hasChanges = false;
     widget.data.siteTheme = normalizeSiteTheme(widget?.data?.siteTheme, widget?.data?.darkMode);
@@ -294,6 +297,7 @@ function syncActiveWebTabMirror(widget) {
   widget.data.url = tab.url || '';
   widget.data.selector = tab.selector || '';
   widget.data.actions = Array.isArray(tab.actions) ? tab.actions : [];
+  widget.data.clipProfile = tab.clipProfile && typeof tab.clipProfile === 'object' ? tab.clipProfile : null;
   widget.data.lastHash = tab.lastHash || '';
   widget.data.hasChanges = Boolean(tab.hasChanges);
   widget.data.siteTheme = tab.siteTheme;
@@ -369,6 +373,8 @@ function removeWebPanel(widgetId) {
   webClipAddingTabSet.delete(widgetId);
   webClipSettingsOpenSet.delete(widgetId);
   webPanelStatusMap.delete(widgetId);
+  webPanelReplayMap.delete(widgetId);
+  webClipLogOpenSet.delete(widgetId);
   queuePanelInvoke('remove_web_panel', { id: panelId });
 }
 
@@ -381,6 +387,7 @@ function syncPanelVisibility(panelId, payload, widgetId = null) {
       (prev.url === payload.url &&
         prev.clipSelector === payload.clipSelector &&
         prev.clipActions === payload.clipActions &&
+        prev.clipProfile === payload.clipProfile &&
         prev.siteTheme === payload.siteTheme &&
         prev.darkMode === payload.darkMode &&
         prev.adblock === payload.adblock &&
@@ -401,7 +408,8 @@ function syncPanelVisibility(panelId, payload, widgetId = null) {
     (!prev ||
       prev.url !== payload.url ||
       prev.clipSelector !== payload.clipSelector ||
-      prev.clipActions !== payload.clipActions);
+      prev.clipActions !== payload.clipActions ||
+      prev.clipProfile !== payload.clipProfile);
 
   // Store requested state immediately to deduplicate rAF spam, then reconcile with Rust reply.
   panelCache.set(panelId, payload);
@@ -614,6 +622,7 @@ function syncAllWebPanels() {
       let url = null;
       let clipSelector = null;
       let clipActions = null;
+      let clipProfile = null;
       let siteTheme = 'auto';
       let darkMode = false;
       let adblock = false;
@@ -631,6 +640,9 @@ function syncAllWebPanels() {
         const sel = typeof widget.data?.selector === 'string' ? widget.data.selector.trim() : '';
         clipSelector = sel || null;
         clipActions = JSON.stringify(Array.isArray(widget.data?.actions) ? widget.data.actions : []);
+        clipProfile = widget.data?.clipProfile && typeof widget.data.clipProfile === 'object'
+          ? JSON.stringify(widget.data.clipProfile)
+          : null;
         siteTheme = normalizeSiteTheme(widget.data?.siteTheme, widget.data?.darkMode);
         darkMode = siteTheme === 'dark';
         adblock = true;
@@ -708,6 +720,7 @@ function syncAllWebPanels() {
               url,
               clipSelector,
               clipActions,
+              clipProfile,
               siteTheme,
               darkMode,
               adblock,
@@ -732,6 +745,7 @@ function syncAllWebPanels() {
             url,
             clipSelector,
             clipActions,
+            clipProfile,
             siteTheme,
             darkMode,
             adblock,
@@ -2244,7 +2258,21 @@ function renderWebClipBody(bodyEl, widget, state) {
   pickBtn.type = 'button';
   pickBtn.className = 'web-drawer-btn';
   const pickLabel = document.createElement('span');
-  pickBtn.append(document.createTextNode('✂ '), pickLabel);
+  pickBtn.append(
+    makeWebClipSvg([
+      ['path', { d: 'M3 7V5a2 2 0 0 1 2-2h2' }],
+      ['path', { d: 'M17 3h2a2 2 0 0 1 2 2v2' }],
+      ['path', { d: 'M21 17v2a2 2 0 0 1-2 2h-2' }],
+      ['path', { d: 'M7 21H5a2 2 0 0 1-2-2v-2' }],
+      ['rect', { x: '7', y: '7', width: '10', height: '10', rx: '1.5' }]
+    ], 12),
+    pickLabel
+  );
+
+  const toggleClipPauseBtn = document.createElement('button');
+  toggleClipPauseBtn.type = 'button';
+  toggleClipPauseBtn.className = 'web-drawer-btn';
+  toggleClipPauseBtn.hidden = true;
 
   const resetClipBtn = document.createElement('button');
   resetClipBtn.type = 'button';
@@ -2254,9 +2282,10 @@ function renderWebClipBody(bodyEl, widget, state) {
   const lockBtn = document.createElement('button');
   lockBtn.type = 'button';
   lockBtn.className = 'web-drawer-btn';
-  const lockIcon = document.createElement('span');
+  const lockIconWrap = document.createElement('span');
+  lockIconWrap.className = 'web-drawer-icon';
   const lockLabel = document.createElement('span');
-  lockBtn.append(lockIcon, document.createTextNode(' '), lockLabel);
+  lockBtn.append(lockIconWrap, lockLabel);
 
   const zoomGroup = document.createElement('div');
   zoomGroup.className = 'web-zoom-group';
@@ -2301,8 +2330,72 @@ function renderWebClipBody(bodyEl, widget, state) {
     )
   );
 
-  drawerRow.append(themeGroup, pickBtn, resetClipBtn, lockBtn, zoomGroup, refreshWrap, externalBtn);
+  drawerRow.append(themeGroup, pickBtn, toggleClipPauseBtn, resetClipBtn, lockBtn, zoomGroup, refreshWrap, externalBtn);
   settingsDrawer.append(drawerUrlForm, drawerRow);
+
+  // In-flow sector fallback & step log bar strictly above the native WebView2 HWND.
+  const sectorBar = document.createElement('div');
+  sectorBar.className = 'web-sector-bar';
+  sectorBar.hidden = true;
+
+  const sectorHead = document.createElement('div');
+  sectorHead.className = 'web-sector-head';
+  const sectorMsg = document.createElement('div');
+  sectorMsg.className = 'web-sector-msg';
+  const sectorActions = document.createElement('div');
+  sectorActions.className = 'web-sector-actions';
+
+  const makeSectorBtn = (iconPaths, labelText, isPrimary = false) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `web-sector-btn${isPrimary ? ' is-primary' : ''}`;
+    if (iconPaths) b.appendChild(makeWebClipSvg(iconPaths, 12));
+    const sp = document.createElement('span');
+    sp.textContent = labelText;
+    b.appendChild(sp);
+    return { btn: b, labelEl: sp };
+  };
+
+  const sectorRetry = makeSectorBtn([
+    ['path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }],
+    ['path', { d: 'M3 3v5h5' }]
+  ], t('webclip.sectorRetry'));
+  const sectorOpenPage = makeSectorBtn([
+    ['path', { d: 'M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z' }],
+    ['circle', { cx: '12', cy: '12', r: '3' }]
+  ], t('webclip.sectorOpenPage'));
+  const sectorPinNow = makeSectorBtn([
+    ['path', { d: 'M3 7V5a2 2 0 0 1 2-2h2' }],
+    ['path', { d: 'M17 3h2a2 2 0 0 1 2 2v2' }],
+    ['path', { d: 'M21 17v2a2 2 0 0 1-2 2h-2' }],
+    ['path', { d: 'M7 21H5a2 2 0 0 1-2-2v-2' }]
+  ], t('webclip.sectorPinNow'), true);
+  const sectorRerecord = makeSectorBtn([
+    ['circle', { cx: '12', cy: '12', r: '8' }],
+    ['circle', { cx: '12', cy: '12', r: '3' }]
+  ], t('webclip.sectorRerecord'));
+  const sectorLogToggle = makeSectorBtn([
+    ['path', { d: 'M8 6h13' }],
+    ['path', { d: 'M8 12h13' }],
+    ['path', { d: 'M8 18h13' }],
+    ['path', { d: 'M3 6h.01' }],
+    ['path', { d: 'M3 12h.01' }],
+    ['path', { d: 'M3 18h.01' }]
+  ], t('webclip.sectorLog'));
+
+  sectorActions.append(
+    sectorRetry.btn,
+    sectorOpenPage.btn,
+    sectorPinNow.btn,
+    sectorRerecord.btn,
+    sectorLogToggle.btn
+  );
+  sectorHead.append(sectorMsg, sectorActions);
+
+  const sectorLogList = document.createElement('div');
+  sectorLogList.className = 'web-sector-log';
+  sectorLogList.hidden = true;
+  sectorBar.append(sectorHead, sectorLogList);
 
   // Viewport shell strictly below toolbar & settings drawer.
   const viewportShell = document.createElement('div');
@@ -2488,20 +2581,100 @@ function renderWebClipBody(bodyEl, widget, state) {
 
     const hasClip = Boolean(
       (typeof widget.data.selector === 'string' && widget.data.selector.trim()) ||
-        (Array.isArray(widget.data.actions) && widget.data.actions.length > 0)
+        (Array.isArray(widget.data.actions) && widget.data.actions.length > 0) ||
+        Boolean(widget.data.clipProfile)
     );
+    const replayState = webPanelReplayMap.get(widget.id);
+    const isClipPaused = Boolean(replayState?.clipPaused || replayState?.phase === 'pausedManual');
     pickBtn.disabled = !hasUrl && !drawerUrlInput.value.trim();
+    toggleClipPauseBtn.hidden = !hasClip;
+    toggleClipPauseBtn.textContent = isClipPaused ? t('webclip.sectorPinNow') : t('webclip.sectorOpenPage');
     resetClipBtn.hidden = !hasClip;
 
     const isLocked = Boolean(widget.data.locked);
     lockBtn.disabled = !hasUrl;
     lockBtn.classList.toggle('is-active', isLocked);
-    lockIcon.textContent = isLocked ? '🔒' : '🔓';
+    lockIconWrap.replaceChildren(
+      makeWebClipSvg(
+        isLocked
+          ? [
+              ['rect', { x: '4', y: '11', width: '16', height: '10', rx: '2' }],
+              ['path', { d: 'M8 11V7a4 4 0 0 1 8 0v4' }]
+            ]
+          : [
+              ['rect', { x: '4', y: '11', width: '16', height: '10', rx: '2' }],
+              ['path', { d: 'M8 11V7a4 4 0 0 1 7.7-1.4' }]
+            ],
+        12
+      )
+    );
     lockLabel.textContent = isLocked ? t('webclip.clicksOff') : t('webclip.clicksOn');
 
     externalBtn.disabled = !hasUrl;
     if (document.activeElement !== drawerUrlInput) {
       drawerUrlInput.value = widget.data.url || '';
+    }
+  };
+
+  const syncReplayState = () => {
+    const hasClip = Boolean(
+      (typeof widget.data.selector === 'string' && widget.data.selector.trim()) ||
+        (Array.isArray(widget.data.actions) && widget.data.actions.length > 0) ||
+        Boolean(widget.data.clipProfile)
+    );
+    const rs = webPanelReplayMap.get(widget.id);
+    const phase = rs?.phase || 'idle';
+    const isFailed = hasClip && phase === 'failed';
+    const isPaused = hasClip && (Boolean(rs?.clipPaused) || phase === 'pausedManual');
+    const logOpen = webClipLogOpenSet.has(widget.id);
+    const shouldShowBar = isFailed || isPaused || (hasClip && logOpen);
+    const wasHidden = sectorBar.hidden;
+    sectorBar.hidden = !shouldShowBar;
+
+    if (shouldShowBar) {
+      sectorBar.classList.toggle('is-failed', isFailed);
+      sectorBar.classList.toggle('is-paused', isPaused);
+      if (isFailed) {
+        const errTail = rs?.lastError ? ` — ${rs.lastError}` : '';
+        sectorMsg.textContent = `${t('webclip.sectorFailed')}${errTail}`;
+      } else if (isPaused) {
+        sectorMsg.textContent = t('webclip.sectorPausedHint');
+      } else {
+        sectorMsg.textContent = t('webclip.sectorLog');
+      }
+      sectorRetry.btn.hidden = !hasClip;
+      sectorOpenPage.btn.hidden = !hasClip || isPaused;
+      sectorPinNow.btn.hidden = !isPaused;
+      sectorRerecord.btn.hidden = !hasClip;
+      sectorLogToggle.btn.classList.toggle('is-active', logOpen);
+      sectorLogList.hidden = !logOpen;
+      if (logOpen) {
+        sectorLogList.replaceChildren();
+        const trace = Array.isArray(rs?.trace) ? rs.trace : [];
+        if (trace.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'web-sector-log-empty';
+          empty.textContent = t('webclip.sectorLogEmpty');
+          sectorLogList.appendChild(empty);
+        } else {
+          for (const item of trace) {
+            const row = document.createElement('div');
+            row.className = 'web-sector-log-item';
+            const tag = document.createElement('span');
+            tag.className = `web-sector-tag is-${item.status || 'ok'}`;
+            tag.textContent = String(item.status || 'ok').toUpperCase();
+            const txt = document.createElement('span');
+            txt.textContent = `#${item.step} ${item.detail || ''}`;
+            row.append(tag, txt);
+            sectorLogList.appendChild(row);
+          }
+        }
+      }
+    }
+
+    syncToolStates();
+    if (wasHidden !== sectorBar.hidden || logOpen) {
+      scheduleWebPanelsSync();
     }
   };
 
@@ -2656,6 +2829,7 @@ function renderWebClipBody(bodyEl, widget, state) {
         if (urlChanged) {
           activeTab.selector = '';
           activeTab.actions = [];
+          activeTab.clipProfile = null;
           activeTab.lastHash = '';
           activeTab.hasChanges = false;
         }
@@ -2664,6 +2838,8 @@ function renderWebClipBody(bodyEl, widget, state) {
 
     syncActiveWebTabMirror(widget);
     webPanelStatusMap.delete(widget.id);
+    webPanelReplayMap.delete(widget.id);
+    webClipLogOpenSet.delete(widget.id);
     state.changeDotMap?.get(widget.id)?.classList.toggle('is-active', Boolean(widget.data.hasChanges));
     lastRefreshAt.set(widget.id, Date.now());
     drawerUrlInput.value = normalized;
@@ -2673,6 +2849,7 @@ function renderWebClipBody(bodyEl, widget, state) {
     saveWidgets(state.spaceId, state.widgets);
     renderTabs();
     updatePlaceholder();
+    syncReplayState();
     scheduleWebPanelsSync();
   };
 
@@ -2698,6 +2875,11 @@ function renderWebClipBody(bodyEl, widget, state) {
     pickLabel.textContent = t('webclip.pickBlockTitle');
     resetClipBtn.textContent = t('webclip.resetClipBtn');
     resetClipBtn.title = t('webclip.resetClipTitle');
+    sectorRetry.labelEl.textContent = t('webclip.sectorRetry');
+    sectorOpenPage.labelEl.textContent = t('webclip.sectorOpenPage');
+    sectorPinNow.labelEl.textContent = t('webclip.sectorPinNow');
+    sectorRerecord.labelEl.textContent = t('webclip.sectorRerecord');
+    sectorLogToggle.labelEl.textContent = t('webclip.sectorLog');
     errorTitle.textContent = t('webclip.loadErrorTitle');
     errorRetryBtn.textContent = t('webclip.retryBtn');
     errorOpenExtBtn.textContent = t('webclip.openInBrowserBtn');
@@ -2803,19 +2985,55 @@ function renderWebClipBody(bodyEl, widget, state) {
   errorOpenExtBtn.addEventListener('click', () => openInExternalBrowser(widget.data.url));
   errorRetryBtn.addEventListener('click', retryLoad);
 
-  pickBtn.addEventListener('click', () => {
-    const normalized = normalizeHttpUrl(drawerUrlInput.value || widget.data.url);
+  const launchClipperPicker = () => {
+    const startCandidate = widget.data.clipProfile?.startUrl || drawerUrlInput.value || widget.data.url;
+    const normalized = normalizeHttpUrl(startCandidate);
     if (!normalized) {
       drawerUrlInput.classList.add('is-invalid');
       drawerUrlInput.focus();
       return;
     }
-    drawerUrlInput.value = normalized;
+    const displayUrl = normalizeHttpUrl(drawerUrlInput.value || widget.data.url) || normalized;
+    drawerUrlInput.value = displayUrl;
     const activeTab = getActiveWebTab(widget.data);
-    if (activeTab) activeTab.url = normalized;
-    widget.data.url = normalized;
+    if (activeTab && !activeTab.url) activeTab.url = displayUrl;
+    if (!widget.data.url) widget.data.url = displayUrl;
     saveWidgets(state.spaceId, state.widgets);
     queuePanelInvoke('open_clipper_picker', { widgetId: widget.id, url: normalized });
+  };
+
+  pickBtn.addEventListener('click', launchClipperPicker);
+  sectorRerecord.btn.addEventListener('click', launchClipperPicker);
+
+  sectorRetry.btn.addEventListener('click', () => {
+    webClipLogOpenSet.delete(widget.id);
+    const panelId = getWebPanelId(widget.id);
+    queuePanelInvoke('replay_web_panel_sector', { id: panelId });
+  });
+
+  const pauseClipManual = () => {
+    const panelId = getWebPanelId(widget.id);
+    queuePanelInvoke('set_web_panel_clip_paused', { id: panelId, paused: true });
+  };
+
+  const pinClipNow = () => {
+    const panelId = getWebPanelId(widget.id);
+    queuePanelInvoke('pin_web_panel_sector_now', { id: panelId });
+  };
+
+  sectorOpenPage.btn.addEventListener('click', pauseClipManual);
+  sectorPinNow.btn.addEventListener('click', pinClipNow);
+  toggleClipPauseBtn.addEventListener('click', () => {
+    const rs = webPanelReplayMap.get(widget.id);
+    const isPaused = Boolean(rs?.clipPaused || rs?.phase === 'pausedManual');
+    if (isPaused) pinClipNow();
+    else pauseClipManual();
+  });
+
+  sectorLogToggle.btn.addEventListener('click', () => {
+    if (webClipLogOpenSet.has(widget.id)) webClipLogOpenSet.delete(widget.id);
+    else webClipLogOpenSet.add(widget.id);
+    syncReplayState();
   });
 
   resetClipBtn.addEventListener('click', () => {
@@ -2823,17 +3041,22 @@ function renderWebClipBody(bodyEl, widget, state) {
     if (activeTab) {
       activeTab.selector = '';
       activeTab.actions = [];
+      activeTab.clipProfile = null;
       activeTab.lastHash = '';
       activeTab.hasChanges = false;
     }
     widget.data.selector = '';
     widget.data.actions = [];
+    widget.data.clipProfile = null;
     widget.data.lastHash = '';
     widget.data.hasChanges = false;
+    webPanelReplayMap.delete(widget.id);
+    webClipLogOpenSet.delete(widget.id);
     state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
     panelCache.delete(getWebPanelId(widget.id));
     saveWidgets(state.spaceId, state.widgets);
     syncToolStates();
+    syncReplayState();
     scheduleWebPanelsSync();
   });
 
@@ -2856,6 +3079,7 @@ function renderWebClipBody(bodyEl, widget, state) {
     updatePlaceholder,
     renderTabs,
     syncLoadState,
+    syncReplayState,
     syncFromClip: (nextUrl) => {
       drawerUrlInput.value = nextUrl;
       drawerUrlInput.classList.remove('is-invalid');
@@ -2864,8 +3088,10 @@ function renderWebClipBody(bodyEl, widget, state) {
       webClipAddingTabSet.delete(widget.id);
       webClipEditingSet.delete(widget.id);
       webPanelStatusMap.delete(widget.id);
+      webClipLogOpenSet.delete(widget.id);
       renderTabs();
       updatePlaceholder();
+      syncReplayState();
     }
   });
   if (!lastRefreshAt.has(widget.id)) {
@@ -2873,7 +3099,8 @@ function renderWebClipBody(bodyEl, widget, state) {
   }
 
   syncTexts();
-  bodyEl.append(toolbar, settingsDrawer, viewportShell);
+  syncReplayState();
+  bodyEl.append(toolbar, settingsDrawer, sectorBar, viewportShell);
 }
 
 function animateWindowTransition(cardEl, durationMs = 190, onDone) {
@@ -4468,20 +4695,34 @@ function bindClipperEvents() {
     if (!found || found.widget.type !== 'webclip') return;
 
     const { state, widget } = found;
-    const nextUrl = normalizeHttpUrl(payload.url) || widget.data.url;
+    const nextUrl = normalizeHttpUrl(payload.targetUrl || payload.url) || widget.data.url;
+    const startUrl = normalizeHttpUrl(payload.startUrl) || nextUrl;
+    const actions = Array.isArray(payload.actions) ? payload.actions.slice(0, 20) : [];
+    const targetLocators = payload.targetLocators && typeof payload.targetLocators === 'object'
+      ? payload.targetLocators
+      : { css: String(payload.selector).trim() };
+    const clipProfile = {
+      startUrl,
+      targetUrl: nextUrl,
+      targetLocators,
+      actions
+    };
     widget.data.url = nextUrl;
     widget.data.selector = String(payload.selector).trim();
-    widget.data.actions = Array.isArray(payload.actions) ? payload.actions.slice(0, 20) : [];
+    widget.data.actions = actions;
+    widget.data.clipProfile = clipProfile;
     widget.data.lastHash = '';
     widget.data.hasChanges = false;
     const activeTab = getActiveWebTab(widget.data);
     if (activeTab) {
       activeTab.url = nextUrl;
       activeTab.selector = widget.data.selector;
-      activeTab.actions = widget.data.actions;
+      activeTab.actions = actions;
+      activeTab.clipProfile = clipProfile;
       activeTab.lastHash = '';
       activeTab.hasChanges = false;
     }
+    webPanelReplayMap.delete(widget.id);
 
     state.changeDotMap?.get(widget.id)?.classList.remove('is-active');
     const ui = state.webClipUiMap?.get(widget.id);
@@ -4510,6 +4751,15 @@ function bindClipperEvents() {
     } else if (payload.status === 'loaded') {
       setWebPanelLoadState(widgetId, { status: 'loaded', error: '' });
     }
+  });
+
+  listen('slate:webpanel-replay-state', (event) => {
+    const payload = event?.payload;
+    if (!payload || !payload.panelId || !String(payload.panelId).startsWith(WEBPANEL_PREFIX)) return;
+    const widgetId = String(payload.panelId).slice(WEBPANEL_PREFIX.length);
+    webPanelReplayMap.set(widgetId, payload);
+    const found = findWidgetById(widgetId);
+    found?.state?.webClipUiMap?.get(widgetId)?.syncReplayState?.();
   });
 
   const handleMainWindowWake = () => {

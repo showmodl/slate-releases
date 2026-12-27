@@ -606,14 +606,6 @@ pub fn push_system_notification(
     app: &tauri::AppHandle,
     payload: crate::notifications::SystemNotificationPayload,
 ) {
-    let sound_mode = app
-        .try_state::<crate::settings::SettingsState>()
-        .map(|s| s.notification_sound_mode())
-        .unwrap_or_else(|| "critical".to_string());
-    if sound_mode == "all" {
-        crate::notify_sound::play_for_severity(&sound_mode, "normal");
-    }
-
     if !ISLAND_JS_READY.load(Ordering::SeqCst) {
         if let Ok(mut q) = pending_sys_queue().lock() {
             if q.len() >= 10 {
@@ -668,14 +660,6 @@ pub fn push_notification_internal(
     } else {
         "none".to_string()
     };
-
-    if payload.sound != "none" {
-        let mode = app
-            .try_state::<crate::settings::SettingsState>()
-            .map(|s| s.notification_sound_mode())
-            .unwrap_or_else(|| "critical".to_string());
-        crate::notify_sound::play_for_severity(&mode, &payload.sound);
-    }
 
     if !ISLAND_JS_READY.load(Ordering::SeqCst) {
         if let Ok(mut q) = pending_queue().lock() {

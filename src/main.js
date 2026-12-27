@@ -14,6 +14,7 @@ import {
 } from './diagnostics-logger.js';
 import { getLazyModulesStats } from './lazy-modules.js';
 import { mountDiagnosticsSection } from './diagnostics-ui.js';
+import { mountIslandSoundsSettings } from './island-sounds-ui.js';
 import { initHabitReminders } from './habits/reminders.js';
 const SCHEDULE_STORAGE_KEY = 'slate_schedule_v1';
 const HABITS_STORAGE_KEY = 'slate_habits_v1';
@@ -227,13 +228,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
   ];
 
+  const GLOBAL_WALLPAPER_ID = '__global__';
   const wallpaperLayerA = document.getElementById('workspace-wallpaper-layer');
   const wallpaperLayerB = document.getElementById('workspace-wallpaper-layer-b');
   const wallpaperDimEl = document.getElementById('workspace-wallpaper-dim');
   const wpLayers = [wallpaperLayerA, wallpaperLayerB].filter(Boolean);
   let activeWpSlot = 0;
   let currentBgKey = '';
+  let wallpaperCacheRev = 0;
   const wallpaperCache = new Map();
+
+  function setWallpaperCache(spaceKey, dataUrl) {
+    wallpaperCacheRev += 1;
+    wallpaperCache.set(spaceKey, { dataUrl: dataUrl || '', rev: wallpaperCacheRev });
+  }
+
+  function clearNonGlobalWallpaperCache() {
+    for (const key of Array.from(wallpaperCache.keys())) {
+      if (key !== GLOBAL_WALLPAPER_ID) wallpaperCache.delete(key);
+    }
+  }
 
   function loadAllSpaceThemes() {
     try {
@@ -248,31 +262,77 @@ document.addEventListener('DOMContentLoaded', async () => {
   function saveAllSpaceThemes(all) {
     try {
       localStorage.setItem(SPACE_THEMES_KEY, JSON.stringify(all));
+      window.__slateFlushStorage?.();
     } catch {
       // ignore storage failure
     }
   }
 
+  function hasSpaceWallpaperOverride(raw) {
+    if (raw && typeof raw.wallpaperOverride === 'boolean') return raw.wallpaperOverride;
+    return Boolean(raw && (raw.bgType === 'gradient' || raw.bgType === 'image'));
+  }
+
+  function extractWallpaperFields(src) {
+    const bgType =
+      src?.bgType === 'gradient' || src?.bgType === 'image' ? src.bgType : 'default';
+    const gradientId = GRADIENT_PRESETS.some((g) => g.id === src?.gradientId)
+      ? src.gradientId
+      : 'slate';
+    const dim = Number.isFinite(Number(src?.dim)) ? Math.max(0, Math.min(85, Number(src.dim))) : 45;
+    const blur = Number.isFinite(Number(src?.blur)) ? Math.max(0, Math.min(24, Number(src.blur))) : 4;
+    return { bgType, gradientId, dim, blur, hasImage: Boolean(src?.hasImage) };
+  }
+
   function getSpaceTheme(spaceId) {
     const all = loadAllSpaceThemes();
     const raw = all[spaceId];
+    const globalRaw = all[GLOBAL_WALLPAPER_ID];
     const hex = typeof raw?.accent === 'string' && /^#[0-9a-f]{6}$/i.test(raw.accent)
       ? raw.accent
       : '#6366f1';
-    const bgType =
-      raw?.bgType === 'gradient' || raw?.bgType === 'image' ? raw.bgType : 'default';
-    const gradientId = GRADIENT_PRESETS.some((g) => g.id === raw?.gradientId)
-      ? raw.gradientId
-      : 'slate';
-    const dim = Number.isFinite(Number(raw?.dim)) ? Math.max(0, Math.min(85, Number(raw.dim))) : 45;
-    const blur = Number.isFinite(Number(raw?.blur)) ? Math.max(0, Math.min(24, Number(raw.blur))) : 4;
+    const usesOverride = hasSpaceWallpaperOverride(raw);
+    const bgSrc = usesOverride ? raw : (globalRaw || raw);
+    const bg = extractWallpaperFields(bgSrc);
+    const wallpaperSpaceId = usesOverride ? spaceId : (globalRaw ? GLOBAL_WALLPAPER_ID : spaceId);
     const surfaceShell = normalizeSurfaceShell(raw?.surfaceShell);
-    return { accent: hex, bgType, gradientId, dim, blur, hasImage: Boolean(raw?.hasImage), surfaceShell };
+    return {
+      accent: hex,
+      ...bg,
+      surfaceShell,
+      wallpaperOverride: usesOverride,
+      wallpaperSpaceId,
+    };
   }
 
   function setSpaceTheme(spaceId, nextTheme) {
     const all = loadAllSpaceThemes();
-    all[spaceId] = nextTheme;
+    const existing = all[spaceId] && typeof all[spaceId] === 'object' ? all[spaceId] : {};
+    const copy = { ...existing, ...nextTheme };
+    delete copy.wallpaperSpaceId;
+    all[spaceId] = copy;
+    saveAllSpaceThemes(all);
+  }
+
+  function setGlobalWallpaper(bgFields) {
+    const all = loadAllSpaceThemes();
+    all[GLOBAL_WALLPAPER_ID] = extractWallpaperFields(bgFields);
+    const knownSpaceIds = new Set(Object.keys(all));
+    ['games', 'study', 'work'].forEach((id) => knownSpaceIds.add(id));
+    loadCustomSpaces().forEach((s) => {
+      if (s?.id) knownSpaceIds.add(s.id);
+    });
+    for (const k of knownSpaceIds) {
+      if (k === GLOBAL_WALLPAPER_ID) continue;
+      if (all[k] && typeof all[k] === 'object') {
+        all[k].wallpaperOverride = false;
+        delete all[k].bgType;
+        delete all[k].gradientId;
+        delete all[k].dim;
+        delete all[k].blur;
+        delete all[k].hasImage;
+      }
+    }
     saveAllSpaceThemes(all);
   }
 
@@ -347,20 +407,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // Image background
-    let dataUrl = wallpaperCache.get(spaceId);
-    if (dataUrl === undefined) {
-      dataUrl = (await tauriInvoke('load_space_wallpaper', { spaceId }).catch(() => null)) || '';
-      wallpaperCache.set(spaceId, dataUrl);
+    const wpId = theme.wallpaperSpaceId || spaceId;
+    let cached = wallpaperCache.get(wpId);
+    if (cached === undefined) {
+      const loaded = (await tauriInvoke('load_space_wallpaper', { spaceId: wpId }).catch(() => null)) || '';
+      setWallpaperCache(wpId, loaded);
+      cached = wallpaperCache.get(wpId);
     }
 
     if (spaceId !== activeSpaceId) return;
 
-    if (!dataUrl) {
+    if (!cached?.dataUrl) {
       fadeToDefault();
       return;
     }
 
-    showCrossfade(`url("${dataUrl}")`, `img:${spaceId}:${dataUrl.length}`);
+    showCrossfade(`url("${cached.dataUrl}")`, `img:${wpId}:${cached.rev}`);
   }
 
   let activeSpaceId = 'games';
@@ -2960,40 +3022,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           t('settings.startupGreetingDesc'),
         );
 
-        const soundField = document.createElement('div');
-        soundField.className = 'slate-monitor-field';
-        const soundLbl = document.createElement('div');
-        soundLbl.className = 'slate-setting-title';
-        soundLbl.textContent = t('settings.notificationSoundLabel');
-        const soundRow = document.createElement('div');
-        soundRow.style.display = 'flex';
-        soundRow.style.alignItems = 'center';
-        soundRow.style.gap = '8px';
-        const soundSelect = document.createElement('select');
-        soundSelect.className = 'slate-select';
-        soundSelect.style.flex = '1';
-        const renderSoundOptions = (selectedValue) => {
-          const cur = selectedValue ?? soundSelect.value ?? 'critical';
-          soundSelect.replaceChildren();
-          [
-            { value: 'off', label: t('settings.soundOff') },
-            { value: 'critical', label: t('settings.soundCritical') },
-            { value: 'all', label: t('settings.soundAll') },
-          ].forEach((item) => {
-            const opt = document.createElement('option');
-            opt.value = item.value;
-            opt.textContent = item.label;
-            soundSelect.appendChild(opt);
-          });
-          soundSelect.value = ['off', 'critical', 'all'].includes(cur) ? cur : 'critical';
-        };
-        renderSoundOptions('critical');
-        const soundTestBtn = document.createElement('button');
-        soundTestBtn.type = 'button';
-        soundTestBtn.className = 'slate-btn';
-        soundTestBtn.textContent = t('settings.soundTestBtn');
-        soundRow.append(soundSelect, soundTestBtn);
-        soundField.append(soundLbl, soundRow);
+        const islandSoundsWrap = document.createElement('div');
+        const islandSoundsCtrl = mountIslandSoundsSettings(islandSoundsWrap, {
+          onStatus: (msg, isErr) => {
+            lastStatusKey = null;
+            statusEl.textContent = msg || '';
+            statusEl.classList.toggle('is-error', Boolean(isErr));
+          },
+        });
 
         const statusEl = document.createElement('div');
         statusEl.className = 'slate-modal-status';
@@ -3013,7 +3049,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           telegramHintRow,
           sourcesBox,
           testNotifRow,
-          soundField,
+          islandSoundsWrap,
         );
 
         const updSec = document.createElement('div');
@@ -4217,7 +4253,6 @@ document.addEventListener('DOMContentLoaded', async () => {
           gameGuardToggle.input.checked = Boolean(currentCfg.disable_hotkeys_in_fullscreen_games);
           renderHotkeysUI();
           greetingToggle.input.checked = currentCfg.startup_greeting_enabled;
-          soundSelect.value = currentCfg.notification_sound_mode;
           monitorSelect.value = currentCfg.target_monitor || '';
           syncCloseBtnTooltip(currentCfg.close_to_tray);
           saveSlateSettings({ startupGreeting: currentCfg.startup_greeting_enabled });
@@ -4294,9 +4329,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           renderNotificationSourceChips();
           greetingToggle.titleEl.textContent = t('settings.startupGreeting');
           if (greetingToggle.descEl) greetingToggle.descEl.textContent = t('settings.startupGreetingDesc');
-          soundLbl.textContent = t('settings.notificationSoundLabel');
-          renderSoundOptions(currentCfg.notification_sound_mode);
-          soundTestBtn.textContent = t('settings.soundTestBtn');
+          islandSoundsCtrl.refreshTexts();
           modTitle.textContent = t('settings.modulesSection');
           modDesc.textContent = t('settings.modulesDesc');
           modEnableAllBtn.textContent = t('settings.modulesEnableAllBtn');
@@ -4433,17 +4466,6 @@ document.addEventListener('DOMContentLoaded', async () => {
           );
         });
 
-        soundSelect.addEventListener('change', () => {
-          const mode = ['off', 'critical', 'all'].includes(soundSelect.value)
-            ? soundSelect.value
-            : 'critical';
-          persistCfg({ notification_sound_mode: mode }, 'settings.statusSoundUpdated');
-        });
-
-        soundTestBtn.addEventListener('click', () => {
-          tauriInvoke('play_notification_sound', { severity: 'normal', force: true }).catch(() => {});
-        });
-
         islandNotifToggle.input.addEventListener('change', () => {
           const enabled = islandNotifToggle.input.checked;
           persistCfg(
@@ -4515,6 +4537,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             unlistenSources();
             unlistenSources = null;
           }
+          islandSoundsCtrl.cleanup();
           if (typeof prevOnCloseModal === 'function') prevOnCloseModal();
           if (recordingField || hkSuspended) stopHotkeyRecording(true);
         });
@@ -4563,6 +4586,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     key === 'slate_ai_local_history' ||
     key === 'slate_widgets_drawer' ||
     key === 'slate_space_themes' ||
+    key === 'slate_island_sounds' ||
     key === 'slate_custom_games' ||
     key === WINDOW_LAYOUTS_KEY ||
     key === HIDE_AFTER_LAYOUT_KEY ||
@@ -4879,9 +4903,32 @@ document.addEventListener('DOMContentLoaded', async () => {
       maxWidth: '540px',
       render: (body, _closeModal, modalRefs = {}) => {
         let theme = getSpaceTheme(targetSpace);
+        let wpScopeMode = theme.wallpaperOverride ? 'space' : 'all';
 
-        const persistAndApply = () => {
-          setSpaceTheme(targetSpace, theme);
+        const persistAccentAndShell = () => {
+          const all = loadAllSpaceThemes();
+          const prev = all[targetSpace] && typeof all[targetSpace] === 'object' ? all[targetSpace] : {};
+          const next = { ...prev, accent: theme.accent, surfaceShell: theme.surfaceShell };
+          all[targetSpace] = next;
+          saveAllSpaceThemes(all);
+          applySpaceTheme(targetSpace);
+        };
+
+        const persistWallpaperAndApply = () => {
+          if (wpScopeMode === 'all') {
+            setGlobalWallpaper(theme);
+            theme.wallpaperOverride = false;
+            theme.wallpaperSpaceId = GLOBAL_WALLPAPER_ID;
+          } else {
+            theme.wallpaperOverride = true;
+            theme.wallpaperSpaceId = targetSpace;
+            setSpaceTheme(targetSpace, {
+              accent: theme.accent,
+              surfaceShell: theme.surfaceShell,
+              ...extractWallpaperFields(theme),
+              wallpaperOverride: true,
+            });
+          }
           applySpaceTheme(targetSpace);
         };
 
@@ -4986,7 +5033,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         applyAccentBtn.addEventListener('click', () => {
           if (pendingAccentColor.toLowerCase() === theme.accent.toLowerCase()) return;
           theme.accent = pendingAccentColor;
-          persistAndApply();
+          persistAccentAndShell();
           emitAccentChanged(theme.accent);
           syncAccentUi();
         });
@@ -4994,12 +5041,32 @@ document.addEventListener('DOMContentLoaded', async () => {
         carouselWrap.append(prevArrow, track, nextArrow);
         accentSec.append(accentLbl, carouselWrap, confirmRow);
 
-        // 2. Фон вкладки
+        // 2. Background & Wallpaper scope
         const bgSec = document.createElement('div');
         bgSec.className = 'slate-modal-section';
+        const bgHead = document.createElement('div');
+        bgHead.className = 'surface-sec-head';
         const bgLbl = document.createElement('div');
         bgLbl.className = 'slate-section-label';
         bgLbl.textContent = t('theme.backgroundLabel');
+
+        const wpScopeWrap = document.createElement('div');
+        wpScopeWrap.className = 'surface-scope-switch';
+        const wpScopeAllBtn = document.createElement('button');
+        wpScopeAllBtn.type = 'button';
+        wpScopeAllBtn.className = 'surface-scope-btn';
+        wpScopeAllBtn.textContent = t('theme.scopeAll');
+        const wpScopeSpaceBtn = document.createElement('button');
+        wpScopeSpaceBtn.type = 'button';
+        wpScopeSpaceBtn.className = 'surface-scope-btn';
+        wpScopeSpaceBtn.textContent = t('theme.scopeSpace', { name: spaceLabel.trim() });
+        wpScopeWrap.append(wpScopeAllBtn, wpScopeSpaceBtn);
+        bgHead.append(bgLbl, wpScopeWrap);
+
+        const syncWpScopeUi = () => {
+          wpScopeAllBtn.classList.toggle('is-active', wpScopeMode === 'all');
+          wpScopeSpaceBtn.classList.toggle('is-active', wpScopeMode === 'space');
+        };
 
         const bgTabs = document.createElement('div');
         bgTabs.className = 'slate-pill-switch theme-bg-switch';
@@ -5048,11 +5115,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const dimCtrl = makeSlider(t('theme.dimSlider'), 0, 85, theme.dim, '%', (n) => {
           theme.dim = n;
-          persistAndApply();
+          persistWallpaperAndApply();
         });
         const blurCtrl = makeSlider(t('theme.blurSlider'), 0, 24, theme.blur, 'px', (n) => {
           theme.blur = n;
-          persistAndApply();
+          persistWallpaperAndApply();
         });
         slidersBox.append(dimCtrl.row, blurCtrl.row);
 
@@ -5080,7 +5147,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           btn.addEventListener('click', () => {
             theme.bgType = m.id;
             syncBgUi();
-            persistAndApply();
+            persistWallpaperAndApply();
           });
           modeBtns.set(m.id, btn);
           bgTabs.appendChild(btn);
@@ -5104,7 +5171,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             theme.gradientId = g.id;
             syncBgUi();
             syncGradUi();
-            persistAndApply();
+            persistWallpaperAndApply();
           });
           gradCards.set(g.id, card);
           gradGrid.appendChild(card);
@@ -5113,29 +5180,79 @@ document.addEventListener('DOMContentLoaded', async () => {
         const statusEl = document.createElement('div');
         statusEl.className = 'slate-modal-status';
 
+        wpScopeAllBtn.addEventListener('click', async () => {
+          wpScopeMode = 'all';
+          if (theme.bgType === 'image' && theme.wallpaperSpaceId && theme.wallpaperSpaceId !== GLOBAL_WALLPAPER_ID) {
+            const copied = await tauriInvoke('copy_space_wallpaper', {
+              fromSpaceId: theme.wallpaperSpaceId,
+              toSpaceId: GLOBAL_WALLPAPER_ID,
+            }).catch(() => null);
+            if (copied) {
+              setWallpaperCache(GLOBAL_WALLPAPER_ID, copied);
+              theme.hasImage = true;
+            }
+          }
+          await tauriInvoke('clear_non_global_wallpapers').catch(() => {});
+          clearNonGlobalWallpaperCache();
+          persistWallpaperAndApply();
+          syncWpScopeUi();
+          statusEl.textContent = t('theme.wallpaperAppliedAll');
+        });
+
+        wpScopeSpaceBtn.addEventListener('click', async () => {
+          wpScopeMode = 'space';
+          if (theme.bgType === 'image' && theme.wallpaperSpaceId === GLOBAL_WALLPAPER_ID) {
+            const copied = await tauriInvoke('copy_space_wallpaper', {
+              fromSpaceId: GLOBAL_WALLPAPER_ID,
+              toSpaceId: targetSpace,
+            }).catch(() => null);
+            if (copied) {
+              setWallpaperCache(targetSpace, copied);
+              theme.hasImage = true;
+            }
+          }
+          persistWallpaperAndApply();
+          syncWpScopeUi();
+          statusEl.textContent = t('theme.wallpaperScopedSpace', { name: spaceLabel.trim() });
+        });
+
         pickImgBtn.addEventListener('click', async () => {
           statusEl.textContent = '';
           try {
-            const dataUrl = await tauriInvoke('pick_space_wallpaper', { spaceId: targetSpace });
+            const destSpaceId = wpScopeMode === 'all' ? GLOBAL_WALLPAPER_ID : targetSpace;
+            const dataUrl = await tauriInvoke('pick_space_wallpaper', { spaceId: destSpaceId });
             if (!dataUrl) return;
-            wallpaperCache.set(targetSpace, dataUrl);
+            setWallpaperCache(destSpaceId, dataUrl);
+            if (wpScopeMode === 'all') {
+              await tauriInvoke('clear_non_global_wallpapers').catch(() => {});
+              clearNonGlobalWallpaperCache();
+            }
             theme.bgType = 'image';
             theme.hasImage = true;
+            theme.wallpaperSpaceId = destSpaceId;
             syncBgUi();
-            persistAndApply();
-            statusEl.textContent = t('theme.wallpaperUpdated');
+            persistWallpaperAndApply();
+            statusEl.textContent = wpScopeMode === 'all'
+              ? t('theme.wallpaperAppliedAll')
+              : t('theme.wallpaperUpdated');
           } catch (err) {
             statusEl.textContent = t('common.errorPrefix', { error: err });
           }
         });
 
         clearImgBtn.addEventListener('click', async () => {
-          await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
-          wallpaperCache.set(targetSpace, '');
+          if (wpScopeMode === 'all') {
+            await tauriInvoke('clear_space_wallpaper', { spaceId: GLOBAL_WALLPAPER_ID }).catch(() => {});
+            await tauriInvoke('clear_non_global_wallpapers').catch(() => {});
+            wallpaperCache.clear();
+          } else {
+            await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
+            setWallpaperCache(targetSpace, '');
+          }
           theme.hasImage = false;
           theme.bgType = 'default';
           syncBgUi();
-          persistAndApply();
+          persistWallpaperAndApply();
           statusEl.textContent = t('theme.imageRemoved');
         });
 
@@ -5144,26 +5261,54 @@ document.addEventListener('DOMContentLoaded', async () => {
         resetBtn.className = 'slate-btn slate-btn-danger';
         resetBtn.textContent = t('theme.resetBtn');
         resetBtn.addEventListener('click', async () => {
-          await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
-          wallpaperCache.set(targetSpace, '');
-          theme = {
-            accent: '#6366f1',
-            bgType: 'default',
-            gradientId: 'slate',
-            dim: 45,
-            blur: 4,
-            hasImage: false,
-            surfaceShell: null,
-          };
+          if (wpScopeMode === 'all') {
+            await tauriInvoke('clear_space_wallpaper', { spaceId: GLOBAL_WALLPAPER_ID }).catch(() => {});
+            await tauriInvoke('clear_non_global_wallpapers').catch(() => {});
+            wallpaperCache.clear();
+            theme = {
+              accent: '#6366f1',
+              bgType: 'default',
+              gradientId: 'slate',
+              dim: 45,
+              blur: 4,
+              hasImage: false,
+              surfaceShell: null,
+              wallpaperOverride: false,
+              wallpaperSpaceId: GLOBAL_WALLPAPER_ID,
+            };
+            persistAccentAndShell();
+            setGlobalWallpaper(theme);
+          } else {
+            await tauriInvoke('clear_space_wallpaper', { spaceId: targetSpace }).catch(() => {});
+            setWallpaperCache(targetSpace, '');
+            theme = {
+              accent: '#6366f1',
+              bgType: 'default',
+              gradientId: 'slate',
+              dim: 45,
+              blur: 4,
+              hasImage: false,
+              surfaceShell: null,
+              wallpaperOverride: true,
+              wallpaperSpaceId: targetSpace,
+            };
+            setSpaceTheme(targetSpace, {
+              accent: theme.accent,
+              surfaceShell: theme.surfaceShell,
+              ...extractWallpaperFields(theme),
+              wallpaperOverride: true,
+            });
+          }
           pendingAccentColor = '#6366f1';
           dimCtrl.inp.value = '45';
           dimCtrl.val.textContent = '45%';
           blurCtrl.inp.value = '4';
           blurCtrl.val.textContent = '4px';
           syncAccentUi();
+          syncWpScopeUi();
           syncBgUi();
           syncGradUi();
-          persistAndApply();
+          applySpaceTheme(targetSpace);
           emitAccentChanged(theme.accent);
           statusEl.textContent = t('theme.themeReset');
         });
@@ -5174,11 +5319,12 @@ document.addEventListener('DOMContentLoaded', async () => {
           getSpaceSurfaceShell: () => theme.surfaceShell,
           setSpaceSurfaceShell: (shellId) => {
             theme.surfaceShell = shellId;
-            setSpaceTheme(targetSpace, theme);
+            setSpaceTheme(targetSpace, { surfaceShell: shellId });
           },
           clearAllSpaceSurfaceShells: () => {
             const all = loadAllSpaceThemes();
             Object.keys(all).forEach((k) => {
+              if (k === GLOBAL_WALLPAPER_ID) return;
               if (all[k] && typeof all[k] === 'object') {
                 all[k].surfaceShell = null;
               }
@@ -5197,10 +5343,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (typeof prevThemeClose === 'function') prevThemeClose();
         });
 
-        bgSec.append(bgLbl, bgTabs, gradGrid, imageRow, slidersBox);
+        bgSec.append(bgHead, bgTabs, gradGrid, imageRow, slidersBox);
         body.append(surfaceSec, accentSec, bgSec, resetBtn, statusEl);
 
         syncAccentUi();
+        syncWpScopeUi();
         syncGradUi();
         syncBgUi();
       },

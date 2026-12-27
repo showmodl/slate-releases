@@ -22,6 +22,7 @@ mod storage;
 mod screen_tools;
 mod sessions;
 mod settings;
+mod sounds;
 mod startup_toast;
 mod surface;
 mod sys_monitor;
@@ -309,6 +310,9 @@ pub fn run() {
             web_panels::set_web_panel_theme,
             web_panels::set_web_panel_zoom,
             web_panels::set_web_panel_locked,
+            web_panels::replay_web_panel_sector,
+            web_panels::set_web_panel_clip_paused,
+            web_panels::pin_web_panel_sector_now,
             web_panels::close_web_panels_except,
             web_clipper::open_clipper_picker,
             open_local_path,
@@ -363,6 +367,10 @@ pub fn run() {
             notifications::open_windows_notification_settings,
             notifications::get_windows_dnd_active,
             notify_sound::play_notification_sound,
+            sounds::sounds_pick_and_import,
+            sounds::sounds_list_custom,
+            sounds::sounds_read_data_url,
+            sounds::sounds_delete_custom,
             startup_toast::show_startup_toast,
             startup_toast::dismiss_startup_toast,
             startup_toast::accept_startup_toast,
@@ -381,6 +389,8 @@ pub fn run() {
             system_app::hide_main_to_tray,
             system_app::pick_space_wallpaper,
             system_app::load_space_wallpaper,
+            system_app::copy_space_wallpaper,
+            system_app::clear_non_global_wallpapers,
             system_app::clear_space_wallpaper,
             system_app::inspect_shelf_path,
             system_app::open_shelf_item,

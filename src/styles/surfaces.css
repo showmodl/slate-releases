@@ -2740,3 +2740,128 @@
   border-color: rgba(185, 28, 28, 0.34);
   color: #991b1b;
 }
+
+/* --- 12. Grouped Drawer, Modules Settings & Weekly Schedule (4 shells) --- */
+:root[data-surface="slate-noir"] :is(.sch-slot, .sch-form, .slate-mod-row) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] .sch-input {
+  background: #0a0a0e;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-surface="material-you"] :is(.sch-slot, .sch-form, .slate-mod-row) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .sch-slot.is-now {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .sch-input {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] :is(.sch-add-btn, .sch-mini-btn.is-primary) {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .sch-badge.is-now {
+  background: var(--my-primary, #9ec5ff);
+  color: var(--my-on-primary, #10203a);
+}
+
+:root[data-surface="material-you"] .sch-progress-fill {
+  background: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="native-fluent"] :is(.sch-slot, .sch-form, .slate-mod-row) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .sch-input {
+  background: #27272a;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="soft-paper"] :is(.sch-slot, .sch-form, .slate-mod-row, .widgets-all-hidden) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .sch-slot.is-now {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: rgba(78, 110, 93, 0.42);
+}
+
+:root[data-surface="soft-paper"] .sch-input {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  color-scheme: light;
+}
+
+:root[data-surface="soft-paper"] :is(.sch-day-head-title, .sch-slot-title, .sch-mini-btn, .sch-icon-btn, .slate-mod-name) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.sch-day-head-count, .sch-slot-time, .sch-slot-note, .sch-field-lbl, .sch-form-title, .sch-copy-status, .sch-empty, .slate-mod-desc, .slate-mod-group-label, .widgets-all-hidden-text) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.sch-add-btn, .sch-mini-btn.is-primary, .sch-badge.is-now) {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .sch-badge.is-next {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .sch-slot-link {
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .sch-progress {
+  background: rgba(38, 35, 31, 0.12);
+}
+
+:root[data-surface="soft-paper"] .sch-progress-fill {
+  background: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .sch-color-dot.is-active {
+  border-color: var(--paper-ink);
+  box-shadow: 0 0 0 2px rgba(38, 35, 31, 0.18);
+}
+
+:root[data-surface="soft-paper"] .sch-slot[data-color="indigo"] .sch-slot-bar { background: #4f46e5; }
+:root[data-surface="soft-paper"] .sch-slot[data-color="teal"] .sch-slot-bar { background: #0d9488; }
+:root[data-surface="soft-paper"] .sch-slot[data-color="amber"] .sch-slot-bar { background: #b45309; }
+:root[data-surface="soft-paper"] .sch-slot[data-color="rose"] .sch-slot-bar { background: #be123c; }
+:root[data-surface="soft-paper"] .sch-slot[data-color="violet"] .sch-slot-bar { background: #7e22ce; }
+:root[data-surface="soft-paper"] .sch-slot[data-color="slate"] .sch-slot-bar { background: #64748b; }
+
+:root[data-surface="soft-paper"] :is(.sch-mini-btn, .sch-icon-btn):hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .sch-icon-btn.is-danger:hover {
+  background: rgba(185, 28, 28, 0.14);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .sch-form-error {
+  color: #991b1b;
+}

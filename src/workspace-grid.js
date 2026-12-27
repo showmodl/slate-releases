@@ -35,6 +35,11 @@ import {
   renderPdfToolsBody,
   cleanupPdfToolsWidget
 } from './pdf-tools.js';
+import {
+  normalizeScheduleData,
+  renderScheduleBody,
+  cleanupScheduleWidget
+} from './schedule.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 
 const LEGACY_ROW_HEIGHT = 72;
@@ -65,7 +70,8 @@ const WIDGET_TITLE_KEYS = {
   deadlines: 'drawer.widgetDeadlines',
   'drop-studio': 'drawer.widgetDropStudio',
   'image-converter': 'drawer.widgetImageConverter',
-  'pdf-tools': 'drawer.widgetPdfTools'
+  'pdf-tools': 'drawer.widgetPdfTools',
+  schedule: 'drawer.widgetSchedule'
 };
 
 const STARTER_TITLE_KEYS = [
@@ -110,7 +116,8 @@ const WIDGET_META = {
   deadlines: { titleKey: 'drawer.widgetDeadlines', icon: '⏳', width: 390, height: 390, minW: DEFAULT_MIN_W, minH: 220, colSpan: 4, rowSpan: 5 },
   'drop-studio': { titleKey: 'drawer.widgetDropStudio', icon: '📡', width: 430, height: 520, minW: 340, minH: 340, colSpan: 5, rowSpan: 6 },
   'image-converter': { titleKey: 'drawer.widgetImageConverter', icon: '', width: 440, height: 530, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 },
-  'pdf-tools': { titleKey: 'drawer.widgetPdfTools', icon: '', width: 440, height: 540, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 }
+  'pdf-tools': { titleKey: 'drawer.widgetPdfTools', icon: '', width: 440, height: 540, minW: 340, minH: 360, colSpan: 5, rowSpan: 6 },
+  schedule: { titleKey: 'drawer.widgetSchedule', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -947,6 +954,9 @@ function normalizeWidgetData(type, rawData) {
   }
   if (type === 'pdf-tools') {
     return normalizePdfToolsData(rawData);
+  }
+  if (type === 'schedule') {
+    return normalizeScheduleData(rawData);
   }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
   const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
@@ -3008,6 +3018,8 @@ function createWidgetCard(widget, state) {
     renderImageConverterBody(bodyEl, widget, state, extraHelpers);
   } else if (widget.type === 'pdf-tools') {
     renderPdfToolsBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'schedule') {
+    renderScheduleBody(bodyEl, widget, state, extraHelpers);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -4650,6 +4662,7 @@ window.addEventListener('slate:workspace-removed', (e) => {
       cleanupDropStudioWidget(widget.id);
       cleanupImageConverterWidget(widget.id);
       cleanupPdfToolsWidget(widget.id);
+      cleanupScheduleWidget(widget.id);
       if (
         widget.type === 'ai' ||
         widget.type === 'webclip' ||
@@ -4719,6 +4732,7 @@ window.addEventListener('slate:widget-removed', (e) => {
     cleanupDropStudioWidget(widgetId);
     cleanupImageConverterWidget(widgetId);
     cleanupPdfToolsWidget(widgetId);
+    cleanupScheduleWidget(widgetId);
     removeWebPanel(widgetId);
   }
 });

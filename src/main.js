@@ -1,7 +1,15 @@
 import { ensureGamesInitialized } from './games.js';
 import { initAiDrawer } from './ai-drawer.js';
-import { initWidgetsDrawer } from './widgets-drawer.js';
-import { createChromeIconSvg } from './ui-icons.js';
+import {
+  initWidgetsDrawer,
+  WIDGET_MODULE_GROUPS,
+  DISABLED_MODULES_KEY,
+  getDisabledModules,
+  setModuleEnabled,
+  enableAllModules,
+} from './widgets-drawer.js';
+import { SCHEDULE_STORAGE_KEY } from './schedule.js';
+import { createChromeIconSvg, createWidgetIconSvg } from './ui-icons.js';
 import {
   formatDeadlineCountdown,
   evaluateDeadlineScheduleItem,
@@ -2723,7 +2731,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   // --- Модальное окно «Настройки» ----------------------------------------
-  const openSettingsModal = ({ focusUpdates = false } = {}) => {
+  const openSettingsModal = ({ focusUpdates = false, focusModules = false } = {}) => {
     openSlateModal({
       title: t('settings.title'),
       maxWidth: '490px',
@@ -3331,9 +3339,93 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         });
 
+        const modSec = document.createElement('div');
+        modSec.className = 'slate-modal-section';
+        if (focusModules) modSec.classList.add('is-highlighted');
+        const modHead = document.createElement('div');
+        modHead.className = 'slate-mod-head';
+        const modTitle = document.createElement('div');
+        modTitle.className = 'slate-section-label';
+        modTitle.textContent = t('settings.modulesSection');
+        const modEnableAllBtn = document.createElement('button');
+        modEnableAllBtn.type = 'button';
+        modEnableAllBtn.className = 'slate-btn slate-btn-sm';
+        modEnableAllBtn.textContent = t('settings.modulesEnableAllBtn');
+        modHead.append(modTitle, modEnableAllBtn);
+
+        const modDesc = document.createElement('div');
+        modDesc.className = 'slate-mod-desc';
+        modDesc.textContent = t('settings.modulesDesc');
+
+        const modGroupRefs = [];
+        const modInputRefs = new Map();
+        const modGroupsWrap = document.createElement('div');
+        modGroupsWrap.className = 'slate-mod-groups';
+
+        const syncModulesUi = () => {
+          const disabled = getDisabledModules();
+          modEnableAllBtn.hidden = disabled.size === 0;
+          modInputRefs.forEach(({ input }, type) => {
+            input.checked = !disabled.has(type);
+          });
+        };
+
+        WIDGET_MODULE_GROUPS.forEach((group) => {
+          const gWrap = document.createElement('div');
+          gWrap.className = 'slate-mod-group';
+          const gLabel = document.createElement('div');
+          gLabel.className = 'slate-mod-group-label';
+          gLabel.textContent = t(group.labelKey);
+          const gList = document.createElement('div');
+          gList.className = 'slate-mod-list';
+
+          group.items.forEach((item) => {
+            const row = document.createElement('div');
+            row.className = 'slate-mod-row';
+            const left = document.createElement('div');
+            left.className = 'slate-mod-left';
+            const iconWrap = document.createElement('span');
+            iconWrap.className = 'slate-mod-icon';
+            iconWrap.appendChild(createWidgetIconSvg(item.type, 14));
+            const nameEl = document.createElement('span');
+            nameEl.className = 'slate-mod-name';
+            nameEl.textContent = t(item.labelKey);
+            left.append(iconWrap, nameEl);
+
+            const swLabel = document.createElement('label');
+            swLabel.className = 'slate-switch';
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            const track = document.createElement('span');
+            track.className = 'slate-switch-track';
+            swLabel.append(input, track);
+
+            input.addEventListener('change', () => {
+              setModuleEnabled(item.type, input.checked);
+              syncModulesUi();
+            });
+
+            row.append(left, swLabel);
+            gList.appendChild(row);
+            modInputRefs.set(item.type, { input, nameEl, labelKey: item.labelKey });
+          });
+
+          gWrap.append(gLabel, gList);
+          modGroupsWrap.appendChild(gWrap);
+          modGroupRefs.push({ el: gLabel, labelKey: group.labelKey });
+        });
+
+        modEnableAllBtn.addEventListener('click', () => {
+          enableAllModules();
+          syncModulesUi();
+        });
+
+        syncModulesUi();
+        modSec.append(modHead, modDesc, modGroupsWrap);
+
         backupSec.append(backupTitle, backupDesc, backupClipLabel, backupBtnRow, backupPreviewCard, backupStatusEl);
 
-        body.append(sec, statusEl, hkSec, backupSec, updSec, guideSec);
+        body.append(sec, statusEl, modSec, hkSec, backupSec, updSec, guideSec);
 
         const renderUpdateSection = () => {
           if (!updSec.isConnected) return false;
@@ -3388,6 +3480,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (focusUpdates) {
           requestAnimationFrame(() => updSec.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        } else if (focusModules) {
+          requestAnimationFrame(() => modSec.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
         }
 
         const [loadedCfg, monitors, initialSeenSources] = await Promise.all([
@@ -3855,6 +3949,15 @@ document.addEventListener('DOMContentLoaded', () => {
           soundLbl.textContent = t('settings.notificationSoundLabel');
           renderSoundOptions(currentCfg.notification_sound_mode);
           soundTestBtn.textContent = t('settings.soundTestBtn');
+          modTitle.textContent = t('settings.modulesSection');
+          modDesc.textContent = t('settings.modulesDesc');
+          modEnableAllBtn.textContent = t('settings.modulesEnableAllBtn');
+          modGroupRefs.forEach(({ el: gEl, labelKey }) => {
+            gEl.textContent = t(labelKey);
+          });
+          modInputRefs.forEach(({ nameEl, labelKey }) => {
+            nameEl.textContent = t(labelKey);
+          });
           hkTitle.textContent = t('settings.hotkeysSection');
           hkResetBtn.textContent = t('settings.hotkeysResetBtn');
           gameGuardToggle.titleEl.textContent = t('settings.disableHotkeysInGames');
@@ -4078,6 +4181,12 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   settingsBtn?.addEventListener('click', () => openSettingsModal());
+  window.addEventListener('slate:open-settings', (e) => {
+    openSettingsModal({
+      focusUpdates: Boolean(e.detail?.focusUpdates),
+      focusModules: Boolean(e.detail?.focusModules),
+    });
+  });
   updateReadyBtn?.addEventListener('click', () => {
     if (pendingUpdateInfo?.available && !isUpdateBannerOpen) {
       showUpdateBanner();
@@ -4107,6 +4216,8 @@ document.addEventListener('DOMContentLoaded', () => {
     key === 'slate_custom_games' ||
     key === WINDOW_LAYOUTS_KEY ||
     key === HIDE_AFTER_LAYOUT_KEY ||
+    key === DISABLED_MODULES_KEY ||
+    key === SCHEDULE_STORAGE_KEY ||
     key.startsWith('slate_workspace_') ||
     key.startsWith('slate_routine_');
 

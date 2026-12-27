@@ -1,5 +1,5 @@
 import { t, onLanguageChange } from './i18n.js';
-import { createWidgetIconSvg } from './ui-icons.js';
+import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 import {
   addWidgetToSpace,
   getSpaceWindowsSnapshot,
@@ -12,6 +12,82 @@ import {
 
 const STORAGE_KEY = 'slate_widgets_drawer';
 const DRAWER_WIDTH = 268;
+export const DISABLED_MODULES_KEY = 'slate_disabled_modules';
+
+// Single declarative catalog shared by Windows drawer and Settings > Modules.
+// Batch 4B modules can be appended right inside the relevant group.
+export const WIDGET_MODULE_GROUPS = [
+  {
+    id: 'planning',
+    labelKey: 'drawer.groupPlanning',
+    items: [
+      { type: 'schedule', labelKey: 'drawer.widgetSchedule' },
+      { type: 'deadlines', labelKey: 'drawer.widgetDeadlines' },
+      { type: 'checklist', labelKey: 'drawer.widgetChecklist' },
+      { type: 'pomodoro', labelKey: 'drawer.widgetPomodoro' },
+    ],
+  },
+  {
+    id: 'workspace',
+    labelKey: 'drawer.groupWorkspace',
+    items: [
+      { type: 'note', labelKey: 'drawer.widgetNote' },
+      { type: 'webclip', labelKey: 'drawer.widgetWebclip' },
+      { type: 'shelf', labelKey: 'drawer.widgetShelf' },
+    ],
+  },
+  {
+    id: 'utilities',
+    labelKey: 'drawer.groupUtilities',
+    items: [
+      { type: 'drop-studio', labelKey: 'drawer.widgetDropStudio' },
+      { type: 'image-converter', labelKey: 'drawer.widgetImageConverter' },
+      { type: 'pdf-tools', labelKey: 'drawer.widgetPdfTools' },
+      { type: 'monitor', labelKey: 'drawer.widgetMonitor' },
+    ],
+  },
+];
+
+const KNOWN_MODULE_TYPES = new Set(
+  WIDGET_MODULE_GROUPS.flatMap((group) => group.items.map((item) => item.type)),
+);
+
+export function getDisabledModules() {
+  try {
+    const raw = localStorage.getItem(DISABLED_MODULES_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter((id) => typeof id === 'string' && KNOWN_MODULE_TYPES.has(id)),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDisabledModules(set) {
+  try {
+    const arr = Array.from(set).filter((id) => KNOWN_MODULE_TYPES.has(id));
+    localStorage.setItem(DISABLED_MODULES_KEY, JSON.stringify(arr));
+  } catch {
+    // ignore storage failures
+  }
+  window.dispatchEvent(new CustomEvent('slate:modules-changed'));
+}
+
+export function setModuleEnabled(type, enabled) {
+  if (!KNOWN_MODULE_TYPES.has(type)) return;
+  const disabled = getDisabledModules();
+  if (enabled) disabled.delete(type);
+  else disabled.add(type);
+  // Disabling only hides the module from the Windows panel; saved data stays intact.
+  saveDisabledModules(disabled);
+}
+
+export function enableAllModules() {
+  saveDisabledModules(new Set());
+}
 
 function loadState() {
   try {
@@ -38,12 +114,12 @@ export function initWidgetsDrawer(getActiveSpaceId) {
   const toggleBtn = document.getElementById('btn-widgets-drawer');
   const pinBtn = document.getElementById('widgets-btn-pin');
   const closeBtn = document.getElementById('widgets-btn-close');
+  const addGroupsEl = document.getElementById('widgets-add-groups');
   const openListEl = document.getElementById('widgets-open-list');
   const cascadeBtn = document.getElementById('widgets-btn-cascade');
   const minAllBtn = document.getElementById('widgets-btn-min-all');
-  const addTiles = Array.from(document.querySelectorAll('.widgets-add-tile'));
 
-  if (!drawerEl || !edgeTriggerEl || !openListEl) return;
+  if (!drawerEl || !edgeTriggerEl || !openListEl || !addGroupsEl) return;
 
   const state = loadState();
   let isOpen = false;
@@ -84,6 +160,92 @@ export function initWidgetsDrawer(getActiveSpaceId) {
     edgeTriggerEl.classList.toggle('is-hidden', !workActive || isOpen);
     toggleBtn?.classList.toggle('is-active', workActive && isOpen);
     pinBtn?.classList.toggle('is-active', state.pinned);
+  };
+
+  const renderModuleGroups = () => {
+    const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : 'games';
+    const disabled = getDisabledModules();
+    const openCounts = new Map();
+    if (spaceId && spaceId !== 'games') {
+      for (const win of getSpaceWindowsSnapshot(spaceId)) {
+        openCounts.set(win.type, (openCounts.get(win.type) || 0) + 1);
+      }
+    }
+
+    addGroupsEl.replaceChildren();
+    let visibleGroupCount = 0;
+
+    for (const group of WIDGET_MODULE_GROUPS) {
+      const enabledItems = group.items.filter((item) => !disabled.has(item.type));
+      if (enabledItems.length === 0) continue;
+      visibleGroupCount += 1;
+
+      const groupEl = document.createElement('div');
+      groupEl.className = 'widgets-drawer-section widgets-group';
+
+      const labelEl = document.createElement('div');
+      labelEl.className = 'widgets-section-label';
+      labelEl.textContent = t(group.labelKey);
+
+      const gridEl = document.createElement('div');
+      gridEl.className = 'widgets-add-grid';
+
+      for (const item of enabledItems) {
+        const tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = 'widgets-add-tile';
+        tile.dataset.widgetType = item.type;
+
+        const iconEl = document.createElement('span');
+        iconEl.className = 'tile-icon';
+        iconEl.replaceChildren(createWidgetIconSvg(item.type, 15));
+
+        const lblEl = document.createElement('span');
+        lblEl.className = 'tile-label';
+        lblEl.textContent = t(item.labelKey);
+
+        tile.append(iconEl, lblEl);
+
+        if ((openCounts.get(item.type) || 0) > 0) {
+          const dot = document.createElement('span');
+          dot.className = 'tile-open-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          tile.appendChild(dot);
+        }
+
+        tile.addEventListener('click', () => {
+          const activeSpace = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null;
+          if (!activeSpace || activeSpace === 'games') return;
+          addWidgetToSpace(activeSpace, item.type);
+          renderOpenWindows();
+          renderModuleGroups();
+          if (!state.pinned) closeDrawer();
+        });
+
+        gridEl.appendChild(tile);
+      }
+
+      groupEl.append(labelEl, gridEl);
+      addGroupsEl.appendChild(groupEl);
+    }
+
+    if (visibleGroupCount === 0) {
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'widgets-all-hidden';
+      const hint = document.createElement('div');
+      hint.className = 'widgets-all-hidden-text';
+      hint.textContent = t('drawer.allModulesDisabled');
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'slate-btn slate-btn-sm slate-btn-primary';
+      openBtn.textContent = t('drawer.openModuleSettingsBtn');
+      openBtn.addEventListener('click', () => {
+        if (!state.pinned) closeDrawer();
+        window.dispatchEvent(new CustomEvent('slate:open-settings', { detail: { focusModules: true } }));
+      });
+      emptyBox.append(hint, openBtn);
+      addGroupsEl.appendChild(emptyBox);
+    }
   };
 
   const renderOpenWindows = () => {
@@ -175,7 +337,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       renameBtn.type = 'button';
       renameBtn.className = 'widgets-open-rename';
       renameBtn.title = t('widgetsDrawer.renameWindowTitle');
-      renameBtn.textContent = '✎';
+      renameBtn.replaceChildren(createChromeIconSvg('rename', 12));
       renameBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         startInlineRename();
@@ -185,7 +347,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       removeBtn.type = 'button';
       removeBtn.className = 'widgets-open-close';
       removeBtn.title = t('widgetsDrawer.closeWindowTitle');
-      removeBtn.textContent = '✕';
+      removeBtn.replaceChildren(createChromeIconSvg('close', 12));
       removeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         closeSpaceWindow(spaceId, win.id);
@@ -199,6 +361,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
   const openDrawer = () => {
     if (!isWorkTab() || isModalOpen) return;
     clearTimers();
+    renderModuleGroups();
     renderOpenWindows();
     if (isOpen) return;
 
@@ -263,17 +426,6 @@ export function initWidgetsDrawer(getActiveSpaceId) {
     syncUiFlags();
     emitDrawerState();
     setTimeout(() => window.dispatchEvent(new CustomEvent('slate:layout-changed')), 255);
-  });
-
-  addTiles.forEach((tile) => {
-    tile.addEventListener('click', () => {
-      const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null;
-      const type = tile.dataset.widgetType;
-      if (!spaceId || spaceId === 'games' || !type) return;
-      addWidgetToSpace(spaceId, type);
-      renderOpenWindows();
-      if (!state.pinned) closeDrawer();
-    });
   });
 
   cascadeBtn?.addEventListener('click', () => {
@@ -345,9 +497,16 @@ export function initWidgetsDrawer(getActiveSpaceId) {
     true,
   );
 
-  window.addEventListener('slate:windows-updated', renderOpenWindows);
-  window.addEventListener('slate:widget-removed', renderOpenWindows);
+  const syncAll = () => {
+    renderModuleGroups();
+    renderOpenWindows();
+  };
+
+  window.addEventListener('slate:windows-updated', syncAll);
+  window.addEventListener('slate:widget-removed', syncAll);
+  window.addEventListener('slate:modules-changed', renderModuleGroups);
   onLanguageChange(() => {
+    renderModuleGroups();
     if (!openListEl.querySelector('.widgets-open-input')) {
       renderOpenWindows();
     }
@@ -363,7 +522,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       return;
     }
 
-    renderOpenWindows();
+    syncAll();
     if (state.pinned) {
       isOpen = true;
       drawerEl.classList.add('is-open');
@@ -385,7 +544,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
   });
 
   syncUiFlags();
-  renderOpenWindows();
+  syncAll();
   if (isWorkTab() && state.pinned) {
     requestAnimationFrame(() => openDrawer());
   }

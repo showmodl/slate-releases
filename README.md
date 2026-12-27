@@ -1,4 +1,3 @@
-# slate-releases
 <div align="center">
 
 # Slate

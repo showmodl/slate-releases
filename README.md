@@ -4,8 +4,8 @@
 
 **Modular local-first desktop workspace and system utilities for Windows 11**
 
-[![Latest Release](https://img.shields.io/github/v/release/showmodl/slate-releases?style=for-the-badge&color=6366f1&label=Release&cacheSeconds=3600)](https://github.com/showmodl/slate-releases/releases/latest)
-[![Stars](https://img.shields.io/github/stars/showmodl/slate-releases?style=for-the-badge&color=eab308&label=Stars&cacheSeconds=3600)](https://github.com/showmodl/slate-releases/stargazers)
+[![Latest Release](https://img.shields.io/badge/Release-v2.5.1-6366f1?style=for-the-badge)](https://github.com/showmodl/slate-releases/releases/latest)
+[![Local-First](https://img.shields.io/badge/Free-Local--First-10b981?style=for-the-badge)](#local-first-storage--zero-server-sync)
 [![Platform](https://img.shields.io/badge/Windows%2011-x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/showmodl/slate-releases/releases/latest)
 [![Stack](https://img.shields.io/badge/Tauri%20v2-Rust-f97316?style=for-the-badge&logo=tauri&logoColor=white)](#tech-stack)
 

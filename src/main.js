@@ -9,7 +9,7 @@ import {
   enableAllModules,
 } from './widgets-drawer.js';
 import { SCHEDULE_STORAGE_KEY } from './schedule.js';
-import { HABITS_STORAGE_KEY } from './habits.js';
+import { HABITS_STORAGE_KEY, initHabitReminders } from './habits.js';
 import { LINKS_STORAGE_KEY } from './links.js';
 import { createChromeIconSvg, createWidgetIconSvg } from './ui-icons.js';
 import {
@@ -4953,6 +4953,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   setTimeout(scheduleNextDeadlineCheck, 2500);
+  initHabitReminders({ isSleeping: () => isMainSleeping });
   setTimeout(() => {
     if (!isMainSleeping) runUpdateCheck({ silent: true });
   }, 5000);

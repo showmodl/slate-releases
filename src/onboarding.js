@@ -31,7 +31,7 @@ const STEP_TARGETS = [
   '#btn-settings',
 ];
 
-const WIDGET_IDS = ['notes', 'web', 'pomo', 'monitor'];
+const WIDGET_IDS = ['notes', 'plan', 'web', 'pomo', 'monitor'];
 const SHELL_NAMES = ['Slate Noir', 'Material You', 'Native Fluent', 'Soft Paper'];
 
 function el(tag, className, text) {
@@ -292,7 +292,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
   const buildStep1 = (slide) => {
     const visual = el('div', 'slate-tour-visual is-guide');
     const row = el('div', 'tour-mini-chips');
-    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', 'v2.2.0'));
+    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', currentVersion ? `v${currentVersion}` : 'v2.3.0'));
     const shells = el('div', 'tour-mini-dock');
     SHELL_NAMES.forEach((name, idx) => {
       shells.appendChild(el('span', `tour-mini-pill${idx === 0 ? ' is-active' : ''}`, name));
@@ -330,6 +330,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
 
     const iconForTab = (id) => {
       if (id === 'notes') return 'note';
+      if (id === 'plan') return 'habits';
       if (id === 'web') return 'webclip';
       if (id === 'pomo') return 'pomodoro';
       return 'monitor';

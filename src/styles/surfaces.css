@@ -2867,9 +2867,9 @@
 }
 
 /* --- 13. Habit Tracker & Link Library (all 4 shells) --------------------- */
-:root[data-surface="slate-noir"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+:root[data-surface="slate-noir"] :is(.hab-card, .hab-form, .hab-kpi-card, .hab-heatmap-box, .hab-filter-chip, .lnk-card, .lnk-form, .lnk-cat-chip) {
   background: #121218;
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.07);
 }
 
 :root[data-surface="slate-noir"] :is(.hab-input, .lnk-input, .lnk-search-input) {
@@ -2877,17 +2877,27 @@
   border-color: rgba(255, 255, 255, 0.09);
 }
 
-:root[data-surface="material-you"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+.hab-popover[data-surface="slate-noir"] {
+  background: #16161f;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="material-you"] .hab-root {
+  --hab-hm-accent: var(--my-primary, #9ec5ff);
+  --hab-hairline: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface="material-you"] :is(.hab-card, .hab-form, .hab-kpi-card, .hab-heatmap-box, .hab-filter-chip, .lnk-card, .lnk-form, .lnk-cat-chip) {
   background: var(--my-surface-high, #252b37);
   border-color: transparent;
   border-radius: 14px;
 }
 
-:root[data-surface="material-you"] .lnk-cat-chip {
+:root[data-surface="material-you"] :is(.lnk-cat-chip, .hab-filter-chip) {
   border-radius: 999px;
 }
 
-:root[data-surface="material-you"] .lnk-cat-chip.is-active {
+:root[data-surface="material-you"] :is(.lnk-cat-chip, .hab-filter-chip).is-active {
   background: var(--my-primary-container, #2d4368);
   color: var(--my-on-primary-container, #dce8ff);
 }
@@ -2897,7 +2907,7 @@
   border-color: transparent;
 }
 
-:root[data-surface="material-you"] :is(.hab-add-btn, .lnk-add-btn, .hab-mini-btn.is-primary, .hab-mini-btn.is-active, .lnk-mini-btn.is-primary) {
+:root[data-surface="material-you"] :is(.hab-add-btn, .lnk-add-btn, .hab-mini-btn.is-primary, .hab-day-pill.is-active, .lnk-mini-btn.is-primary) {
   background: var(--my-primary, #9ec5ff);
   color: var(--my-on-primary, #10203a);
 }
@@ -2906,9 +2916,15 @@
   background: var(--my-primary, #9ec5ff);
 }
 
-:root[data-surface="material-you"] .hab-streak.is-hot {
-  background: var(--my-primary-container, #2d4368);
-  color: var(--my-on-primary-container, #dce8ff);
+:root[data-surface="material-you"] .hab-stepper {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+}
+
+.hab-popover[data-surface="material-you"] {
+  background: var(--my-surface-highest, #2d3444);
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
 }
 
 :root[data-surface="material-you"] .lnk-badge {
@@ -2916,13 +2932,13 @@
   color: var(--my-on-primary-container, #dce8ff);
 }
 
-:root[data-surface="native-fluent"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+:root[data-surface="native-fluent"] :is(.hab-card, .hab-form, .hab-kpi-card, .hab-heatmap-box, .hab-filter-chip, .lnk-card, .lnk-form, .lnk-cat-chip) {
   background: #323236;
-  border-color: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.08);
   border-radius: 8px;
 }
 
-:root[data-surface="native-fluent"] .lnk-cat-chip {
+:root[data-surface="native-fluent"] :is(.lnk-cat-chip, .hab-filter-chip) {
   border-radius: 999px;
 }
 
@@ -2931,13 +2947,25 @@
   border-color: rgba(255, 255, 255, 0.1);
 }
 
-:root[data-surface="soft-paper"] :is(.hab-card, .hab-form, .hab-progress-box, .hab-matrix-row, .lnk-card, .lnk-form, .lnk-cat-chip) {
+.hab-popover[data-surface="native-fluent"] {
+  background: #2c2c30;
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] .hab-root {
+  --hab-hm-accent: var(--paper-accent, #4e6e5d);
+  --hab-relapse: #b93844;
+  --hab-hairline: rgba(38, 35, 31, 0.1);
+}
+
+:root[data-surface="soft-paper"] :is(.hab-card, .hab-form, .hab-kpi-card, .hab-heatmap-box, .hab-filter-chip, .lnk-card, .lnk-form, .lnk-cat-chip) {
   background: var(--paper-elev);
   border-color: var(--paper-border);
   color: var(--paper-ink);
 }
 
-:root[data-surface="soft-paper"] .lnk-cat-chip.is-active {
+:root[data-surface="soft-paper"] :is(.lnk-cat-chip, .hab-filter-chip).is-active {
   background: var(--paper-accent);
   border-color: transparent;
   color: var(--paper-on-accent);
@@ -2955,40 +2983,68 @@
   color: var(--paper-ink);
 }
 
-:root[data-surface="soft-paper"] :is(.hab-card-title, .hab-progress-val, .hab-matrix-name, .hab-matrix-pct, .hab-mini-btn, .hab-icon-btn, .lnk-title-btn, .lnk-mini-btn, .lnk-icon-btn, .lnk-check-row) {
+:root[data-surface="soft-paper"] :is(.hab-card-title, .hab-matrix-name, .hab-mini-btn, .hab-icon-btn, .hab-more-btn, .hab-day-pill, .hab-step-btn, .hab-step-val, .hab-kpi-val, .hab-stat-name, .hab-stat-pct, .hab-archive-name, .hab-filter-chip, .lnk-title-btn, .lnk-mini-btn, .lnk-icon-btn, .lnk-check-row) {
   color: var(--paper-ink);
 }
 
-:root[data-surface="soft-paper"] :is(.hab-card-note, .hab-progress-label, .hab-field-lbl, .hab-form-title, .hab-matrix-head, .hab-matrix-streak, .hab-empty, .hab-rest-toggle, .lnk-host, .lnk-note, .lnk-form-title, .lnk-empty, .lnk-cat-count, .lnk-search-clear) {
+:root[data-surface="soft-paper"] :is(.hab-card-sub, .hab-progress-summary, .hab-field-lbl, .hab-form-title, .hab-matrix-head, .hab-matrix-stat, .hab-matrix-hint, .hab-group-header, .hab-heatmap-title, .hab-hm-month, .hab-hm-axis, .hab-hm-legend, .hab-kpi-lbl, .hab-stat-pair, .hab-streak-quiet:not(.is-quit), .hab-empty, .hab-adv-toggle, .hab-rest-toggle, .lnk-host, .lnk-note, .lnk-form-title, .lnk-empty, .lnk-cat-count, .lnk-search-clear) {
   color: var(--paper-muted);
 }
 
-:root[data-surface="soft-paper"] :is(.hab-add-btn, .lnk-add-btn, .hab-mini-btn.is-primary, .hab-mini-btn.is-active, .lnk-mini-btn.is-primary) {
+:root[data-surface="soft-paper"] :is(.hab-add-btn, .lnk-add-btn, .hab-mini-btn.is-primary, .hab-day-pill.is-active, .lnk-mini-btn.is-primary) {
   background: var(--paper-accent);
   color: var(--paper-on-accent);
 }
 
-:root[data-surface="soft-paper"] .hab-progress-track {
-  background: rgba(38, 35, 31, 0.12);
+:root[data-surface="soft-paper"] :is(.hab-progress-track, .hab-card-bar-bottom) {
+  background: rgba(38, 35, 31, 0.11);
 }
 
 :root[data-surface="soft-paper"] .hab-progress-fill {
   background: var(--paper-accent);
 }
 
-:root[data-surface="soft-paper"] .hab-check-btn:not(.is-done),
-:root[data-surface="soft-paper"] .hab-cell:not(.is-done) {
+:root[data-surface="soft-paper"] .hab-stepper {
+  background: rgba(38, 35, 31, 0.06);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .hab-step-btn:hover:not(:disabled),
+:root[data-surface="soft-paper"] :is(.hab-more-btn:hover, .hab-more-btn.is-open) {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .hab-day-pill {
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .hab-day-pill:hover:not(.is-active) {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .hab-check-btn:not(.is-done):not(.is-skip),
+:root[data-surface="soft-paper"] .hab-cell:not(.is-done):not(.is-skip):not(.is-relapse) {
   border-color: rgba(38, 35, 31, 0.28);
 }
 
-:root[data-surface="soft-paper"] .hab-streak {
-  background: rgba(38, 35, 31, 0.08);
-  color: var(--paper-ink);
+:root[data-surface="soft-paper"] :is(.hab-check-btn.is-skip, .hab-counter-dot.is-skip, .hab-cell.is-skip, .hab-hm-cell.is-skip) {
+  border-color: rgba(38, 35, 31, 0.36);
+  background: rgba(38, 35, 31, 0.05);
+  color: var(--paper-muted);
 }
 
-:root[data-surface="soft-paper"] .hab-streak.is-hot {
-  background: rgba(78, 110, 93, 0.16);
-  color: #2f5440;
+:root[data-surface="soft-paper"] :is(.hab-cell.is-relapse, .hab-hm-cell.is-relapse) {
+  background: rgba(185, 56, 68, 0.14);
+  border-color: rgba(185, 56, 68, 0.45);
+  color: #9e2d38;
+}
+
+:root[data-surface="soft-paper"] :is(.hab-hm-cell, .hab-hm-swatch)[data-level="0"] {
+  background: rgba(38, 35, 31, 0.08);
+}
+
+:root[data-surface="soft-paper"] .hab-hm-cell.is-today {
+  border-color: var(--paper-ink);
 }
 
 :root[data-surface="soft-paper"] .hab-color-dot.is-active {
@@ -2996,12 +3052,32 @@
   box-shadow: 0 0 0 2px rgba(38, 35, 31, 0.18);
 }
 
-:root[data-surface="soft-paper"] .hab-card[data-color="indigo"], :root[data-surface="soft-paper"] .hab-cell[data-color="indigo"] { --hab-color: #4f46e5; }
-:root[data-surface="soft-paper"] .hab-card[data-color="teal"], :root[data-surface="soft-paper"] .hab-cell[data-color="teal"] { --hab-color: #0d9488; }
-:root[data-surface="soft-paper"] .hab-card[data-color="amber"], :root[data-surface="soft-paper"] .hab-cell[data-color="amber"] { --hab-color: #b45309; }
-:root[data-surface="soft-paper"] .hab-card[data-color="rose"], :root[data-surface="soft-paper"] .hab-cell[data-color="rose"] { --hab-color: #be123c; }
-:root[data-surface="soft-paper"] .hab-card[data-color="violet"], :root[data-surface="soft-paper"] .hab-cell[data-color="violet"] { --hab-color: #7e22ce; }
-:root[data-surface="soft-paper"] .hab-card[data-color="slate"], :root[data-surface="soft-paper"] .hab-cell[data-color="slate"] { --hab-color: #64748b; }
+:root[data-surface="soft-paper"] .hab-root [data-color="indigo"] { --hab-color: #4f46e5; }
+:root[data-surface="soft-paper"] .hab-root [data-color="teal"] { --hab-color: #0d9488; }
+:root[data-surface="soft-paper"] .hab-root [data-color="amber"] { --hab-color: #b45309; }
+:root[data-surface="soft-paper"] .hab-root [data-color="rose"] { --hab-color: #be123c; }
+:root[data-surface="soft-paper"] .hab-root [data-color="violet"] { --hab-color: #7e22ce; }
+:root[data-surface="soft-paper"] .hab-root [data-color="slate"] { --hab-color: #64748b; }
+
+.hab-popover[data-surface="soft-paper"] {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: 0 12px 28px rgba(38, 35, 31, 0.16);
+}
+
+.hab-popover[data-surface="soft-paper"] .hab-popover-item:hover {
+  background: var(--paper-hover);
+}
+
+.hab-popover[data-surface="soft-paper"] .hab-popover-item.is-danger:hover {
+  background: rgba(185, 56, 68, 0.12);
+  color: #9e2d38;
+}
+
+.hab-popover[data-surface="soft-paper"] .hab-popover-sep {
+  background: rgba(38, 35, 31, 0.1);
+}
 
 :root[data-surface="soft-paper"] .lnk-badge {
   background: rgba(78, 110, 93, 0.14);
@@ -3017,7 +3093,7 @@
   color: #2f5440;
 }
 
-:root[data-surface="soft-paper"] :is(.hab-mini-btn, .hab-icon-btn, .lnk-mini-btn, .lnk-icon-btn, .lnk-search-clear, .lnk-cat-add):hover {
+:root[data-surface="soft-paper"] :is(.hab-mini-btn, .hab-icon-btn, .hab-filter-chip:not(.is-active), .lnk-mini-btn, .lnk-icon-btn, .lnk-search-clear, .lnk-cat-add):hover {
   background: var(--paper-hover);
 }
 

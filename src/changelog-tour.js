@@ -4,6 +4,15 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.3.0',
+    slides: [
+      { id: 'v230-modules', keyPrefix: 'changelog.v230_s1' },
+      { id: 'v230-schedule', keyPrefix: 'changelog.v230_s2' },
+      { id: 'v230-habits', keyPrefix: 'changelog.v230_s3' },
+      { id: 'v230-links', keyPrefix: 'changelog.v230_s4' },
+    ],
+  },
+  {
     version: '2.2.0',
     slides: [
       { id: 'v220-design', keyPrefix: 'changelog.v220_s1' },
@@ -139,7 +148,61 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v220-design') {
+  if (cardId === 'v230-modules') {
+    const icons = el('div', 'tour-mini-chips');
+    ['schedule', 'habits', 'links'].forEach((type) => {
+      const wrap = el('span', 'tour-card-icon');
+      wrap.appendChild(createWidgetIconSvg(type, 16));
+      icons.appendChild(wrap);
+    });
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', '3 Categories'),
+      el('span', 'tour-mini-chip', 'Modules & Windows'),
+      el('span', 'tour-mini-chip', 'Alt + W'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v230-schedule') {
+    const icons = el('div', 'tour-mini-chips');
+    const wrap = el('span', 'tour-card-icon');
+    wrap.appendChild(createWidgetIconSvg('schedule', 16));
+    icons.appendChild(wrap);
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Today · Week'),
+      el('span', 'tour-mini-chip', 'Live Now'),
+      el('span', 'tour-mini-chip', 'Copy Day'),
+      el('span', 'tour-mini-chip', 'Multi-day'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v230-habits') {
+    const icons = el('div', 'tour-mini-chips');
+    const wrap = el('span', 'tour-card-icon');
+    wrap.appendChild(createWidgetIconSvg('habits', 16));
+    icons.appendChild(wrap);
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Counter'),
+      el('span', 'tour-mini-chip', 'N× / wk'),
+      el('span', 'tour-mini-chip', 'Quit'),
+      el('span', 'tour-mini-chip', '12w Heatmap'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v230-links') {
+    const icons = el('div', 'tour-mini-chips');
+    const wrap = el('span', 'tour-card-icon');
+    wrap.appendChild(createWidgetIconSvg('links', 16));
+    icons.appendChild(wrap);
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      el('span', 'tour-mini-chip', 'Instant Search'),
+      el('span', 'tour-mini-chip', 'Collections'),
+      el('span', 'tour-mini-chip', 'Pinned'),
+      el('span', 'tour-mini-chip', '1-Click URL'),
+    );
+    box.append(icons, chips);
+  } else if (cardId === 'v220-design') {
     const dock = el('div', 'tour-mini-dock');
     dock.append(
       el('span', 'tour-mini-pill is-active', 'Slate Noir'),

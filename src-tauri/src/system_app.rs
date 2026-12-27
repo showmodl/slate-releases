@@ -348,6 +348,69 @@ pub fn load_space_wallpaper(
     Ok(None)
 }
 
+fn copy_wallpaper_in_dir(
+    dir: &Path,
+    from_id: &str,
+    to_id: &str,
+) -> Result<Option<(PathBuf, &'static str)>, String> {
+    let mut found: Option<(PathBuf, &'static str, &'static str)> = None;
+    for ext in ALLOWED_EXTS {
+        let candidate = dir.join(format!("{from_id}.{ext}"));
+        if candidate.is_file()
+            && let Some(mime) = mime_for_ext(ext)
+        {
+            found = Some((candidate, ext, mime));
+            break;
+        }
+    }
+    let Some((src_path, ext, mime)) = found else {
+        return Ok(None);
+    };
+    if from_id == to_id {
+        return Ok(Some((src_path, mime)));
+    }
+    remove_existing_wallpapers(dir, to_id);
+    let dest_path = dir.join(format!("{to_id}.{ext}"));
+    fs::copy(&src_path, &dest_path).map_err(|e| format!("Failed to copy wallpaper: {e}"))?;
+    Ok(Some((dest_path, mime)))
+}
+
+fn clear_non_global_wallpapers_in_dir(dir: &Path) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && !name.starts_with("__global__.")
+            {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn copy_space_wallpaper(
+    app: tauri::AppHandle,
+    from_space_id: String,
+    to_space_id: String,
+) -> Result<Option<String>, String> {
+    let from_id = validate_space_id(&from_space_id)?;
+    let to_id = validate_space_id(&to_space_id)?;
+    let dir = wallpapers_dir(&app)?;
+    match copy_wallpaper_in_dir(&dir, from_id, to_id)? {
+        Some((dest, mime)) => file_to_data_url(&dest, mime).map(Some),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub fn clear_non_global_wallpapers(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = wallpapers_dir(&app)?;
+    clear_non_global_wallpapers_in_dir(&dir);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn clear_space_wallpaper(app: tauri::AppHandle, space_id: String) -> Result<(), String> {
     let safe_id = validate_space_id(&space_id)?;
@@ -984,8 +1047,9 @@ pub fn open_shelf_item(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppTrayState, classify_shelf_kind, derive_shelf_display_name, encode_base64,
-        encode_rgba_to_png, validate_space_id,
+        AppTrayState, classify_shelf_kind, clear_non_global_wallpapers_in_dir,
+        copy_wallpaper_in_dir, derive_shelf_display_name, encode_base64, encode_rgba_to_png,
+        validate_space_id,
     };
     use std::sync::atomic::Ordering;
 
@@ -1036,5 +1100,32 @@ mod tests {
         assert!(png.windows(4).any(|w| w == b"IHDR"));
         assert!(png.windows(4).any(|w| w == b"IDAT"));
         assert!(png.windows(4).any(|w| w == b"IEND"));
+    }
+
+    #[test]
+    fn copies_and_clears_non_global_wallpapers() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("slate_wp_test_{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        std::fs::write(dir.join("study.png"), b"png-bytes").unwrap();
+        std::fs::write(dir.join("work.jpg"), b"jpg-bytes").unwrap();
+
+        let copied = copy_wallpaper_in_dir(&dir, "study", "__global__").unwrap();
+        assert!(copied.is_some());
+        let (dest, mime) = copied.unwrap();
+        assert_eq!(mime, "image/png");
+        assert!(dest.is_file());
+        assert_eq!(std::fs::read(dir.join("__global__.png")).unwrap(), b"png-bytes");
+
+        clear_non_global_wallpapers_in_dir(&dir);
+        assert!(dir.join("__global__.png").is_file());
+        assert!(!dir.join("study.png").exists());
+        assert!(!dir.join("work.jpg").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

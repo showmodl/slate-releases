@@ -3695,3 +3695,85 @@
   background: rgba(185, 56, 68, 0.14);
   color: #9e2d38;
 }
+
+/* --- 18. Web Block Sector Fallback Bar across 4 Shells ---------------- */
+:root[data-surface="material-you"] .web-sector-bar {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .web-sector-btn {
+  background: var(--my-surface-highest, #2d3240);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .web-sector-btn.is-primary {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="native-fluent"] .web-sector-bar {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+}
+
+:root[data-surface="soft-paper"] .web-sector-bar {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .web-sector-bar.is-failed {
+  background: rgba(185, 56, 68, 0.1);
+  border-color: rgba(185, 56, 68, 0.28);
+  color: #6e2028;
+}
+
+:root[data-surface="soft-paper"] .web-sector-bar.is-paused {
+  background: rgba(78, 110, 93, 0.12);
+  border-color: rgba(78, 110, 93, 0.28);
+  color: #2c4a3a;
+}
+
+:root[data-surface="soft-paper"] .web-sector-btn {
+  background: rgba(38, 35, 31, 0.06);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .web-sector-btn:hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .web-sector-btn.is-primary {
+  background: #4e6e5d;
+  border-color: transparent;
+  color: #f3efe6;
+}
+
+:root[data-surface="soft-paper"] .web-sector-log {
+  border-top-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .web-sector-log-item {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .web-sector-tag.is-fail {
+  background: rgba(185, 56, 68, 0.15);
+  color: #8f2430;
+}
+
+:root[data-surface="soft-paper"] .web-sector-tag.is-ok {
+  background: rgba(78, 110, 93, 0.18);
+  color: #2d513e;
+}
+
+:root[data-surface="soft-paper"] .web-sector-tag.is-skip,
+:root[data-surface="soft-paper"] .web-sector-tag.is-nav {
+  background: rgba(161, 98, 7, 0.16);
+  color: #7c4a03;
+}
+

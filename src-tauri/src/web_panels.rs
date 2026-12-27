@@ -1,4 +1,5 @@
-use serde::Serialize;
+use crate::web_clipper::{ClipProfile, parse_clip_profile};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use tauri::{Emitter, Manager};
@@ -60,6 +61,8 @@ pub fn is_auth_or_trusted_popup_url(url: &tauri::Url) -> bool {
 const WEBPANEL_PREFIX: &str = "webpanel_";
 const AI_DRAWER_PREFIX: &str = "ai-drawer-";
 const HASH_TITLE_PREFIX: &str = "__SLATE_HASH__:";
+const EVT_TITLE_PREFIX: &str = "__SLATE_EVT__:";
+const MAX_REPLAY_TRACE: usize = 40;
 
 const BLOCK_F11_SCRIPT: &str = r#"
 (() => {
@@ -204,11 +207,204 @@ fn normalize_site_theme(site_theme: Option<&str>, dark_mode_fallback: Option<boo
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReplayPhase {
+    Idle,
+    CheckingTarget,
+    NavigatingStart,
+    Running,
+    WaitingTarget,
+    Isolated,
+    PausedManual,
+    Failed,
+}
+
+impl Default for ReplayPhase {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayTraceEntry {
+    pub step: u32,
+    pub status: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PanelReplayState {
+    pub run_id: u64,
+    pub step_index: usize,
+    pub total_steps: usize,
+    pub phase: ReplayPhase,
+    pub tried_start_url: bool,
+    pub clip_paused: bool,
+    pub last_error: Option<String>,
+    pub trace: Vec<ReplayTraceEntry>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplayBridgeEvent {
+    run_id: u64,
+    #[serde(default)]
+    step_index: Option<usize>,
+    #[serde(default)]
+    phase: Option<ReplayPhase>,
+    #[serde(default)]
+    tried_start_url: Option<bool>,
+    #[serde(default)]
+    last_error: Option<String>,
+    #[serde(default)]
+    trace_entry: Option<ReplayTraceEntry>,
+}
+
+impl PanelReplayState {
+    pub fn new_for_profile(profile: Option<&ClipProfile>) -> Self {
+        let Some(profile) = profile else {
+            return Self::default();
+        };
+        Self {
+            run_id: 1,
+            step_index: 0,
+            total_steps: profile.actions.len(),
+            phase: ReplayPhase::CheckingTarget,
+            tried_start_url: false,
+            clip_paused: false,
+            last_error: None,
+            trace: Vec::new(),
+        }
+    }
+
+    pub fn start_new_run(&mut self, total_steps: usize) -> u64 {
+        self.run_id = self.run_id.wrapping_add(1).max(1);
+        self.step_index = 0;
+        self.total_steps = total_steps;
+        self.phase = ReplayPhase::CheckingTarget;
+        self.tried_start_url = false;
+        self.clip_paused = false;
+        self.last_error = None;
+        self.trace.clear();
+        self.run_id
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.clip_paused = paused;
+        if paused {
+            self.phase = ReplayPhase::PausedManual;
+        } else {
+            self.phase = ReplayPhase::CheckingTarget;
+            self.last_error = None;
+        }
+    }
+
+    fn apply_bridge_event(&mut self, evt: &ReplayBridgeEvent) -> bool {
+        if self.run_id == 0 || evt.run_id != self.run_id {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(idx) = evt.step_index
+            && idx != self.step_index
+        {
+            self.step_index = idx;
+            changed = true;
+        }
+        if let Some(phase) = evt.phase
+            && phase != self.phase
+        {
+            self.phase = phase;
+            changed = true;
+        }
+        if let Some(tried) = evt.tried_start_url
+            && tried != self.tried_start_url
+        {
+            self.tried_start_url = tried;
+            changed = true;
+        }
+        if let Some(ref err) = evt.last_error {
+            let trimmed = err.trim();
+            let next_err = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.chars().take(240).collect())
+            };
+            if next_err != self.last_error {
+                self.last_error = next_err;
+                changed = true;
+            }
+        }
+        if let Some(ref entry) = evt.trace_entry {
+            let clean = ReplayTraceEntry {
+                step: entry.step,
+                status: entry.status.chars().take(24).collect(),
+                detail: entry.detail.chars().take(180).collect(),
+            };
+            self.trace.push(clean);
+            if self.trace.len() > MAX_REPLAY_TRACE {
+                self.trace.drain(0..self.trace.len() - MAX_REPLAY_TRACE);
+            }
+            changed = true;
+        }
+        changed
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebPanelReplayPayload {
+    panel_id: String,
+    run_id: u64,
+    step_index: usize,
+    total_steps: usize,
+    phase: ReplayPhase,
+    clip_paused: bool,
+    last_error: Option<String>,
+    trace: Vec<ReplayTraceEntry>,
+}
+
+fn replay_payload_for(panel_id: &str, replay: &PanelReplayState) -> WebPanelReplayPayload {
+    WebPanelReplayPayload {
+        panel_id: panel_id.to_string(),
+        run_id: replay.run_id,
+        step_index: replay.step_index,
+        total_steps: replay.total_steps,
+        phase: replay.phase,
+        clip_paused: replay.clip_paused,
+        last_error: replay.last_error.clone(),
+        trace: replay.trace.clone(),
+    }
+}
+
+fn emit_replay_state(app: &tauri::AppHandle, panel_id: &str, replay: &PanelReplayState) {
+    let _ = app.emit_to(
+        "main",
+        "slate:webpanel-replay-state",
+        replay_payload_for(panel_id, replay),
+    );
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplayBootstrapPayload<'a> {
+    run_id: u64,
+    step_index: usize,
+    phase: ReplayPhase,
+    tried_start_url: bool,
+    clip_paused: bool,
+    profile: &'a ClipProfile,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelEntry {
     pub url: String,
     pub clip_selector: Option<String>,
     pub clip_actions: Option<String>,
+    pub clip_profile: Option<String>,
+    pub parsed_profile: Option<ClipProfile>,
+    pub replay: PanelReplayState,
     pub site_theme: String,
     pub adblock: bool,
     pub locked: bool,
@@ -687,139 +883,601 @@ fn replay_overlay_strings(
     &'static str,
     &'static str,
     &'static str,
-    &'static str,
 ) {
     match lang {
         "en" => (
-            "Slate: updating data...",
-            "Slate: loading page...",
-            "typing text...",
-            "selecting from list...",
-            "selecting item...",
-            "Slate: step",
-            "Slate: loading block...",
-            "Slate: reloading...",
+            "Checking area...",
+            "Opening start page...",
+            "Typing...",
+            "Selecting...",
+            "Clicking...",
+            "Step",
+            "Waiting for area...",
         ),
         "uk" => (
-            "Slate: оновлюємо дані...",
-            "Slate: завантаження сторінки...",
-            "введення тексту...",
-            "вибір зі списку...",
-            "вибір пункту...",
-            "Slate: крок",
-            "Slate: завантаження блоку...",
-            "Slate: повторне завантаження...",
+            "Перевірка області...",
+            "Відкриття старту...",
+            "Введення...",
+            "Вибір зі списку...",
+            "Клік...",
+            "Крок",
+            "Очікування області...",
         ),
         _ => (
-            "Slate: обновляем данные...",
-            "Slate: загрузка страницы...",
-            "ввод текста...",
-            "выбор из списка...",
-            "выбор пункта...",
-            "Slate: шаг",
-            "Slate: загрузка блока...",
-            "Slate: повторная загрузка...",
+            "Проверка области...",
+            "Открытие старта...",
+            "Ввод...",
+            "Выбор из списка...",
+            "Клик...",
+            "Шаг",
+            "Ожидание области...",
         ),
     }
 }
 
-fn build_clip_and_replay_script(
-    clip_selector: Option<&str>,
-    clip_actions: Option<&str>,
-    lang: &str,
-) -> Result<String, String> {
-    let sel_json = serde_json::to_string(&clip_selector).map_err(|e| e.to_string())?;
-    let actions_json = clip_actions.unwrap_or("[]");
-    let (
-        txt_updating,
-        txt_loading_page,
-        txt_input,
-        txt_select,
-        txt_click,
-        txt_step_prefix,
-        txt_loading_block,
-        txt_reloading,
-    ) = replay_overlay_strings(lang);
-
-    Ok(format!(
-        r#"
-(() => {{
+const CLIP_REPLAY_SCRIPT_TEMPLATE: &str = r#"
+(() => {
   if (window !== window.top || window.__slateClipInstalled) return;
   window.__slateClipInstalled = true;
 
-  const SEL = {sel_json};
-  const ACTIONS = {actions_json};
+  let PROFILE = __PROFILE_JSON__;
+  const TXT_CHECKING = __TXT_CHECKING__;
+  const TXT_NAV_START = __TXT_NAV_START__;
+  const TXT_FILL = __TXT_FILL__;
+  const TXT_SELECT = __TXT_SELECT__;
+  const TXT_CLICK = __TXT_CLICK__;
+  const TXT_STEP = __TXT_STEP__;
+  const TXT_WAITING = __TXT_WAITING__;
+
   const STYLE_ID = 'slate-clip-style';
-  const OVERLAY_ID = 'slate-replay-overlay';
-  const RETRY_KEY = '__slate_replay_retry';
+  const PILL_ID = 'slate-replay-pill';
+  const CKPT_KEY = '__slate_run_ckpt_v2';
+
+  let activeRunId = 0;
+  let runningRunId = 0;
+  let triedStartUrl = false;
+  let clipPaused = false;
   let currentTarget = null;
+  let isolationObserver = null;
+  let isolationResizeObserver = null;
+  let isolationRebindTimer = null;
   let lastSentHash = '';
   let hashTimer = null;
-  let mutationTimer = null;
-  let isolationStarted = false;
-  let replayHadFailure = false;
+  let evtQueue = [];
+  let evtFlushTimer = null;
+  let savedDocTitle = null;
 
-  function showReplayOverlay(message) {{
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function normalizedText(el) {
+    if (!el) return '';
+    const raw = el.innerText !== undefined ? el.innerText : el.textContent;
+    return String(raw || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function fnv1aHex(str) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+  }
+
+  function isSlateTitle(t) {
+    return typeof t === 'string' && (t.startsWith('__SLATE_EVT__:') || t.startsWith('__SLATE_HASH__:'));
+  }
+
+  function flushEvtQueue() {
+    evtFlushTimer = null;
+    if (evtQueue.length === 0) return;
+    const payload = evtQueue.shift();
+    if (!isSlateTitle(document.title)) savedDocTitle = document.title;
+    try {
+      document.title = payload;
+    } catch {}
+    evtFlushTimer = setTimeout(() => {
+      if (evtQueue.length > 0) {
+        flushEvtQueue();
+      } else {
+        evtFlushTimer = null;
+        if (savedDocTitle !== null && isSlateTitle(document.title)) {
+          try { document.title = savedDocTitle; } catch {}
+        }
+      }
+    }, 45);
+  }
+
+  function sendTitleMessage(prefix, raw) {
+    evtQueue.push(prefix + raw);
+    if (evtFlushTimer === null) flushEvtQueue();
+  }
+
+  function sendReplayEvent(evt) {
+    try {
+      sendTitleMessage('__SLATE_EVT__:', JSON.stringify(evt));
+    } catch {}
+  }
+
+  function readCheckpoint() {
+    try {
+      const raw = sessionStorage.getItem(CKPT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCheckpoint(runId, stepIndex, tried) {
+    try {
+      sessionStorage.setItem(CKPT_KEY, JSON.stringify({ runId, stepIndex, triedStartUrl: Boolean(tried) }));
+    } catch {}
+  }
+
+  function clearCheckpoint() {
+    try { sessionStorage.removeItem(CKPT_KEY); } catch {}
+  }
+
+  function showPill(text) {
     const root = document.documentElement;
     if (!root) return;
-    let el = document.getElementById(OVERLAY_ID);
-    if (!el) {{
+    let el = document.getElementById(PILL_ID);
+    if (!el) {
       el = document.createElement('div');
-      el.id = OVERLAY_ID;
+      el.id = PILL_ID;
       el.style.cssText = [
-        'position: fixed',
-        'inset: 0',
-        'z-index: 2147483646',
-        'background: #12141c',
-        'color: #cbd5e1',
-        'display: flex',
-        'align-items: center',
-        'justify-content: center',
-        'padding: 16px',
-        'text-align: center',
-        'font-family: "Segoe UI", Inter, sans-serif',
-        'font-size: 13px',
-        'font-weight: 500',
-        'letter-spacing: 0.01em'
+        'position:fixed',
+        'top:10px',
+        'right:10px',
+        'z-index:2147483647',
+        'pointer-events:none',
+        'padding:4px 10px',
+        'border-radius:999px',
+        'background:rgba(15,17,23,0.9)',
+        'border:1px solid rgba(255,255,255,0.14)',
+        'color:#e2e8f0',
+        'font-family:"Segoe UI",Inter,sans-serif',
+        'font-size:11.5px',
+        'font-weight:500',
+        'backdrop-filter:blur(8px)',
+        'box-shadow:0 4px 16px rgba(0,0,0,0.35)'
       ].join(';');
       root.appendChild(el);
-    }}
-    el.textContent = message || '{txt_updating}';
-  }}
+    }
+    el.textContent = text;
+  }
 
-  function setOverlayStatus(message) {{
-    showReplayOverlay(message);
-  }}
+  function removePill() {
+    document.getElementById(PILL_ID)?.remove();
+  }
 
-  function removeReplayOverlay() {{
-    document.getElementById(OVERLAY_ID)?.remove();
-  }}
+  function safeQuery(selector) {
+    if (!selector) return null;
+    try { return document.querySelector(selector); } catch { return null; }
+  }
 
-  function ensureClipStyle() {{
+  function safeQueryAll(selector) {
+    if (!selector) return [];
+    try { return Array.from(document.querySelectorAll(selector)); } catch { return []; }
+  }
+
+  function escCssAttr(val) {
+    return String(val || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ');
+  }
+
+  function byIdSafe(id) {
+    if (!id) return null;
+    try {
+      const el = document.getElementById(id);
+      if (el) return el;
+      if (typeof CSS !== 'undefined' && CSS.escape) return document.querySelector('#' + CSS.escape(id));
+    } catch {}
+    return null;
+  }
+
+  function isElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.id === PILL_ID) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style) {
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+        return false;
+      }
+      if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky' && el !== document.body) {
+        return false;
+      }
+    } else if (el.offsetParent === null && el !== document.body) {
+      return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function isControlUsable(el, writable) {
+    if (!el || el.disabled) return false;
+    if (writable && el.readOnly) return false;
+    return isElementVisible(el);
+  }
+
+  function isValidTargetArea(el) {
+    if (!el || !el.isConnected || !isElementVisible(el)) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 20 || r.height <= 20) return false;
+    const txt = normalizedText(el);
+    if (txt.length > 0) return true;
+    return Boolean(el.querySelector && el.querySelector('img, canvas, svg, video, table tr, iframe'));
+  }
+
+  function pickLeafByText(root, targetText, opts) {
+    if (!root || !targetText) return null;
+    const ci = Boolean(opts && opts.ci);
+    const partial = Boolean(opts && opts.partial);
+    const preferTag = opts && opts.tag ? String(opts.tag).toUpperCase() : '';
+    const preferRole = opts && opts.role ? String(opts.role).toLowerCase() : '';
+    const needle = (ci ? targetText.toLowerCase() : targetText).replace(/\s+/g, ' ').trim();
+    if (!needle) return null;
+
+    const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'PATH', 'HEAD', 'META', 'LINK']);
+    const all = root.querySelectorAll('*');
+    const matches = [];
+    for (let i = 0; i < all.length; i++) {
+      const c = all[i];
+      if (skipTags.has(c.tagName) || c.id === PILL_ID || c.disabled) continue;
+      if (!isElementVisible(c)) continue;
+      const txt = normalizedText(c);
+      if (!txt) continue;
+      const cmp = ci ? txt.toLowerCase() : txt;
+      const hit = partial
+        ? (cmp.includes(needle) && txt.length <= Math.max(needle.length * 2.2, needle.length + 28))
+        : (cmp === needle);
+      if (hit) matches.push(c);
+    }
+    if (matches.length === 0) return null;
+    const leaves = matches.filter((c) => !matches.some((other) => other !== c && c.contains(other)));
+    const pool = leaves.length > 0 ? leaves : matches;
+    if (preferRole) {
+      const byRole = pool.find((c) => (c.getAttribute('role') || '').toLowerCase() === preferRole);
+      if (byRole) return byRole;
+    }
+    if (preferTag) {
+      const byTag = pool.find((c) => c.tagName === preferTag);
+      if (byTag) return byTag;
+    }
+    return pool[pool.length - 1];
+  }
+
+  function findByLabelText(labelText, writable) {
+    if (!labelText) return null;
+    const needle = labelText.toLowerCase().trim();
+    const labels = Array.from(document.querySelectorAll('label'));
+    for (const lbl of labels) {
+      const t = normalizedText(lbl).toLowerCase();
+      if (!t || (t !== needle && !t.includes(needle))) continue;
+      if (lbl.control && isControlUsable(lbl.control, writable)) return lbl.control;
+      const forId = lbl.getAttribute('for');
+      if (forId) {
+        const el = byIdSafe(forId);
+        if (el && isControlUsable(el, writable)) return el;
+      }
+      const inside = lbl.querySelector('input, textarea, select');
+      if (inside && isControlUsable(inside, writable)) return inside;
+    }
+    return null;
+  }
+
+  function findFormControl(step) {
+    const loc = step.locators || {};
+    const writable = step.kind === 'fill';
+    const wantTag = step.kind === 'select' ? 'SELECT' : null;
+    const check = (el) => el && (!wantTag || el.tagName === wantTag) && isControlUsable(el, writable);
+
+    const id = loc.id || step.fieldId;
+    if (id) {
+      const el = byIdSafe(id);
+      if (check(el)) return el;
+    }
+    if (loc.dataTestId) {
+      for (const attr of ['data-testid', 'data-test', 'data-qa', 'data-cy']) {
+        const el = safeQueryAll('[' + attr + '="' + escCssAttr(loc.dataTestId) + '"]').find(check);
+        if (el) return el;
+      }
+    }
+    const name = loc.name || step.fieldName;
+    if (name) {
+      const el = safeQueryAll('[name="' + escCssAttr(name) + '"]').find(check);
+      if (el) return el;
+    }
+    if (loc.ariaLabel) {
+      const el = safeQueryAll('[aria-label="' + escCssAttr(loc.ariaLabel) + '"]').find(check);
+      if (el) return el;
+    }
+    const ph = loc.placeholder || step.placeholder;
+    if (ph) {
+      const controls = safeQueryAll('input, textarea, select').filter(check);
+      const exact = controls.find((c) => (c.placeholder || '').trim() === ph);
+      if (exact) return exact;
+      const lower = ph.toLowerCase();
+      const ci = controls.find((c) => (c.placeholder || '').trim().toLowerCase() === lower);
+      if (ci) return ci;
+    }
+    if (loc.labelText) {
+      const el = findByLabelText(loc.labelText, writable);
+      if (check(el)) return el;
+    }
+    const css = loc.css || step.selector;
+    if (css) {
+      const el = safeQueryAll(css).find(check);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function findClickElement(step) {
+    const loc = step.locators || {};
+    const targetText = String(loc.text || step.text || '').replace(/\s+/g, ' ').trim();
+    const css = loc.css || step.selector || '';
+    const dropdownRoots = safeQueryAll('[role="listbox"], .ui-autocomplete, .select2-results, .tt-menu, [class*="autocompl" i], [class*="suggest" i], [class*="dropdown" i]').filter(isElementVisible);
+
+    if (step.preferText && targetText) {
+      for (const root of dropdownRoots) {
+        const hit = pickLeafByText(root, targetText, { ci: false, tag: loc.tag, role: loc.role })
+          || pickLeafByText(root, targetText, { ci: true, tag: loc.tag, role: loc.role })
+          || pickLeafByText(root, targetText, { ci: true, partial: true, tag: loc.tag, role: loc.role });
+        if (hit) return hit;
+      }
+      const body = document.body || document.documentElement;
+      const exact = pickLeafByText(body, targetText, { ci: false, tag: loc.tag, role: loc.role });
+      if (exact) return exact;
+      const ci = pickLeafByText(body, targetText, { ci: true, tag: loc.tag, role: loc.role });
+      if (ci) return ci;
+      const partialOpt = safeQueryAll('[role="option"], [role="menuitem"], li').filter((el) => {
+        if (!isElementVisible(el)) return false;
+        const t = normalizedText(el).toLowerCase();
+        const n = targetText.toLowerCase();
+        return t.includes(n) && t.length <= Math.max(n.length * 2.2, n.length + 28);
+      });
+      if (partialOpt.length > 0) return partialOpt[0];
+      if (css) {
+        const el = safeQueryAll(css).find((c) => isElementVisible(c) && !c.disabled);
+        if (el) return el;
+      }
+      return null;
+    }
+
+    if (loc.id) {
+      const el = byIdSafe(loc.id);
+      if (el && isElementVisible(el) && !el.disabled) return el;
+    }
+    if (loc.dataTestId) {
+      for (const attr of ['data-testid', 'data-test', 'data-qa', 'data-cy']) {
+        const el = safeQueryAll('[' + attr + '="' + escCssAttr(loc.dataTestId) + '"]').find((c) => isElementVisible(c) && !c.disabled);
+        if (el) return el;
+      }
+    }
+    if (loc.ariaLabel) {
+      const el = safeQueryAll('[aria-label="' + escCssAttr(loc.ariaLabel) + '"]').find((c) => isElementVisible(c) && !c.disabled);
+      if (el) return el;
+    }
+    if (css) {
+      const candidates = safeQueryAll(css).filter((c) => isElementVisible(c) && !c.disabled);
+      if (candidates.length > 0) {
+        if (!targetText) return candidates[0];
+        const matching = candidates.find((c) => normalizedText(c).toLowerCase() === targetText.toLowerCase());
+        if (matching) return matching;
+      }
+    }
+    if (targetText) {
+      const body = document.body || document.documentElement;
+      const hit = pickLeafByText(body, targetText, { ci: false, tag: loc.tag, role: loc.role })
+        || pickLeafByText(body, targetText, { ci: true, tag: loc.tag, role: loc.role });
+      if (hit) return hit;
+    }
+    if (css) {
+      return safeQueryAll(css).find((c) => isElementVisible(c) && !c.disabled) || null;
+    }
+    return null;
+  }
+
+  function findStepElement(step) {
+    if (!step || !step.kind) return null;
+    if (step.kind === 'fill' || step.kind === 'input' || step.kind === 'select') {
+      return findFormControl({ ...step, kind: step.kind === 'input' ? 'fill' : step.kind });
+    }
+    return findClickElement(step);
+  }
+
+  function findValidTarget(targetLocators) {
+    if (!targetLocators) return null;
+    if (targetLocators.id) {
+      const el = byIdSafe(targetLocators.id);
+      if (isValidTargetArea(el)) return el;
+    }
+    if (targetLocators.dataTestId) {
+      for (const attr of ['data-testid', 'data-test', 'data-qa', 'data-cy']) {
+        const el = safeQueryAll('[' + attr + '="' + escCssAttr(targetLocators.dataTestId) + '"]').find(isValidTargetArea);
+        if (el) return el;
+      }
+    }
+    if (targetLocators.ariaLabel) {
+      const el = safeQueryAll('[aria-label="' + escCssAttr(targetLocators.ariaLabel) + '"]').find(isValidTargetArea);
+      if (el) return el;
+    }
+    if (targetLocators.css) {
+      const el = safeQueryAll(targetLocators.css).find(isValidTargetArea);
+      if (el) return el;
+    }
+    if (targetLocators.heading) {
+      const needle = targetLocators.heading.toLowerCase();
+      const tag = targetLocators.tag || 'section, article, table, div';
+      const headings = safeQueryAll('h1, h2, h3, h4, caption, legend');
+      for (const h of headings) {
+        if (!normalizedText(h).toLowerCase().includes(needle)) continue;
+        const wrap = h.closest(tag) || h.parentElement;
+        if (isValidTargetArea(wrap)) return wrap;
+      }
+    }
+    return null;
+  }
+
+  function describeStep(step) {
+    const loc = step.locators || {};
+    return loc.text || step.text || loc.labelText || loc.placeholder || loc.name || loc.id || loc.css || step.selector || step.kind;
+  }
+
+  function waitForCondition(checkFn, timeoutMs, runId) {
+    return new Promise((resolve) => {
+      const immediate = checkFn();
+      if (immediate) return resolve(immediate);
+      if (runId !== activeRunId || clipPaused) return resolve(null);
+
+      let done = false;
+      let observer = null;
+      let interval = null;
+      let timer = null;
+
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        if (observer) observer.disconnect();
+        if (interval !== null) clearInterval(interval);
+        if (timer !== null) clearTimeout(timer);
+        resolve(val);
+      };
+
+      const check = () => {
+        if (runId !== activeRunId || clipPaused) return finish(null);
+        const res = checkFn();
+        if (res) finish(res);
+      };
+
+      if (typeof MutationObserver === 'function' && document.documentElement) {
+        observer = new MutationObserver(check);
+        observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+      }
+      interval = setInterval(check, 150);
+      timer = setTimeout(() => finish(null), timeoutMs);
+    });
+  }
+
+  function waitForDomReady() {
+    if (document.readyState !== 'loading') return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; resolve(); } };
+      document.addEventListener('DOMContentLoaded', fin, { once: true });
+      setTimeout(fin, 4000);
+    });
+  }
+
+  function setNativeValue(el, value) {
+    const proto =
+      el.tagName === 'TEXTAREA'
+        ? window.HTMLTextAreaElement?.prototype
+        : el.tagName === 'SELECT'
+          ? window.HTMLSelectElement?.prototype
+          : window.HTMLInputElement?.prototype;
+    const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
+    if (setter) setter.call(el, value);
+    else el.value = value;
+  }
+
+  function dispatchFill(el, value) {
+    try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
+    try { el.focus(); } catch {}
+    const strVal = String(value ?? '');
+
+    setNativeValue(el, '');
+    try {
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'deleteContentBackward', data: null }));
+    } catch {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }));
+    setNativeValue(el, strVal);
+    try {
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: strVal }));
+    } catch {
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    el.dispatchEvent(new KeyboardEvent('keyup', { key: strVal.slice(-1) || 'Unidentified', bubbles: true, cancelable: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    // Intentionally do NOT press Enter or blur el so AJAX autocomplete stays open!
+  }
+
+  function dispatchSelect(el, value, label) {
+    try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
+    try { el.focus(); } catch {}
+    const strVal = String(value ?? '');
+    let chosen = strVal;
+    const opts = Array.from(el.options || []);
+    const hasExactValue = opts.some((o) => o.value === strVal);
+    if (!hasExactValue && label) {
+      const needle = String(label).replace(/\s+/g, ' ').trim().toLowerCase();
+      const byLbl = opts.find((o) => String(o.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase() === needle);
+      if (byLbl) chosen = byLbl.value;
+    }
+    setNativeValue(el, chosen);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function dispatchClickSequence(el) {
+    try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch {}
+    const rect = el.getBoundingClientRect();
+    const clientX = Math.round(rect.left + rect.width / 2);
+    const clientY = Math.round(rect.top + rect.height / 2);
+    const baseOpts = { bubbles: true, cancelable: true, view: window, clientX, clientY, button: 0 };
+
+    try {
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerdown', { ...baseOpts, buttons: 1 }));
+      }
+      el.dispatchEvent(new MouseEvent('mousedown', { ...baseOpts, buttons: 1 }));
+      if (!el.isConnected) return;
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerup', { ...baseOpts, buttons: 0 }));
+      }
+      el.dispatchEvent(new MouseEvent('mouseup', { ...baseOpts, buttons: 0 }));
+      if (el.isConnected) {
+        el.dispatchEvent(new MouseEvent('click', { ...baseOpts, buttons: 0 }));
+      }
+    } catch {
+      try { el.click(); } catch {}
+    }
+  }
+
+  function ensureClipStyle() {
     const parent = document.head || document.documentElement;
     if (!parent || document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      body > *:not([data-slate-clip-ancestor]):not([data-slate-clip-target]):not(#slate-replay-overlay),
-      body [data-slate-clip-ancestor] > *:not([data-slate-clip-ancestor]):not([data-slate-clip-target]) {{
+      html[data-slate-clip-active="1"] body > *:not([data-slate-clip-ancestor]):not([data-slate-clip-target]):not(#slate-replay-pill),
+      html[data-slate-clip-active="1"] body [data-slate-clip-ancestor] > *:not([data-slate-clip-ancestor]):not([data-slate-clip-target]) {
         display: none !important;
-      }}
-      html, body {{
+      }
+      html[data-slate-clip-active="1"],
+      html[data-slate-clip-active="1"] body {
         margin: 0 !important;
         padding: 0 !important;
         min-width: 0 !important;
-        min-height: 0 !important;
         width: 100% !important;
-        height: auto !important;
-        overflow: auto !important;
-      }}
-      body::before, body::after,
-      [data-slate-clip-ancestor]::before, [data-slate-clip-ancestor]::after {{
+        height: 100% !important;
+        overflow: hidden !important;
+      }
+      html[data-slate-clip-active="1"] body::before,
+      html[data-slate-clip-active="1"] body::after,
+      html[data-slate-clip-active="1"] [data-slate-clip-ancestor]::before,
+      html[data-slate-clip-active="1"] [data-slate-clip-ancestor]::after {
         display: none !important;
         content: none !important;
-      }}
-      body [data-slate-clip-ancestor] {{
+      }
+      html[data-slate-clip-active="1"] body [data-slate-clip-ancestor] {
         display: block !important;
         margin: 0 !important;
         padding: 0 !important;
@@ -830,510 +1488,397 @@ fn build_clip_and_replay_script(
         min-height: 0 !important;
         max-height: none !important;
         width: 100% !important;
-        height: auto !important;
+        height: 100% !important;
         position: static !important;
         transform: none !important;
-      }}
-      [data-slate-clip-target] {{
+      }
+      html[data-slate-clip-active="1"] [data-slate-clip-target] {
         margin: 0 !important;
+        width: 100% !important;
         max-width: 100% !important;
+        height: 100% !important;
+        overflow: auto !important;
         box-sizing: border-box !important;
-      }}
+      }
     `;
     parent.appendChild(style);
-  }}
+  }
 
-  function clearMarks() {{
-    document.querySelectorAll('[data-slate-clip-target]').forEach((el) => {{
-      el.removeAttribute('data-slate-clip-target');
-    }});
-    document.querySelectorAll('[data-slate-clip-ancestor]').forEach((el) => {{
-      el.removeAttribute('data-slate-clip-ancestor');
-    }});
-  }}
+  function clearClipMarks() {
+    document.documentElement?.removeAttribute('data-slate-clip-active');
+    document.querySelectorAll('[data-slate-clip-target]').forEach((el) => el.removeAttribute('data-slate-clip-target'));
+    document.querySelectorAll('[data-slate-clip-ancestor]').forEach((el) => el.removeAttribute('data-slate-clip-ancestor'));
+  }
 
-  function fnv1aHex(str) {{
-    let hash = 0x811c9dc5;
-    for (let i = 0; i < str.length; i++) {{
-      hash ^= str.charCodeAt(i);
-      hash = Math.imul(hash, 0x01000193) >>> 0;
-    }}
-    return hash.toString(16).padStart(8, '0');
-  }}
+  function stopIsolationObservers() {
+    if (isolationObserver) {
+      isolationObserver.disconnect();
+      isolationObserver = null;
+    }
+    if (isolationResizeObserver) {
+      isolationResizeObserver.disconnect();
+      isolationResizeObserver = null;
+    }
+    if (isolationRebindTimer !== null) {
+      clearTimeout(isolationRebindTimer);
+      isolationRebindTimer = null;
+    }
+  }
 
-  function normalizedText(el) {{
-    if (!el) return '';
-    const raw = el.innerText !== undefined ? el.innerText : el.textContent;
-    return String(raw || '').replace(/\s+/g, ' ').trim();
-  }}
-
-  function scheduleHashCheck() {{
+  function scheduleHashCheck() {
     if (hashTimer !== null) clearTimeout(hashTimer);
-    hashTimer = setTimeout(() => {{
+    hashTimer = setTimeout(() => {
       hashTimer = null;
-      if (!currentTarget || !currentTarget.isConnected) return;
+      if (!currentTarget || !currentTarget.isConnected || clipPaused) return;
       const text = normalizedText(currentTarget);
       if (!text) return;
       const hash = fnv1aHex(text);
-      if (hash && hash !== lastSentHash) {{
+      if (hash && hash !== lastSentHash) {
         lastSentHash = hash;
-        document.title = '__SLATE_HASH__:' + hash;
-      }}
-    }}, 1000);
-  }}
+        sendTitleMessage('__SLATE_HASH__:', hash);
+      }
+    }, 900);
+  }
 
-  function isClipTargetNonEmpty(target) {{
-    return Boolean(target) && (
-      normalizedText(target).length > 0 ||
-      Boolean(target.querySelector && target.querySelector('img, canvas, svg, video'))
-    );
-  }}
-
-  function applyClip() {{
-    if (!SEL || !document.documentElement) return false;
-    let target = null;
-    try {{
-      target = document.querySelector(SEL);
-    }} catch {{
-      return false;
-    }}
-    if (!target) return false;
-
-    if (target !== currentTarget || !target.hasAttribute('data-slate-clip-target')) {{
-      clearMarks();
+  function applyNonDestructiveIsolation(target) {
+    if (!target || clipPaused || !document.documentElement) return false;
+    ensureClipStyle();
+    if (target !== currentTarget || !target.hasAttribute('data-slate-clip-target')) {
+      document.querySelectorAll('[data-slate-clip-target]').forEach((el) => el.removeAttribute('data-slate-clip-target'));
+      document.querySelectorAll('[data-slate-clip-ancestor]').forEach((el) => el.removeAttribute('data-slate-clip-ancestor'));
       currentTarget = target;
       target.setAttribute('data-slate-clip-target', '1');
       let p = target.parentElement;
-      while (p) {{
+      while (p) {
         p.setAttribute('data-slate-clip-ancestor', '1');
         if (p === document.documentElement) break;
         p = p.parentElement;
-      }}
-    }}
-    ensureClipStyle();
-    if (isClipTargetNonEmpty(target)) {{
-      removeReplayOverlay();
-      if (!replayHadFailure) {{
-        try {{ sessionStorage.removeItem(RETRY_KEY); }} catch {{}}
-      }}
-    }}
+      }
+    }
+    document.documentElement.setAttribute('data-slate-clip-active', '1');
     scheduleHashCheck();
     return true;
-  }}
+  }
 
-  function startIsolation() {{
-    if (isolationStarted) return;
-    isolationStarted = true;
-    if (!SEL) {{
-      removeReplayOverlay();
+  function startIsolationWatch(initialTarget) {
+    stopIsolationObservers();
+    applyNonDestructiveIsolation(initialTarget);
+    if (typeof MutationObserver === 'function' && document.documentElement) {
+      isolationObserver = new MutationObserver(() => {
+        if (clipPaused || isolationRebindTimer !== null) return;
+        isolationRebindTimer = setTimeout(() => {
+          isolationRebindTimer = null;
+          if (clipPaused) return;
+          if (!currentTarget || !currentTarget.isConnected || !currentTarget.hasAttribute('data-slate-clip-target')) {
+            const rebound = findValidTarget(PROFILE?.targetLocators);
+            if (rebound) applyNonDestructiveIsolation(rebound);
+          } else {
+            scheduleHashCheck();
+          }
+        }, 250);
+      });
+      isolationObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    }
+    if (typeof ResizeObserver === 'function' && initialTarget) {
+      try {
+        isolationResizeObserver = new ResizeObserver(() => {
+          if (clipPaused) return;
+          if (currentTarget && (!currentTarget.isConnected || currentTarget.getBoundingClientRect().height <= 20)) {
+            const rebound = findValidTarget(PROFILE?.targetLocators);
+            if (rebound) applyNonDestructiveIsolation(rebound);
+          }
+        });
+        isolationResizeObserver.observe(initialTarget);
+      } catch {}
+    }
+  }
+
+  function normalizedUrlKey(raw) {
+    try {
+      const u = new URL(raw, window.location.href);
+      return u.origin + u.pathname.replace(/\/+$/, '') + u.search;
+    } catch {
+      return String(raw || '').split('#')[0].replace(/\/+$/, '');
+    }
+  }
+
+  async function runScenario(runId, startIndex) {
+    if (runningRunId === runId) return;
+    runningRunId = runId;
+    activeRunId = runId;
+
+    await waitForDomReady();
+    if (runId !== activeRunId || clipPaused) return;
+
+    const actions = Array.isArray(PROFILE?.actions) ? PROFILE.actions : [];
+    const targetLoc = PROFILE?.targetLocators || null;
+
+    if (!targetLoc && actions.length === 0) {
+      removePill();
       return;
-    }}
+    }
 
-    applyClip();
-    if (typeof MutationObserver === 'function' && document.documentElement) {{
-      const observer = new MutationObserver(() => {{
-        if (mutationTimer !== null) return;
-        mutationTimer = setTimeout(() => {{
-          mutationTimer = null;
-          applyClip();
-        }}, 200);
-      }});
-      observer.observe(document.documentElement, {{
-        childList: true,
-        subtree: true,
-        characterData: true
-      }});
-    }}
+    // Step 0: "Already on target" check before running any steps.
+    if (startIndex === 0 && targetLoc) {
+      showPill(TXT_CHECKING);
+      sendReplayEvent({ runId, phase: 'checkingTarget', stepIndex: 0 });
+      const existing = await waitForCondition(() => findValidTarget(targetLoc), 1300, runId);
+      if (runId !== activeRunId || clipPaused) return;
+      if (existing) {
+        clearCheckpoint();
+        removePill();
+        sendReplayEvent({
+          runId,
+          phase: 'isolated',
+          stepIndex: actions.length,
+          traceEntry: { step: 0, status: 'skip', detail: 'Target already visible' }
+        });
+        startIsolationWatch(existing);
+        return;
+      }
+    }
 
-    let elapsed = 0;
-    const poll = setInterval(() => {{
-      elapsed += 300;
-      applyClip();
-      if (elapsed >= 15000) {{
-        clearInterval(poll);
-        removeReplayOverlay();
-      }}
-    }}, 300);
-
-    setTimeout(removeReplayOverlay, 10000);
-  }}
-
-  function sleep(ms) {{
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }}
-
-  function safeQuery(selector) {{
-    if (!selector) return null;
-    try {{
-      return document.querySelector(selector);
-    }} catch {{
-      return null;
-    }}
-  }}
-
-  function safeQueryAll(selector) {{
-    if (!selector) return [];
-    try {{
-      return Array.from(document.querySelectorAll(selector));
-    }} catch {{
-      return [];
-    }}
-  }}
-
-  function isElementVisible(el) {{
-    if (!el || !el.isConnected) return false;
-    if (el.id === OVERLAY_ID) return false;
-    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-    if (style) {{
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {{
-        return false;
-      }}
-      if (el.offsetParent === null && style.position !== 'fixed' && el !== document.body) {{
-        return false;
-      }}
-    }} else if (el.offsetParent === null && el !== document.body) {{
-      return false;
-    }}
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  }}
-
-  function isControlInteractive(el, requireWritable) {{
-    if (!el || el.disabled) return false;
-    if (requireWritable && el.readOnly) return false;
-    return true;
-  }}
-
-  function findFormFieldFallback(step, selectorTagFilter, requireWritable) {{
-    const fieldId = typeof step.fieldId === 'string' ? step.fieldId.trim() : '';
-    const fieldName = typeof step.fieldName === 'string' ? step.fieldName.trim() : '';
-    const placeholder = typeof step.placeholder === 'string' ? step.placeholder.trim() : '';
-    if (!fieldId && !fieldName && !placeholder) return null;
-
-    const controls = Array.from(document.querySelectorAll(selectorTagFilter || 'input, textarea, select'))
-      .filter((c) => isElementVisible(c) && isControlInteractive(c, requireWritable));
-    if (controls.length === 0) return null;
-
-    if (fieldId) {{
-      const byId = controls.find((c) => c.id === fieldId);
-      if (byId) return byId;
-    }}
-    if (fieldName) {{
-      const byName = controls.find((c) => c.name === fieldName || c.getAttribute('name') === fieldName);
-      if (byName) return byName;
-    }}
-    if (placeholder) {{
-      const byExactPh = controls.find((c) => (c.placeholder || '').trim() === placeholder);
-      if (byExactPh) return byExactPh;
-      const lowerPh = placeholder.toLowerCase();
-      const byLowerPh = controls.find((c) => (c.placeholder || '').trim().toLowerCase() === lowerPh);
-      if (byLowerPh) return byLowerPh;
-    }}
-    return null;
-  }}
-
-  function pickLeafMatch(root, targetText, caseInsensitive) {{
-    if (!root || !targetText) return null;
-    const needle = caseInsensitive ? targetText.toLowerCase() : targetText;
-    const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'PATH', 'HEAD', 'META', 'LINK']);
-    const all = root.querySelectorAll('*');
-    const matches = [];
-
-    for (let i = 0; i < all.length; i++) {{
-      const c = all[i];
-      if (skipTags.has(c.tagName) || c.id === OVERLAY_ID || c.disabled) continue;
-      if (!isElementVisible(c)) continue;
-      const txt = normalizedText(c);
-      if (!txt) continue;
-      const cmp = caseInsensitive ? txt.toLowerCase() : txt;
-      if (cmp === needle) {{
-        matches.push(c);
-      }}
-    }}
-
-    if (matches.length === 0) return null;
-    for (let i = matches.length - 1; i >= 0; i--) {{
-      const c = matches[i];
-      const hasMatchingChild = matches.some((other) => other !== c && c.contains(other));
-      if (!hasMatchingChild) return c;
-    }}
-    return matches[matches.length - 1];
-  }}
-
-  function findTargetElement(step) {{
-    if (step.kind === 'input' || step.kind === 'select') {{
-      const requireWritable = step.kind === 'input';
-      const bySelector = safeQueryAll(step.selector).find(
-        (el) => isElementVisible(el) && isControlInteractive(el, requireWritable)
-      );
-      if (bySelector) return bySelector;
-      return findFormFieldFallback(step, 'input, textarea, select', requireWritable);
-    }}
-
-    const targetText = typeof step.text === 'string' ? step.text.replace(/\s+/g, ' ').trim() : '';
-    if (targetText) {{
-      const exact = safeQuery(step.selector);
-      if (exact && isElementVisible(exact) && !exact.disabled && normalizedText(exact) === targetText) {{
-        return pickLeafMatch(exact, targetText, false) || exact;
-      }}
-
-      const lastSep = step.selector.lastIndexOf(' > ');
-      const parentEl = lastSep > 0 ? safeQuery(step.selector.slice(0, lastSep)) : null;
-      const bodyRoot = document.body || document.documentElement;
-
-      const exactLeaf =
-        (parentEl ? pickLeafMatch(parentEl, targetText, false) : null) ||
-        pickLeafMatch(bodyRoot, targetText, false);
-      if (exactLeaf) return exactLeaf;
-
-      const lowerLeaf =
-        (parentEl ? pickLeafMatch(parentEl, targetText, true) : null) ||
-        pickLeafMatch(bodyRoot, targetText, true);
-      if (lowerLeaf) return lowerLeaf;
-
-      return null;
-    }}
-
-    const bySelector = safeQueryAll(step.selector).find((el) => isElementVisible(el) && !el.disabled);
-    if (bySelector) return bySelector;
-    return findFormFieldFallback(step, 'input, textarea, select, button', false);
-  }}
-
-  async function waitForStepElement(step, timeoutMs = 8000) {{
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {{
-      const el = findTargetElement(step);
-      if (el) return el;
-      await sleep(150);
-    }}
-    return null;
-  }}
-
-  async function waitForReadyClipTarget(timeoutMs = 10000) {{
-    if (!SEL) return null;
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {{
-      const el = safeQuery(SEL);
-      if (isClipTargetNonEmpty(el)) return el;
-      await sleep(200);
-    }}
-    return null;
-  }}
-
-  function setNativeValue(el, value) {{
-    const proto =
-      el.tagName === 'TEXTAREA'
-        ? window.HTMLTextAreaElement?.prototype
-        : window.HTMLInputElement?.prototype;
-    const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
-    if (setter) {{
-      setter.call(el, value);
-    }} else {{
-      el.value = value;
-    }}
-  }}
-
-  function dispatchFullClick(el) {{
-    try {{ el.scrollIntoView({{ block: 'nearest' }}); }} catch {{}}
-    const rect = el.getBoundingClientRect();
-    const clientX = Math.round(rect.left + rect.width / 2);
-    const clientY = Math.round(rect.top + rect.height / 2);
-    const baseOpts = {{ bubbles: true, cancelable: true, view: window, clientX, clientY, button: 0 }};
-
-    try {{
-      if (typeof PointerEvent === 'function') {{
-        el.dispatchEvent(new PointerEvent('pointerdown', {{ ...baseOpts, buttons: 1 }}));
-      }}
-      el.dispatchEvent(new MouseEvent('mousedown', {{ ...baseOpts, buttons: 1 }}));
-      if (typeof PointerEvent === 'function') {{
-        el.dispatchEvent(new PointerEvent('pointerup', {{ ...baseOpts, buttons: 0 }}));
-      }}
-      el.dispatchEvent(new MouseEvent('mouseup', {{ ...baseOpts, buttons: 0 }}));
-      el.dispatchEvent(new MouseEvent('click', {{ ...baseOpts, buttons: 0 }}));
-    }} catch {{
-      try {{ el.click(); }} catch {{}}
-    }}
-  }}
-
-  function waitForDocumentComplete() {{
-    if (document.readyState === 'complete') return Promise.resolve();
-    return new Promise((resolve) => {{
-      let done = false;
-      const finish = () => {{
-        if (done) return;
-        done = true;
-        resolve();
-      }};
-      window.addEventListener('load', finish, {{ once: true }});
-      setTimeout(finish, 10000);
-    }});
-  }}
-
-  async function typeTextCharByChar(el, text) {{
-    try {{ el.scrollIntoView({{ block: 'nearest' }}); }} catch {{}}
-    try {{ el.focus(); }} catch {{}}
-    dispatchFullClick(el);
-    try {{ el.focus(); }} catch {{}}
-
-    setNativeValue(el, '');
-    try {{
-      el.dispatchEvent(new InputEvent('input', {{ bubbles: true, cancelable: true, inputType: 'deleteContentBackward', data: null }}));
-    }} catch {{
-      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-    }}
-
-    const chars = Array.from(String(text ?? ''));
-    const charDelay = chars.length > 25 ? 10 : 30;
-    let acc = '';
-
-    for (const ch of chars) {{
-      el.dispatchEvent(new KeyboardEvent('keydown', {{ key: ch, bubbles: true, cancelable: true }}));
-      acc += ch;
-      setNativeValue(el, acc);
-      try {{
-        el.dispatchEvent(new InputEvent('input', {{ bubbles: true, cancelable: true, inputType: 'insertText', data: ch }}));
-      }} catch {{
-        el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-      }}
-      el.dispatchEvent(new KeyboardEvent('keyup', {{ key: ch, bubbles: true, cancelable: true }}));
-      await sleep(charDelay);
-    }}
-
-    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-  }}
-
-  async function runReplayAndIsolation() {{
-    let stepFailed = false;
-    const hasActions = Array.isArray(ACTIONS) && ACTIONS.length > 0;
-
-    if (hasActions) {{
-      setOverlayStatus('{txt_loading_page}');
-      await waitForDocumentComplete();
-      await sleep(900);
-
-      window.__slateReplaying = true;
-      try {{
-        const total = ACTIONS.length;
-        for (let i = 0; i < total; i++) {{
-          const step = ACTIONS[i];
-          if (!step || !step.kind || !step.selector) continue;
-
-          const label =
-            step.kind === 'input'
-              ? '{txt_input}'
-              : step.kind === 'select'
-                ? '{txt_select}'
-                : '{txt_click}';
-          setOverlayStatus(`{txt_step_prefix} ${{i + 1}}/${{total}} — ${{label}}`);
-          console.log('[Slate Replay]', `step ${{i + 1}}/${{total}} start`, step);
-
-          const timeoutMs = i === 0 ? 10000 : 8000;
-          const el = await waitForStepElement(step, timeoutMs);
-          if (!el) {{
-            console.log('[Slate Replay]', `step ${{i + 1}}/${{total}} element NOT found`, step.selector, step.text || '');
-            stepFailed = true;
-            replayHadFailure = true;
-            continue;
-          }}
-          console.log('[Slate Replay]', `step ${{i + 1}}/${{total}} found`, el.tagName, el.id || '', el.name || '');
-
-          if (step.kind === 'input') {{
-            const expected = String(step.value ?? '');
-            await typeTextCharByChar(el, expected);
-            await sleep(120);
-            if (expected && !String(el.value ?? '').includes(expected)) {{
-              console.log('[Slate Replay]', `step ${{i + 1}} value reset by site, retrying...`);
-              await sleep(230);
-              const retryEl = findTargetElement(step) || el;
-              await typeTextCharByChar(retryEl, expected);
-              await sleep(800);
-            }} else {{
-              await sleep(680);
-            }}
-          }} else if (step.kind === 'select') {{
-            try {{ el.focus(); }} catch {{}}
-            el.value = String(step.value ?? '');
-            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-            el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-            await sleep(400);
-          }} else if (step.kind === 'click') {{
-            dispatchFullClick(el);
-            await sleep(650);
-          }}
-        }}
-        console.log('[Slate Replay]', 'all steps finished', {{ stepFailed }});
-      }} finally {{
-        window.__slateReplaying = false;
-      }}
-
-      let clipReady = !SEL;
-      if (!stepFailed && SEL) {{
-        setOverlayStatus('{txt_loading_block}');
-        clipReady = Boolean(await waitForReadyClipTarget(10000));
-      }}
-
-      if (stepFailed || !clipReady) {{
-        let alreadyRetried = false;
-        try {{
-          alreadyRetried = sessionStorage.getItem(RETRY_KEY) === '1';
-        }} catch {{}}
-        if (!alreadyRetried) {{
-          try {{ sessionStorage.setItem(RETRY_KEY, '1'); }} catch {{}}
-          setOverlayStatus('{txt_reloading}');
-          location.reload();
+    // Jump to startUrl once if this is a fresh run on a different page.
+    if (startIndex === 0 && actions.length > 0 && !triedStartUrl && PROFILE?.startUrl) {
+      const startKey = normalizedUrlKey(PROFILE.startUrl);
+      const hereKey = normalizedUrlKey(window.location.href);
+      if (startKey && hereKey && startKey !== hereKey) {
+        const firstElNow = findStepElement(actions[0]);
+        if (!firstElNow) {
+          triedStartUrl = true;
+          writeCheckpoint(runId, 0, true);
+          showPill(TXT_NAV_START);
+          sendReplayEvent({
+            runId,
+            phase: 'navigatingStart',
+            stepIndex: 0,
+            triedStartUrl: true,
+            traceEntry: { step: 0, status: 'nav', detail: PROFILE.startUrl }
+          });
+          window.location.href = PROFILE.startUrl;
           return;
-        }}
-      }} else {{
-        try {{ sessionStorage.removeItem(RETRY_KEY); }} catch {{}}
-      }}
+        }
+      }
+    }
 
-      startIsolation();
+    // Execute remaining steps sequentially.
+    const total = actions.length;
+    for (let i = startIndex; i < total; i++) {
+      if (runId !== activeRunId || clipPaused) return;
+      const step = actions[i];
+      if (!step || !step.kind) continue;
+
+      const label = (step.kind === 'fill' || step.kind === 'input')
+        ? TXT_FILL
+        : step.kind === 'select'
+          ? TXT_SELECT
+          : TXT_CLICK;
+      showPill(TXT_STEP + ' ' + (i + 1) + '/' + total + ' — ' + label);
+      sendReplayEvent({ runId, phase: 'running', stepIndex: i });
+
+      const timeoutMs = step.optional ? 2000 : 10000;
+      const el = await waitForCondition(() => findStepElement(step), timeoutMs, runId);
+      if (runId !== activeRunId || clipPaused) return;
+
+      if (!el) {
+        if (step.optional) {
+          writeCheckpoint(runId, i + 1, triedStartUrl);
+          sendReplayEvent({
+            runId,
+            stepIndex: i + 1,
+            traceEntry: { step: i + 1, status: 'skip', detail: 'optional: ' + describeStep(step) }
+          });
+          continue;
+        }
+        const reason = 'Step ' + (i + 1) + ' not found: ' + describeStep(step);
+        removePill();
+        clearCheckpoint();
+        sendReplayEvent({
+          runId,
+          phase: 'failed',
+          stepIndex: i,
+          lastError: reason,
+          traceEntry: { step: i + 1, status: 'fail', detail: reason }
+        });
+        return;
+      }
+
+      if (step.kind === 'fill' || step.kind === 'input') {
+        const expected = String(step.value ?? '');
+        dispatchFill(el, expected);
+        await sleep(250);
+        if (runId !== activeRunId || clipPaused) return;
+        if (expected && !String(el.value ?? '').includes(expected)) {
+          const retryEl = findStepElement(step) || el;
+          dispatchFill(retryEl, expected);
+          await sleep(250);
+        }
+        writeCheckpoint(runId, i + 1, triedStartUrl);
+        sendReplayEvent({
+          runId,
+          stepIndex: i + 1,
+          traceEntry: { step: i + 1, status: 'ok', detail: 'fill: ' + describeStep(step) }
+        });
+      } else if (step.kind === 'select') {
+        dispatchSelect(el, step.value, step.label);
+        await sleep(300);
+        writeCheckpoint(runId, i + 1, triedStartUrl);
+        sendReplayEvent({
+          runId,
+          stepIndex: i + 1,
+          traceEntry: { step: i + 1, status: 'ok', detail: 'select: ' + (step.label || step.value || '') }
+        });
+      } else {
+        // Persist checkpoint synchronously BEFORE click in case it triggers navigation.
+        writeCheckpoint(runId, i + 1, triedStartUrl);
+        sendReplayEvent({
+          runId,
+          stepIndex: i + 1,
+          traceEntry: { step: i + 1, status: 'ok', detail: 'click: ' + describeStep(step) }
+        });
+        dispatchClickSequence(el);
+        await sleep(350);
+      }
+    }
+
+    if (runId !== activeRunId || clipPaused) return;
+    if (!targetLoc) {
+      clearCheckpoint();
+      removePill();
       return;
-    }}
+    }
 
-    startIsolation();
-    if (SEL) {{
-      await waitForDocumentComplete();
-      const readyEl = await waitForReadyClipTarget(10000);
-      if (readyEl) {{
-        try {{ sessionStorage.removeItem(RETRY_KEY); }} catch {{}}
-      }} else {{
-        let alreadyRetried = false;
-        try {{
-          alreadyRetried = sessionStorage.getItem(RETRY_KEY) === '1';
-        }} catch {{}}
-        if (!alreadyRetried) {{
-          try {{ sessionStorage.setItem(RETRY_KEY, '1'); }} catch {{}}
-          location.reload();
-        }}
-      }}
-    }}
-  }}
+    showPill(TXT_WAITING);
+    sendReplayEvent({ runId, phase: 'waitingTarget', stepIndex: total });
+    const targetEl = await waitForCondition(() => findValidTarget(targetLoc), 10000, runId);
+    if (runId !== activeRunId || clipPaused) return;
 
-  if (Array.isArray(ACTIONS) && ACTIONS.length > 0) {{
-    if (document.documentElement) {{
-      showReplayOverlay();
-    }} else {{
-      document.addEventListener('DOMContentLoaded', showReplayOverlay, {{ once: true }});
-    }}
-  }}
+    removePill();
+    clearCheckpoint();
 
-  if (document.readyState === 'loading') {{
-    document.addEventListener('DOMContentLoaded', () => {{ runReplayAndIsolation(); }}, {{ once: true }});
-  }} else {{
-    runReplayAndIsolation();
-  }}
-  window.addEventListener('load', () => {{
-    if (isolationStarted) applyClip();
-  }});
-}})();
-"#
-    ))
+    if (!targetEl) {
+      const reason = 'Target area not found or empty';
+      sendReplayEvent({
+        runId,
+        phase: 'failed',
+        stepIndex: total,
+        lastError: reason,
+        traceEntry: { step: total + 1, status: 'fail', detail: reason }
+      });
+      return;
+    }
+
+    sendReplayEvent({
+      runId,
+      phase: 'isolated',
+      stepIndex: total,
+      lastError: '',
+      traceEntry: { step: total + 1, status: 'ok', detail: 'Isolated target area' }
+    });
+    startIsolationWatch(targetEl);
+  }
+
+  window.__slateReplayBootstrap = (boot) => {
+    if (!boot || typeof boot !== 'object') return;
+    if (boot.profile) PROFILE = boot.profile;
+    const bootRunId = Number(boot.runId) || 1;
+    clipPaused = Boolean(boot.clipPaused);
+    triedStartUrl = Boolean(boot.triedStartUrl);
+
+    if (clipPaused) {
+      activeRunId = bootRunId;
+      runningRunId = 0;
+      removePill();
+      stopIsolationObservers();
+      clearClipMarks();
+      return;
+    }
+
+    if (boot.phase === 'failed') {
+      activeRunId = bootRunId;
+      runningRunId = 0;
+      removePill();
+      return;
+    }
+
+    const ckpt = readCheckpoint();
+    let stepIndex = Number(boot.stepIndex) || 0;
+    if (ckpt && Number(ckpt.runId) === bootRunId) {
+      stepIndex = Math.max(stepIndex, Number(ckpt.stepIndex) || 0);
+      triedStartUrl = triedStartUrl || Boolean(ckpt.triedStartUrl);
+    }
+
+    if (runningRunId === bootRunId && boot.phase !== 'isolated') return;
+    runScenario(bootRunId, stepIndex);
+  };
+
+  window.__slatePauseClip = () => {
+    clipPaused = true;
+    runningRunId = 0;
+    removePill();
+    stopIsolationObservers();
+    clearClipMarks();
+  };
+
+  window.__slatePinSectorNow = (runId) => {
+    const nextRun = Number(runId) || (activeRunId + 1);
+    activeRunId = nextRun;
+    runningRunId = 0;
+    clipPaused = false;
+    clearCheckpoint();
+    const targetEl = findValidTarget(PROFILE?.targetLocators);
+    if (!targetEl) {
+      removePill();
+      sendReplayEvent({
+        runId: nextRun,
+        phase: 'failed',
+        lastError: 'Target area is not visible on this page',
+        traceEntry: { step: 0, status: 'fail', detail: 'Manual pin: target not visible' }
+      });
+      return false;
+    }
+    removePill();
+    sendReplayEvent({
+      runId: nextRun,
+      phase: 'isolated',
+      lastError: '',
+      traceEntry: { step: 0, status: 'ok', detail: 'Manual pin succeeded' }
+    });
+    startIsolationWatch(targetEl);
+    return true;
+  };
+})();
+"#;
+
+fn build_clip_and_replay_script(
+    profile: &ClipProfile,
+    lang: &str,
+) -> Result<String, String> {
+    let profile_json = serde_json::to_string(profile).map_err(|e| e.to_string())?;
+    let (
+        txt_checking,
+        txt_nav_start,
+        txt_fill,
+        txt_select,
+        txt_click,
+        txt_step,
+        txt_waiting,
+    ) = replay_overlay_strings(lang);
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
+
+    Ok(CLIP_REPLAY_SCRIPT_TEMPLATE
+        .replace("__PROFILE_JSON__", &profile_json)
+        .replace("__TXT_CHECKING__", &q(txt_checking))
+        .replace("__TXT_NAV_START__", &q(txt_nav_start))
+        .replace("__TXT_FILL__", &q(txt_fill))
+        .replace("__TXT_SELECT__", &q(txt_select))
+        .replace("__TXT_CLICK__", &q(txt_click))
+        .replace("__TXT_STEP__", &q(txt_step))
+        .replace("__TXT_WAITING__", &q(txt_waiting)))
 }
 
 fn build_panel_init_script(
-    clip_selector: Option<&str>,
-    clip_actions: Option<&str>,
+    clip_profile: Option<&ClipProfile>,
     site_theme: &str,
     adblock: bool,
     locked: bool,
@@ -1357,8 +1902,8 @@ fn build_panel_init_script(
     parts.push(build_lock_script(locked));
     parts.push(build_viewport_sync_script(full_height, crop_top));
 
-    if clip_selector.is_some() || clip_actions.is_some() {
-        parts.push(build_clip_and_replay_script(clip_selector, clip_actions, lang)?);
+    if let Some(profile) = clip_profile {
+        parts.push(build_clip_and_replay_script(profile, lang)?);
     }
 
     Ok(parts.join("\n"))
@@ -1387,6 +1932,29 @@ fn eval_panel_state_sync(wv: &tauri::Webview, entry: &PanelEntry) {
     let _ = wv.set_zoom(entry.zoom);
 }
 
+fn eval_replay_bootstrap(wv: &tauri::Webview, entry: &PanelEntry) {
+    if entry.is_ai {
+        return;
+    }
+    let Some(ref profile) = entry.parsed_profile else {
+        return;
+    };
+    let payload = ReplayBootstrapPayload {
+        run_id: entry.replay.run_id,
+        step_index: entry.replay.step_index,
+        phase: entry.replay.phase,
+        tried_start_url: entry.replay.tried_start_url,
+        clip_paused: entry.replay.clip_paused,
+        profile,
+    };
+    if let Ok(json) = serde_json::to_string(&payload) {
+        let js = format!(
+            "if (typeof window.__slateReplayBootstrap === 'function') {{ window.__slateReplayBootstrap({json}); }}"
+        );
+        let _ = wv.eval(js);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_child_panel(
     app: &tauri::AppHandle,
@@ -1396,6 +1964,8 @@ fn create_child_panel(
     url: String,
     clip_selector: Option<String>,
     clip_actions: Option<String>,
+    clip_profile: Option<String>,
+    parsed_profile: Option<ClipProfile>,
     site_theme: String,
     adblock: bool,
     locked: bool,
@@ -1405,10 +1975,10 @@ fn create_child_panel(
 ) -> Result<(), String> {
     let parsed_url = parse_panel_url(&url)?;
     let lang = crate::settings::app_effective_language(app);
+    let replay = PanelReplayState::new_for_profile(parsed_profile.as_ref());
     // Start viewport clip at (0, 0) so reloads never inherit a stale crop offset.
     let init_script = build_panel_init_script(
-        clip_selector.as_deref(),
-        clip_actions.as_deref(),
+        parsed_profile.as_ref(),
         &site_theme,
         adblock,
         locked,
@@ -1455,10 +2025,29 @@ fn create_child_panel(
                     .and_then(|st| st.lock_entries().ok().and_then(|m| m.get(&id_load).cloned()));
                 if let Some(entry) = maybe_entry {
                     eval_panel_state_sync(&wv, &entry);
+                    eval_replay_bootstrap(&wv, &entry);
                 }
             }
         })
         .on_document_title_changed(move |_wv, title| {
+            if let Some(raw_evt) = title.strip_prefix(EVT_TITLE_PREFIX) {
+                let Ok(evt) = serde_json::from_str::<ReplayBridgeEvent>(raw_evt) else {
+                    return;
+                };
+                let maybe_payload = app_title.try_state::<WebPanelState>().and_then(|st| {
+                    let mut entries = st.lock_entries().ok()?;
+                    let entry = entries.get_mut(&id_title)?;
+                    if entry.replay.apply_bridge_event(&evt) {
+                        Some(replay_payload_for(&id_title, &entry.replay))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(payload) = maybe_payload {
+                    let _ = app_title.emit_to("main", "slate:webpanel-replay-state", payload);
+                }
+                return;
+            }
             if let Some(hash) = title.strip_prefix(HASH_TITLE_PREFIX) {
                 let clean = hash.trim();
                 if !clean.is_empty() {
@@ -1482,6 +2071,9 @@ fn create_child_panel(
         url,
         clip_selector,
         clip_actions,
+        clip_profile,
+        parsed_profile,
+        replay: replay.clone(),
         site_theme,
         adblock,
         locked,
@@ -1493,6 +2085,9 @@ fn create_child_panel(
     {
         let mut entries = state.lock_entries()?;
         entries.insert(id.clone(), entry.clone());
+    }
+    if entry.parsed_profile.is_some() {
+        emit_replay_state(app, &id, &replay);
     }
 
     let wv = match window.add_child(builder, bounds.position(), bounds.size()) {
@@ -1533,6 +2128,8 @@ fn update_existing_panel(
     url: String,
     clip_selector: Option<String>,
     clip_actions: Option<String>,
+    clip_profile: Option<String>,
+    parsed_profile: Option<ClipProfile>,
     site_theme: String,
     adblock: bool,
     locked: bool,
@@ -1548,6 +2145,7 @@ fn update_existing_panel(
     let needs_recreate = prev.as_ref().is_some_and(|e| {
         e.clip_selector != clip_selector
             || e.clip_actions != clip_actions
+            || e.clip_profile != clip_profile
             || e.adblock != adblock
             || e.is_ai != is_ai
     });
@@ -1567,6 +2165,8 @@ fn update_existing_panel(
             url,
             clip_selector,
             clip_actions,
+            clip_profile,
+            parsed_profile,
             site_theme,
             adblock,
             locked,
@@ -1592,14 +2192,29 @@ fn update_existing_panel(
         .as_ref()
         .is_some_and(|current| current.locked != locked);
 
+    // Preserve active replay state across resize/reposition/theme/lock updates.
+    let mut replay = prev
+        .as_ref()
+        .map(|e| e.replay.clone())
+        .unwrap_or_else(|| PanelReplayState::new_for_profile(parsed_profile.as_ref()));
+    let mut should_emit_replay = false;
+    if url_changed && parsed_profile.is_some() {
+        let total = parsed_profile.as_ref().map(|p| p.actions.len()).unwrap_or(0);
+        replay.start_new_run(total);
+        should_emit_replay = true;
+    }
+
     {
         let mut entries = state.lock_entries()?;
         entries.insert(
-            id,
+            id.clone(),
             PanelEntry {
                 url,
                 clip_selector,
                 clip_actions,
+                clip_profile,
+                parsed_profile,
+                replay: replay.clone(),
                 site_theme: site_theme.clone(),
                 adblock,
                 locked,
@@ -1608,6 +2223,9 @@ fn update_existing_panel(
                 bounds,
             },
         );
+    }
+    if should_emit_replay {
+        emit_replay_state(app, &id, &replay);
     }
 
     if !is_ai {
@@ -1664,6 +2282,7 @@ pub fn upsert_web_panel(
     panel_type: Option<String>,
     clip_selector: Option<String>,
     clip_actions: Option<String>,
+    clip_profile: Option<String>,
     dark_mode: Option<bool>,
     site_theme: Option<String>,
     adblock: Option<bool>,
@@ -1690,20 +2309,33 @@ pub fn upsert_web_panel(
 
     let is_ai = panel_type.as_deref() == Some("ai") || id.starts_with(AI_DRAWER_PREFIX);
     let clean_zoom = if is_ai { 1.0 } else { sanitize_zoom(zoom) };
-    let (clip_selector, clip_actions, resolved_theme, adblock, locked) = if is_ai {
-        (None, None, "auto".to_string(), false, false)
-    } else {
-        let clip_selector = normalize_selector(clip_selector);
-        let clip_actions = normalize_actions_json(clip_actions);
-        let is_clip = clip_selector.is_some() || clip_actions.is_some() || adblock == Some(true);
-        (
-            clip_selector,
-            clip_actions,
-            normalize_site_theme(site_theme.as_deref(), dark_mode),
-            adblock.unwrap_or(is_clip),
-            locked.unwrap_or(is_clip),
-        )
-    };
+    let (clip_selector, clip_actions, clip_profile, parsed_profile, resolved_theme, adblock, locked) =
+        if is_ai {
+            (None, None, None, None, "auto".to_string(), false, false)
+        } else {
+            let clip_selector = normalize_selector(clip_selector);
+            let clip_actions = normalize_actions_json(clip_actions);
+            let clip_profile_raw = normalize_selector(clip_profile);
+            let parsed_profile = parse_clip_profile(
+                clip_profile_raw.as_deref(),
+                clip_selector.as_deref(),
+                clip_actions.as_deref(),
+                Some(&url),
+            );
+            let canonical_profile = parsed_profile
+                .as_ref()
+                .and_then(|p| serde_json::to_string(p).ok());
+            let is_clip = parsed_profile.is_some() || adblock == Some(true);
+            (
+                clip_selector,
+                clip_actions,
+                canonical_profile,
+                parsed_profile,
+                normalize_site_theme(site_theme.as_deref(), dark_mode),
+                adblock.unwrap_or(is_clip),
+                locked.unwrap_or(is_clip),
+            )
+        };
 
     if let Some(wv) = app.get_webview(&id) {
         update_existing_panel(
@@ -1715,6 +2347,8 @@ pub fn upsert_web_panel(
             url,
             clip_selector,
             clip_actions,
+            clip_profile,
+            parsed_profile,
             resolved_theme,
             adblock,
             locked,
@@ -1733,6 +2367,8 @@ pub fn upsert_web_panel(
         url,
         clip_selector,
         clip_actions,
+        clip_profile,
+        parsed_profile,
         resolved_theme,
         adblock,
         locked,
@@ -1874,14 +2510,28 @@ pub fn reload_web_panel(
     state: tauri::State<'_, WebPanelState>,
     id: String,
 ) -> Result<bool, String> {
+    let maybe_replay = {
+        let mut entries = state.lock_entries()?;
+        entries.get_mut(&id).and_then(|entry| {
+            let total = entry.parsed_profile.as_ref()?.actions.len();
+            entry.replay.start_new_run(total);
+            Some((entry.replay.clone(), entry.url.clone()))
+        })
+    };
+    if let Some((replay, _)) = &maybe_replay {
+        emit_replay_state(&app, &id, replay);
+    }
+
     if let Some(wv) = app.get_webview(&id) {
         if wv.reload().is_ok() {
             return Ok(true);
         }
-        let maybe_url = {
-            let entries = state.lock_entries()?;
-            entries.get(&id).map(|e| e.url.clone())
-        };
+        let maybe_url = maybe_replay.map(|(_, u)| u).or_else(|| {
+            state
+                .lock_entries()
+                .ok()
+                .and_then(|entries| entries.get(&id).map(|e| e.url.clone()))
+        });
         if let Some(url) = maybe_url {
             let parsed_url = parse_panel_url(&url)?;
             wv.navigate(parsed_url).map_err(|e| e.to_string())?;
@@ -1890,6 +2540,91 @@ pub fn reload_web_panel(
     }
 
     Ok(false)
+}
+
+/// Restarts a clipped panel scenario cleanly from its start URL (cancelling any previous run).
+#[tauri::command(async)]
+pub fn replay_web_panel_sector(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WebPanelState>,
+    id: String,
+) -> Result<bool, String> {
+    let maybe_target = {
+        let mut entries = state.lock_entries()?;
+        entries.get_mut(&id).and_then(|entry| {
+            let profile = entry.parsed_profile.as_ref()?;
+            let total = profile.actions.len();
+            entry.replay.start_new_run(total);
+            let nav_url = profile
+                .start_url
+                .clone()
+                .or_else(|| profile.target_url.clone())
+                .unwrap_or_else(|| entry.url.clone());
+            Some((nav_url, entry.locked, entry.replay.clone()))
+        })
+    };
+    let Some((nav_url, locked, replay)) = maybe_target else {
+        return Ok(false);
+    };
+    emit_replay_state(&app, &id, &replay);
+    if let Some(wv) = app.get_webview(&id) {
+        let _ = wv.eval(format!(
+            "if (typeof window.__slateSetLocked === 'function') {{ window.__slateSetLocked({locked}, true); }}"
+        ));
+        let parsed = parse_panel_url(&nav_url)?;
+        wv.navigate(parsed).map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Pauses or resumes sector isolation on the live DOM so the user can interact manually.
+#[tauri::command(async)]
+pub fn set_web_panel_clip_paused(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WebPanelState>,
+    id: String,
+    paused: bool,
+) -> Result<bool, String> {
+    let maybe_info = {
+        let mut entries = state.lock_entries()?;
+        entries.get_mut(&id).map(|entry| {
+            entry.replay.set_paused(paused);
+            if !paused {
+                let total = entry.parsed_profile.as_ref().map(|p| p.actions.len()).unwrap_or(0);
+                entry.replay.start_new_run(total);
+            }
+            (entry.locked, entry.replay.clone())
+        })
+    };
+    let Some((locked, replay)) = maybe_info else {
+        return Ok(false);
+    };
+    emit_replay_state(&app, &id, &replay);
+    if let Some(wv) = app.get_webview(&id) {
+        if paused {
+            let _ = wv.eval(
+                "if (typeof window.__slateSetLocked === 'function') { window.__slateSetLocked(false, false); } if (typeof window.__slatePauseClip === 'function') { window.__slatePauseClip(); }",
+            );
+        } else {
+            let run_id = replay.run_id;
+            let _ = wv.eval(format!(
+                "if (typeof window.__slateSetLocked === 'function') {{ window.__slateSetLocked({locked}, true); }} if (typeof window.__slatePinSectorNow === 'function') {{ window.__slatePinSectorNow({run_id}); }}"
+            ));
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Re-pins the saved target area directly on the current live page without reloading.
+#[tauri::command(async)]
+pub fn pin_web_panel_sector_now(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WebPanelState>,
+    id: String,
+) -> Result<bool, String> {
+    set_web_panel_clip_paused(app, state, id, false)
 }
 
 /// Removes a child web panel from state and closes its webview if it exists.
@@ -1955,36 +2690,45 @@ pub fn close_web_panels_except(
 #[cfg(test)]
 mod tests {
     use super::{
+        PanelReplayState, ReplayBridgeEvent, ReplayPhase, ReplayTraceEntry,
         build_panel_init_script, is_auth_or_trusted_popup_url, normalize_panel_url,
         sanitize_panel_bounds,
     };
+    use crate::web_clipper::parse_clip_profile;
 
     #[test]
     fn escapes_clip_selector_in_init_script() {
         let sel = r#"div#app > table.schedule[data-name="dtek's"]:nth-of-type(2)"#;
-        let actions = r##"[{"kind":"input","selector":"#street","value":"Хрещатик"}]"##;
-        let script = build_panel_init_script(Some(sel), Some(actions), "dark", true, true, 400.0, 40.0, false, "ru").unwrap();
+        let actions = r##"[{"kind":"input","selector":"#street","value":"Main St"}]"##;
+        let profile = parse_clip_profile(None, Some(sel), Some(actions), Some("https://example.com/")).unwrap();
+        let script = build_panel_init_script(Some(&profile), "dark", true, true, 400.0, 40.0, false, "ru").unwrap();
         assert!(script.contains("__slateBlockF11Installed"));
         assert!(script.contains("slate-adblock-style"));
         assert!(script.contains("__slateSetTheme"));
         assert!(script.contains("__slateSetDarkMode"));
         assert!(script.contains("__slateSetLocked"));
         assert!(script.contains("__slateSyncViewport"));
-        assert!(script.contains("__slate_replay_retry"));
-        assert!(script.contains("slate-replay-overlay"));
+        assert!(script.contains("__slateReplayBootstrap"));
+        assert!(script.contains("__slatePauseClip"));
+        assert!(script.contains("__slatePinSectorNow"));
+        assert!(script.contains("data-slate-clip-active"));
+        assert!(script.contains("__SLATE_EVT__:"));
         assert!(script.contains("__SLATE_HASH__:"));
         assert!(script.contains(r#"\"dtek's\""#));
-        assert!(script.contains("Slate: обновляем данные..."));
+        assert!(script.contains("Проверка области..."));
+        assert!(script.contains("Шаг"));
+        assert!(!script.contains("__PROFILE_JSON__"));
+        assert!(!script.contains("location.reload()"));
 
-        let en_script = build_panel_init_script(Some(sel), Some(actions), "auto", false, false, 400.0, 0.0, false, "en").unwrap();
-        assert!(en_script.contains("Slate: updating data..."));
-        assert!(en_script.contains("Slate: step "));
+        let en_script = build_panel_init_script(Some(&profile), "auto", false, false, 400.0, 0.0, false, "en").unwrap();
+        assert!(en_script.contains("Checking area..."));
+        assert!(en_script.contains("Step"));
 
-        let uk_script = build_panel_init_script(Some(sel), Some(actions), "light", false, false, 400.0, 0.0, false, "uk").unwrap();
-        assert!(uk_script.contains("Slate: оновлюємо дані..."));
-        assert!(uk_script.contains("Slate: крок "));
+        let uk_script = build_panel_init_script(Some(&profile), "light", false, false, 400.0, 0.0, false, "uk").unwrap();
+        assert!(uk_script.contains("Перевірка області..."));
+        assert!(uk_script.contains("Крок"));
 
-        let non_clip_script = build_panel_init_script(None, None, "auto", false, false, 400.0, 0.0, false, "en").unwrap();
+        let non_clip_script = build_panel_init_script(None, "auto", false, false, 400.0, 0.0, false, "en").unwrap();
         assert!(!non_clip_script.contains("slate-adblock-style"));
         assert!(!non_clip_script.contains("__slateClipInstalled"));
         assert!(!non_clip_script.contains("slate-clip-style"));
@@ -1992,12 +2736,84 @@ mod tests {
         assert!(non_clip_script.contains("__slateSyncViewport"));
         assert!(!non_clip_script.contains("lastFullH - window.innerHeight"));
 
-        let ai_script = build_panel_init_script(None, None, "dark", true, true, 400.0, 0.0, true, "en").unwrap();
+        let ai_script = build_panel_init_script(None, "dark", true, true, 400.0, 0.0, true, "en").unwrap();
         assert!(ai_script.contains("__slateBlockF11Installed"));
         assert!(!ai_script.contains("slate-adblock-style"));
         assert!(!ai_script.contains("__slateSetDarkMode"));
         assert!(!ai_script.contains("__slateSetLocked"));
         assert!(!ai_script.contains("__slateSyncViewport"));
+    }
+
+    #[test]
+    fn replay_state_machine_tracks_steps_rejects_stale_runs_and_caps_trace() {
+        let profile = parse_clip_profile(
+            None,
+            Some("#table"),
+            Some(r##"[{"kind":"fill","selector":"#city","value":"Kyiv"},{"kind":"click","selector":"#go"}]"##),
+            None,
+        )
+        .unwrap();
+        let mut st = PanelReplayState::new_for_profile(Some(&profile));
+        assert_eq!(st.run_id, 1);
+        assert_eq!(st.total_steps, 2);
+        assert_eq!(st.phase, ReplayPhase::CheckingTarget);
+
+        // Stale run event is rejected.
+        assert!(!st.apply_bridge_event(&ReplayBridgeEvent {
+            run_id: 999,
+            step_index: Some(2),
+            phase: Some(ReplayPhase::Failed),
+            tried_start_url: None,
+            last_error: Some("bad".to_string()),
+            trace_entry: None,
+        }));
+        assert_eq!(st.step_index, 0);
+        assert_eq!(st.phase, ReplayPhase::CheckingTarget);
+
+        // Valid progression survives navigation.
+        assert!(st.apply_bridge_event(&ReplayBridgeEvent {
+            run_id: 1,
+            step_index: Some(1),
+            phase: Some(ReplayPhase::Running),
+            tried_start_url: Some(true),
+            last_error: None,
+            trace_entry: Some(ReplayTraceEntry {
+                step: 1,
+                status: "ok".to_string(),
+                detail: "fill #city".to_string(),
+            }),
+        }));
+        assert_eq!(st.step_index, 1);
+        assert!(st.tried_start_url);
+        assert_eq!(st.trace.len(), 1);
+
+        // Pause / resume and trace cap.
+        st.set_paused(true);
+        assert!(st.clip_paused);
+        assert_eq!(st.phase, ReplayPhase::PausedManual);
+
+        let next_run = st.start_new_run(2);
+        assert_eq!(next_run, 2);
+        assert_eq!(st.step_index, 0);
+        assert!(!st.clip_paused);
+        assert!(st.trace.is_empty());
+
+        for i in 0..50u32 {
+            st.apply_bridge_event(&ReplayBridgeEvent {
+                run_id: next_run,
+                step_index: None,
+                phase: None,
+                tried_start_url: None,
+                last_error: None,
+                trace_entry: Some(ReplayTraceEntry {
+                    step: i,
+                    status: "ok".to_string(),
+                    detail: format!("entry {i}"),
+                }),
+            });
+        }
+        assert_eq!(st.trace.len(), 40);
+        assert_eq!(st.trace[0].step, 10);
     }
 
     #[test]

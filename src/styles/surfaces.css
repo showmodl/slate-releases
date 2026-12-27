@@ -3554,3 +3554,43 @@
 :root[data-surface="soft-paper"] .slate-storage-conflict-title {
   color: var(--paper-ink);
 }
+
+/* --- 16. Diagnostics & Lazy Skeleton (all 4 shells) ---------------------- */
+:root[data-surface="slate-noir"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="material-you"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 12px;
+}
+
+:root[data-surface="native-fluent"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-diag-k, .slate-diag-subhead, .slate-diag-hk-sc) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] :is(.slate-diag-v, .slate-diag-hk-name, .slate-diag-log-line) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-lazy-bar {
+  background: rgba(38, 35, 31, 0.12);
+}
+
+:root[data-surface="soft-paper"] .slate-diag-status.is-ok { color: #2f5440; }
+:root[data-surface="soft-paper"] .slate-diag-status.is-off { color: var(--paper-muted); }
+:root[data-surface="soft-paper"] .slate-diag-status.is-err { color: #8c2b32; }

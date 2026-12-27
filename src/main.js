@@ -8,9 +8,16 @@ import {
   setModuleEnabled,
   enableAllModules,
 } from './widgets-drawer.js';
-import { SCHEDULE_STORAGE_KEY } from './schedule.js';
-import { HABITS_STORAGE_KEY, initHabitReminders } from './habits.js';
-import { LINKS_STORAGE_KEY } from './links.js';
+import {
+  initDiagnosticsLogger,
+  markStartupReady,
+} from './diagnostics-logger.js';
+import { getLazyModulesStats } from './lazy-modules.js';
+import { mountDiagnosticsSection } from './diagnostics-ui.js';
+import { initHabitReminders } from './habits/reminders.js';
+const SCHEDULE_STORAGE_KEY = 'slate_schedule_v1';
+const HABITS_STORAGE_KEY = 'slate_habits_v1';
+const LINKS_STORAGE_KEY = 'slate_links_v1';
 import { initStorageSync, flushStorageSync, applyHydratedEntries } from './storage-sync.js';
 import { createChromeIconSvg, createWidgetIconSvg } from './ui-icons.js';
 import {
@@ -62,6 +69,7 @@ const SETTINGS_KEY = 'slate_settings';
 const SPACE_THEMES_KEY = 'slate_space_themes';
 
 document.addEventListener('DOMContentLoaded', async () => {
+  initDiagnosticsLogger();
   const storageSyncInit = await initStorageSync();
   // Capture before initAllWorkspaces() writes default slate_workspace_* keys on a fresh install.
   const hasExistingUserProfileAtBoot = (() => {
@@ -651,6 +659,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Активируем модульную сетку для «Учёбы» и «Работы»
   initAllWorkspaces();
   initAiDrawer();
+  markStartupReady();
 
   // Восстанавливаем пользовательские вкладки, созданные в прошлых сессиях
   loadCustomSpaces().forEach((space) => mountCustomSpace(space));
@@ -3744,7 +3753,27 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         backupSec.append(backupTitle, backupDesc, backupClipLabel, backupBtnRow, backupPreviewCard, backupStatusEl);
 
-        body.append(sec, statusEl, modSec, hkSec, dataSyncSec, backupSec, updSec, guideSec);
+        const diagCtrl = mountDiagnosticsSection({
+          invoke: tauriInvoke,
+          getActiveShellLabel: () => {
+            const raw = document.documentElement.getAttribute('data-surface') || 'slate-noir';
+            return raw;
+          },
+          getModulesCounts: () => {
+            const total = WIDGET_MODULE_GROUPS.reduce((sum, g) => sum + g.items.length, 0);
+            const disabled = getDisabledModules();
+            let hiddenCount = 0;
+            WIDGET_MODULE_GROUPS.forEach((g) => {
+              g.items.forEach((it) => {
+                if (disabled.has(it.type)) hiddenCount += 1;
+              });
+            });
+            return { active: Math.max(0, total - hiddenCount), total };
+          },
+          getLoadedLazyStats: getLazyModulesStats,
+        });
+
+        body.append(sec, statusEl, modSec, hkSec, dataSyncSec, backupSec, updSec, diagCtrl.sectionEl, guideSec);
 
         const renderUpdateSection = () => {
           if (!updSec.isConnected) return false;
@@ -4295,6 +4324,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (backupStatusKey) backupStatusEl.textContent = t(backupStatusKey);
           updTitle.textContent = t('updates.sectionTitle');
           renderUpdateSection();
+          diagCtrl.refreshTexts();
           guideTitle.textContent = t('settings.guideSection');
           replayOnboardingBtn.textContent = t('settings.replayOnboarding');
           whatsNewBtn.textContent = t('settings.releaseHistory', { version: whatsNewVersion() });

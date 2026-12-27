@@ -21,35 +21,11 @@ import {
   cleanupWidgetResources
 } from './widgets-extra.js';
 import {
-  normalizeDropStudioData,
-  renderDropStudioBody,
-  cleanupDropStudioWidget
-} from './drop-studio.js';
-import {
-  normalizeImageConverterData,
-  renderImageConverterBody,
-  cleanupImageConverterWidget
-} from './image-converter.js';
-import {
-  normalizePdfToolsData,
-  renderPdfToolsBody,
-  cleanupPdfToolsWidget
-} from './pdf-tools.js';
-import {
-  normalizeScheduleData,
-  renderScheduleBody,
-  cleanupScheduleWidget
-} from './schedule.js';
-import {
-  normalizeHabitsData,
-  renderHabitsBody,
-  cleanupHabitsWidget
-} from './habits.js';
-import {
-  normalizeLinksData,
-  renderLinksBody,
-  cleanupLinksWidget
-} from './links.js';
+  isLazyWidgetType,
+  normalizeLazyWidgetData,
+  mountLazyWidget,
+  cleanupLazyWidget,
+} from './lazy-modules.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 
 const LEGACY_ROW_HEIGHT = 72;
@@ -960,23 +936,8 @@ function normalizeWidgetData(type, rawData) {
   if (type === 'shelf' || type === 'pomodoro' || type === 'monitor' || type === 'deadlines') {
     return normalizeExtraWidgetData(type, rawData, generateId);
   }
-  if (type === 'drop-studio') {
-    return normalizeDropStudioData(rawData);
-  }
-  if (type === 'image-converter') {
-    return normalizeImageConverterData(rawData);
-  }
-  if (type === 'pdf-tools') {
-    return normalizePdfToolsData(rawData);
-  }
-  if (type === 'schedule') {
-    return normalizeScheduleData(rawData);
-  }
-  if (type === 'habits') {
-    return normalizeHabitsData(rawData);
-  }
-  if (type === 'links') {
-    return normalizeLinksData(rawData);
+  if (isLazyWidgetType(type)) {
+    return normalizeLazyWidgetData(type, rawData);
   }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
   const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
@@ -3032,18 +2993,8 @@ function createWidgetCard(widget, state) {
     renderMonitorBody(bodyEl, widget, state, extraHelpers);
   } else if (widget.type === 'deadlines') {
     renderDeadlinesBody(bodyEl, widget, state, extraHelpers);
-  } else if (widget.type === 'drop-studio') {
-    renderDropStudioBody(bodyEl, widget, state, extraHelpers);
-  } else if (widget.type === 'image-converter') {
-    renderImageConverterBody(bodyEl, widget, state, extraHelpers);
-  } else if (widget.type === 'pdf-tools') {
-    renderPdfToolsBody(bodyEl, widget, state, extraHelpers);
-  } else if (widget.type === 'schedule') {
-    renderScheduleBody(bodyEl, widget, state, extraHelpers);
-  } else if (widget.type === 'habits') {
-    renderHabitsBody(bodyEl, widget, state, extraHelpers);
-  } else if (widget.type === 'links') {
-    renderLinksBody(bodyEl, widget, state, extraHelpers);
+  } else if (isLazyWidgetType(widget.type)) {
+    mountLazyWidget(widget.type, bodyEl, widget, state, extraHelpers);
   } else {
     renderAiBody(bodyEl, widget, state);
   }
@@ -4683,12 +4634,7 @@ window.addEventListener('slate:workspace-removed', (e) => {
     for (const widget of state.widgets) {
       state.noteCleanupMap?.get(widget.id)?.();
       cleanupWidgetResources(widget.id);
-      cleanupDropStudioWidget(widget.id);
-      cleanupImageConverterWidget(widget.id);
-      cleanupPdfToolsWidget(widget.id);
-      cleanupScheduleWidget(widget.id);
-      cleanupHabitsWidget(widget.id);
-      cleanupLinksWidget(widget.id);
+      cleanupLazyWidget(widget.id, widget.type);
       if (
         widget.type === 'ai' ||
         widget.type === 'webclip' ||
@@ -4755,12 +4701,7 @@ window.addEventListener('slate:widget-removed', (e) => {
   const widgetId = e.detail?.widgetId;
   if (widgetId) {
     cleanupWidgetResources(widgetId);
-    cleanupDropStudioWidget(widgetId);
-    cleanupImageConverterWidget(widgetId);
-    cleanupPdfToolsWidget(widgetId);
-    cleanupScheduleWidget(widgetId);
-    cleanupHabitsWidget(widgetId);
-    cleanupLinksWidget(widgetId);
+    cleanupLazyWidget(widgetId);
     removeWebPanel(widgetId);
   }
 });

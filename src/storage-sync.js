@@ -1,3 +1,5 @@
+import { logDiagnosticError } from './diagnostics-logger.js';
+
 const SYNC_TS_KEY = 'slate__sync_ts';
 const DEBOUNCE_MS = 800;
 
@@ -43,6 +45,7 @@ export function collectSyncedStorage() {
       if (val !== null) out[key] = val;
     }
   } catch (err) {
+    logDiagnosticError('storage-sync', err);
     console.error('[storage-sync] collect failed:', err);
   }
   return out;
@@ -71,6 +74,7 @@ export function applyHydratedEntries(entries, updatedAtMs = 0) {
       window.localStorage.setItem(SYNC_TS_KEY, String(updatedAtMs));
     }
   } catch (err) {
+    logDiagnosticError('storage-sync', err);
     console.error('[storage-sync] hydrate failed:', err);
   } finally {
     suppressSync = false;
@@ -110,6 +114,7 @@ export async function flushStorageSync() {
     }
     return stats;
   } catch (err) {
+    logDiagnosticError('storage-sync', err);
     console.error('[storage-sync] save failed:', err);
     return null;
   } finally {
@@ -221,6 +226,7 @@ export async function initStorageSync() {
       }
     }
   } catch (err) {
+    logDiagnosticError('storage-sync', err);
     console.error('[storage-sync] init failed:', err);
   }
 

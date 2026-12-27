@@ -81,6 +81,38 @@ pub struct DirInspectResult {
     pub entry_count: usize,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct StorageDiagnostics {
+    pub data_dir: String,
+    pub is_custom_dir: bool,
+    pub file_size_bytes: u64,
+    pub backup_count: usize,
+    pub last_backup_date: Option<String>,
+}
+
+pub fn get_storage_diagnostics(app: &tauri::AppHandle) -> StorageDiagnostics {
+    let _guard = lock_storage();
+    let Ok((dir, is_custom_dir)) = resolve_active_dir(app) else {
+        return StorageDiagnostics {
+            data_dir: String::new(),
+            is_custom_dir: false,
+            file_size_bytes: 0,
+            backup_count: 0,
+            last_backup_date: None,
+        };
+    };
+    let path = data_file_path(&dir);
+    let file_size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let (backup_count, last_backup_date) = backup_summary(&dir);
+    StorageDiagnostics {
+        data_dir: dir.to_string_lossy().into_owned(),
+        is_custom_dir,
+        file_size_bytes,
+        backup_count,
+        last_backup_date,
+    }
+}
+
 #[cfg(target_os = "windows")]
 #[repr(C)]
 struct WinSystemTime {

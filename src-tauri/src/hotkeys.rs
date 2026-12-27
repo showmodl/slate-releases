@@ -18,6 +18,33 @@ static HOTKEYS_SUSPENDED: AtomicBool = AtomicBool::new(false);
 static LAST_MIC_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
 const MIC_TOGGLE_DEBOUNCE_MS: u64 = 250;
 static REGISTERED_HOTKEYS: OnceLock<Mutex<RegisteredHotkeys>> = OnceLock::new();
+static HOTKEY_STATUSES: OnceLock<Mutex<Vec<HotkeyStatus>>> = OnceLock::new();
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyStatus {
+    pub id: String,
+    pub shortcut: String,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+fn statuses_slot() -> &'static Mutex<Vec<HotkeyStatus>> {
+    HOTKEY_STATUSES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub fn get_hotkey_statuses() -> Vec<HotkeyStatus> {
+    statuses_slot()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn set_hotkey_statuses(list: Vec<HotkeyStatus>) {
+    if let Ok(mut guard) = statuses_slot().lock() {
+        *guard = list;
+    }
+}
 
 fn should_allow_mic_toggle(last_ms: u64, now_ms: u64, cooldown_ms: u64) -> bool {
     last_ms == 0 || now_ms.saturating_sub(last_ms) >= cooldown_ms
@@ -196,6 +223,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
 
     let mut next = RegisteredHotkeys::default();
     let mut failed = Vec::new();
+    let mut statuses = Vec::with_capacity(7);
 
     for (action, raw, optional) in [
         ("toggleMain", hotkeys.toggle_main.as_str(), false),
@@ -207,28 +235,54 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
         ("colorPicker", hotkeys.color_picker.as_str(), true),
     ] {
         if optional && raw.trim().is_empty() {
+            statuses.push(HotkeyStatus {
+                id: action.to_string(),
+                shortcut: String::new(),
+                status: "disabled".to_string(),
+                error: None,
+            });
             continue;
         }
         match parse_shortcut(raw) {
             Ok(sc) => match gs.register(sc) {
-                Ok(()) => match action {
-                    "toggleMain" => next.toggle_main = Some(sc),
-                    "toggleIsland" => next.toggle_island = Some(sc),
-                    "quickCapture" => next.quick_capture = Some(sc),
-                    "toggleMicMute" => next.toggle_mic_mute = Some(sc),
-                    "screenOcr" => next.screen_ocr = Some(sc),
-                    "screenPin" => next.screen_pin = Some(sc),
-                    "colorPicker" => next.color_picker = Some(sc),
-                    _ => {}
-                },
+                Ok(()) => {
+                    match action {
+                        "toggleMain" => next.toggle_main = Some(sc),
+                        "toggleIsland" => next.toggle_island = Some(sc),
+                        "quickCapture" => next.quick_capture = Some(sc),
+                        "toggleMicMute" => next.toggle_mic_mute = Some(sc),
+                        "screenOcr" => next.screen_ocr = Some(sc),
+                        "screenPin" => next.screen_pin = Some(sc),
+                        "colorPicker" => next.color_picker = Some(sc),
+                        _ => {}
+                    }
+                    statuses.push(HotkeyStatus {
+                        id: action.to_string(),
+                        shortcut: raw.trim().to_string(),
+                        status: "ok".to_string(),
+                        error: None,
+                    });
+                }
                 Err(err) => {
                     eprintln!("Slate hotkey '{action}' ({raw}) unavailable: {err}");
                     failed.push(action.to_string());
+                    statuses.push(HotkeyStatus {
+                        id: action.to_string(),
+                        shortcut: raw.trim().to_string(),
+                        status: "error".to_string(),
+                        error: Some("conflict".to_string()),
+                    });
                 }
             },
             Err(_) => {
                 eprintln!("Slate hotkey '{action}' ({raw}) invalid");
                 failed.push(action.to_string());
+                statuses.push(HotkeyStatus {
+                    id: action.to_string(),
+                    shortcut: raw.trim().to_string(),
+                    status: "error".to_string(),
+                    error: Some("invalid".to_string()),
+                });
             }
         }
     }
@@ -236,6 +290,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
     if let Ok(mut guard) = registered_slot().lock() {
         *guard = next;
     }
+    set_hotkey_statuses(statuses);
     failed
 }
 
@@ -252,16 +307,23 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let _ = gs.unregister_all();
 
     let mut next = RegisteredHotkeys::default();
-    for (action, sc_opt) in [
-        ("toggleMain", Some(main_sc)),
-        ("toggleIsland", Some(island_sc)),
-        ("quickCapture", Some(capture_sc)),
-        ("toggleMicMute", Some(mic_sc)),
-        ("screenOcr", Some(ocr_sc)),
-        ("screenPin", pin_sc),
-        ("colorPicker", picker_sc),
+    let mut statuses = Vec::with_capacity(7);
+    for (action, raw, sc_opt) in [
+        ("toggleMain", hotkeys.toggle_main.as_str(), Some(main_sc)),
+        ("toggleIsland", hotkeys.toggle_island.as_str(), Some(island_sc)),
+        ("quickCapture", hotkeys.quick_capture.as_str(), Some(capture_sc)),
+        ("toggleMicMute", hotkeys.toggle_mic_mute.as_str(), Some(mic_sc)),
+        ("screenOcr", hotkeys.screen_ocr.as_str(), Some(ocr_sc)),
+        ("screenPin", hotkeys.screen_pin.as_str(), pin_sc),
+        ("colorPicker", hotkeys.color_picker.as_str(), picker_sc),
     ] {
         let Some(sc) = sc_opt else {
+            statuses.push(HotkeyStatus {
+                id: action.to_string(),
+                shortcut: String::new(),
+                status: "disabled".to_string(),
+                error: None,
+            });
             continue;
         };
         if let Err(err) = gs.register(sc) {
@@ -278,11 +340,18 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
             "colorPicker" => next.color_picker = Some(sc),
             _ => {}
         }
+        statuses.push(HotkeyStatus {
+            id: action.to_string(),
+            shortcut: raw.trim().to_string(),
+            status: "ok".to_string(),
+            error: None,
+        });
     }
 
     if let Ok(mut guard) = registered_slot().lock() {
         *guard = next;
     }
+    set_hotkey_statuses(statuses);
     Ok(())
 }
 

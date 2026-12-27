@@ -1,5 +1,6 @@
 mod backup;
 mod clipboard;
+mod diagnostics;
 mod drop_studio;
 mod file_search;
 mod games;
@@ -188,6 +189,7 @@ pub fn run() {
         .manage(screen_tools::ScreenToolsState::default())
         .manage(drop_studio::DropServerState::default())
         .setup(|app| {
+            diagnostics::mark_process_started();
             let initial_settings = settings::load_settings_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
                 *guard = initial_settings.clone();
@@ -468,7 +470,8 @@ pub fn run() {
             storage::storage_set_data_dir,
             storage::storage_pick_data_dir,
             storage::storage_inspect_dir,
-            storage::storage_open_data_dir
+            storage::storage_open_data_dir,
+            diagnostics::diagnostics_get_info
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

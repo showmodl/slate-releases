@@ -87,11 +87,12 @@ export function mountIslandSoundsSettings(container, { onStatus } = {}) {
   let volSaveTimer = null;
 
   const card = document.createElement('div');
-  card.className = 'island-sounds-card';
+  card.className = 'island-sounds-card settings-card';
 
   // Header row: title + enable switch
   const headRow = document.createElement('div');
-  headRow.className = 'island-sounds-head';
+  headRow.className = 'island-sounds-head settings-row';
+  headRow.dataset.settingsItem = '1';
   const titleEl = document.createElement('div');
   titleEl.className = 'slate-setting-title';
 
@@ -111,7 +112,8 @@ export function mountIslandSoundsSettings(container, { onStatus } = {}) {
 
   // Volume row
   const volRow = document.createElement('div');
-  volRow.className = 'island-sounds-vol';
+  volRow.className = 'island-sounds-vol settings-row';
+  volRow.dataset.settingsItem = '1';
   const volIcon = document.createElement('span');
   volIcon.className = 'island-sounds-vol-icon';
   const volSlider = document.createElement('input');
@@ -126,7 +128,8 @@ export function mountIslandSoundsSettings(container, { onStatus } = {}) {
 
   // Default sound row
   const defField = document.createElement('div');
-  defField.className = 'island-sounds-field';
+  defField.className = 'island-sounds-field settings-row is-stacked';
+  defField.dataset.settingsItem = '1';
   const defLabel = document.createElement('div');
   defLabel.className = 'island-sounds-sublabel';
   const defRow = document.createElement('div');
@@ -141,6 +144,9 @@ export function mountIslandSoundsSettings(container, { onStatus } = {}) {
   defField.append(defLabel, defRow);
 
   // Custom upload row + list
+  const uploadSection = document.createElement('div');
+  uploadSection.className = 'settings-row is-stacked';
+  uploadSection.dataset.settingsItem = '1';
   const uploadRow = document.createElement('div');
   uploadRow.className = 'island-sounds-upload-row';
   const uploadBtn = document.createElement('button');
@@ -156,8 +162,12 @@ export function mountIslandSoundsSettings(container, { onStatus } = {}) {
   const customListEl = document.createElement('div');
   customListEl.className = 'island-sounds-custom-list';
   customListEl.hidden = true;
+  uploadSection.append(uploadRow, customListEl);
 
   // Collapsible categories spoiler (collapsed by default)
+  const catsRow = document.createElement('div');
+  catsRow.className = 'settings-row is-stacked';
+  catsRow.dataset.settingsItem = '1';
   const catsDetails = document.createElement('details');
   catsDetails.className = 'island-sounds-cats';
   const catsSummary = document.createElement('summary');
@@ -202,8 +212,9 @@ export function mountIslandSoundsSettings(container, { onStatus } = {}) {
     catRefs.set(cat, { lbl, sel, playBtn });
   }
   catsDetails.append(catsSummary, catsBody);
+  catsRow.appendChild(catsDetails);
 
-  controlsBody.append(volRow, defField, uploadRow, customListEl, catsDetails);
+  controlsBody.append(volRow, defField, uploadSection, catsRow);
   card.append(headRow, controlsBody);
   container.replaceChildren(card);
 
@@ -388,21 +399,26 @@ export function mountIslandSoundsSettings(container, { onStatus } = {}) {
     }
   });
 
-  refreshTexts();
-  syncRangeFill();
-  syncEnabledVisual();
-
-  invokeTauri('sounds_list_custom')
-    .then((list) => {
+  const refreshCustomSounds = async () => {
+    try {
+      const list = await invokeTauri('sounds_list_custom');
       if (disposed || !Array.isArray(list)) return;
       customSounds = list;
       renderAllOptions();
       renderCustomList();
-    })
-    .catch(() => {});
+    } catch {
+      // ignore list errors
+    }
+  };
+
+  refreshTexts();
+  syncRangeFill();
+  syncEnabledVisual();
+  refreshCustomSounds();
 
   return {
     refreshTexts,
+    refreshCustomSounds,
     cleanup: () => {
       disposed = true;
       if (volSaveTimer !== null) {

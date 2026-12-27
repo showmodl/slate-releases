@@ -4,6 +4,13 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.5.1',
+    slides: [
+      { id: 'v251-settings', keyPrefix: 'changelog.v251_s1' },
+      { id: 'v251-hotkeys', keyPrefix: 'changelog.v251_s2' },
+    ],
+  },
+  {
     version: '2.5.0',
     slides: [
       { id: 'v250-webblock', keyPrefix: 'changelog.v250_s1' },
@@ -165,7 +172,25 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v250-webblock') {
+  if (cardId === 'v251-settings') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', '6 Sections'),
+      el('span', 'tour-mini-chip', 'Instant Search'),
+      el('span', 'tour-mini-chip', '4 Shells'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v251-hotkeys') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Alt + Shift + M'),
+      el('span', 'tour-mini-chip', 'Alt + Shift + A'),
+      el('span', 'tour-mini-chip', 'Conflict Hints'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v250-webblock') {
     const icons = el('div', 'tour-mini-chips');
     const wrap = el('span', 'tour-card-icon');
     wrap.appendChild(createWidgetIconSvg('webclip', 16));

@@ -15,7 +15,8 @@ const DEFAULT_HOTKEYS = {
   toggleMain: 'Ctrl + Alt + S',
   toggleIsland: 'Alt + M',
   quickCapture: 'Alt + Space',
-  toggleMicMute: 'Alt + G',
+  toggleMicMute: 'Alt + Shift + M',
+  toggleAiPanel: 'Alt + Shift + A',
   screenOcr: 'Alt + Shift + T',
   screenPin: 'Alt + Shift + P',
   colorPicker: 'Alt + Shift + C',
@@ -559,7 +560,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
       ['onboarding.csColorPicker', hotkeys.colorPicker],
       ['onboarding.csToggleIsland', hotkeys.toggleIsland],
       ['onboarding.csMicMute', hotkeys.toggleMicMute],
-      ['onboarding.csAiPanel', 'Alt + A'],
+      ['onboarding.csAiPanel', hotkeys.toggleAiPanel],
     ];
     entries.forEach(([labelKey, combo]) => {
       const cell = el('div', 'tour-cheatsheet-cell');
@@ -687,6 +688,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
       toggleIsland: formatHotkey(cfg.hotkeys.toggleIsland, DEFAULT_HOTKEYS.toggleIsland),
       quickCapture: formatHotkey(cfg.hotkeys.quickCapture, DEFAULT_HOTKEYS.quickCapture),
       toggleMicMute: formatHotkey(cfg.hotkeys.toggleMicMute, DEFAULT_HOTKEYS.toggleMicMute),
+      toggleAiPanel: formatHotkey(cfg.hotkeys.toggleAiPanel, DEFAULT_HOTKEYS.toggleAiPanel),
       screenOcr: formatHotkey(cfg.hotkeys.screenOcr, DEFAULT_HOTKEYS.screenOcr),
       screenPin: formatHotkey(cfg.hotkeys.screenPin, DEFAULT_HOTKEYS.screenPin),
       colorPicker: formatHotkey(cfg.hotkeys.colorPicker, DEFAULT_HOTKEYS.colorPicker),

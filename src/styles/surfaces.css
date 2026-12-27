@@ -3842,3 +3842,203 @@
   border-top-color: var(--paper-border);
 }
 
+/* --- 20. Settings Modal v2.6 across 4 Shells ---------------------------- */
+/* Slate Noir */
+:root[data-surface="slate-noir"] .slate-modal-card.slate-settings-modal {
+  background: #0e0e12;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-surface="slate-noir"] .settings-sidebar {
+  background: #09090d;
+  border-right-color: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface="slate-noir"] .settings-card {
+  background: #14141a;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] .settings-nav-btn.is-active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.16);
+}
+
+/* Material You */
+:root[data-surface="material-you"] .slate-modal-card.slate-settings-modal {
+  background: var(--my-surface, #1d2028);
+  border-radius: 24px;
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .settings-sidebar {
+  background: var(--my-surface-low, #161920);
+  border-right-color: transparent;
+}
+
+:root[data-surface="material-you"] .settings-content-head {
+  border-bottom-color: rgba(235, 238, 245, 0.08);
+}
+
+:root[data-surface="material-you"] .settings-search-input {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .settings-nav-btn {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .settings-nav-btn.is-active {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .settings-card {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+  border-radius: 16px;
+}
+
+:root[data-surface="material-you"] .settings-row,
+:root[data-surface="material-you"] .slate-settings-modal .settings-card > .slate-setting-item,
+:root[data-surface="material-you"] .slate-settings-modal .slate-hk-row,
+:root[data-surface="material-you"] .slate-settings-modal .slate-mod-row {
+  border-top-color: rgba(235, 238, 245, 0.07) !important;
+}
+
+/* Native Fluent */
+:root[data-surface="native-fluent"] .slate-modal-card.slate-settings-modal {
+  background: #2b2b2d;
+  border-radius: 10px;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-surface="native-fluent"] .settings-sidebar {
+  background: #242426;
+  border-right-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="native-fluent"] .settings-card {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .settings-nav-btn {
+  border-radius: 6px;
+}
+
+:root[data-surface="native-fluent"] .settings-nav-btn.is-active {
+  background: rgba(255, 255, 255, 0.075);
+}
+
+:root[data-surface="native-fluent"] .settings-nav-btn.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent, #6366f1);
+}
+
+/* Soft Paper */
+:root[data-surface="soft-paper"] .slate-modal-card.slate-settings-modal {
+  background: #e5dfd3;
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: 0 10px 30px rgba(38, 35, 31, 0.14);
+}
+
+:root[data-surface="soft-paper"] .settings-sidebar {
+  background: #ddd7cb;
+  border-right-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .settings-content-head,
+:root[data-surface="soft-paper"] .settings-sidebar-footer,
+:root[data-surface="soft-paper"] .settings-status-footer .slate-modal-status:not(:empty) {
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .settings-search-input {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .settings-search-input:focus {
+  background: #efeae0;
+  border-color: rgba(78, 110, 93, 0.55);
+}
+
+:root[data-surface="soft-paper"] .settings-search-clear:hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .settings-nav-btn:hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="soft-paper"] .settings-nav-btn.is-active {
+  background: rgba(78, 110, 93, 0.16);
+  color: #2c4a3a;
+}
+
+:root[data-surface="soft-paper"] .settings-card {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .settings-card.is-danger {
+  background: rgba(185, 56, 68, 0.08);
+  border-color: rgba(185, 56, 68, 0.26);
+}
+
+:root[data-surface="soft-paper"] .settings-row,
+:root[data-surface="soft-paper"] .slate-settings-modal .settings-card > .slate-setting-item,
+:root[data-surface="soft-paper"] .slate-settings-modal .settings-card > .slate-hk-row,
+:root[data-surface="soft-paper"] .slate-settings-modal .settings-card > .slate-mod-row,
+:root[data-surface="soft-paper"] .slate-settings-modal .settings-card > .slate-notif-hint-row,
+:root[data-surface="soft-paper"] .slate-settings-modal .slate-hk-row,
+:root[data-surface="soft-paper"] .slate-settings-modal .slate-mod-row {
+  border-top-color: rgba(38, 35, 31, 0.1) !important;
+}
+
+:root[data-surface="soft-paper"] .settings-search-section-badge {
+  background: rgba(38, 35, 31, 0.06);
+  border-color: var(--paper-border);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .slate-settings-modal .slate-hk-conflict-hint {
+  color: #9e2d38;
+}
+
+:root[data-surface="soft-paper"] .slate-settings-modal .slate-hk-recorder.is-conflict {
+  border-color: rgba(158, 45, 56, 0.5);
+}
+
+:root[data-surface="soft-paper"] :is(.settings-content-sub, .settings-row-desc, .settings-group-label, .settings-version-foot) {
+  color: var(--paper-muted);
+  opacity: 1;
+}
+
+@media (max-width: 680px) {
+  :root[data-surface="soft-paper"] .settings-sidebar {
+    border-right: none;
+    border-bottom-color: var(--paper-border);
+  }
+  :root[data-surface="native-fluent"] .settings-nav-btn.is-active::before {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
+  }
+}
+

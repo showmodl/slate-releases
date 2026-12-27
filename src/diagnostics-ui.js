@@ -40,6 +40,7 @@ function hotkeyActionName(id) {
     toggleIsland: 'settings.hotkeyToggleIsland',
     quickCapture: 'settings.hotkeyQuickCapture',
     toggleMicMute: 'settings.hotkeyMicMute',
+    toggleAiPanel: 'settings.hotkeyToggleAiPanel',
     screenOcr: 'settings.hotkeyScreenOcr',
     screenPin: 'settings.hotkeyScreenPin',
     colorPicker: 'settings.hotkeyColorPicker',
@@ -53,29 +54,47 @@ export function mountDiagnosticsSection({
   getModulesCounts,
   getLoadedLazyStats,
 }) {
-  const sectionEl = el('div', 'slate-modal-section slate-diag-sec');
+  const sectionEl = el('div', 'slate-modal-section slate-diag-sec settings-card');
   const titleEl = el('div', 'slate-section-label');
+
+  const gridRow = el('div', 'settings-row is-stacked');
+  gridRow.dataset.settingsItem = '1';
+  gridRow.dataset.searchTags = 'diagnostics webview2 startup database version shell modules';
   const gridEl = el('div', 'slate-diag-grid');
+  gridRow.appendChild(gridEl);
+
+  const hkRowWrap = el('div', 'settings-row is-stacked');
+  hkRowWrap.dataset.settingsItem = '1';
+  hkRowWrap.dataset.searchTags = 'hotkeys shortcuts status diagnostics';
   const hkHeading = el('div', 'slate-diag-subhead');
   const hkList = el('div', 'slate-diag-hk-list');
+  hkRowWrap.append(hkHeading, hkList);
 
+  const logRowWrap = el('div', 'settings-row is-stacked');
+  logRowWrap.dataset.settingsItem = '1';
+  logRowWrap.dataset.searchTags = 'errors log crash report diagnostics';
   const logToggle = el('button', 'slate-storage-toggle');
   logToggle.type = 'button';
   const logToggleLbl = el('span');
   logToggle.append(createChromeIconSvg('chevron-right', 12), logToggleLbl);
   const logBox = el('div', 'slate-diag-log-box');
   logBox.hidden = true;
+  logRowWrap.append(logToggle, logBox);
 
+  const actionsRowWrap = el('div', 'settings-row');
+  actionsRowWrap.dataset.settingsItem = '1';
+  actionsRowWrap.dataset.searchTags = 'copy report refresh clear diagnostics';
   const actionsRow = el('div', 'slate-row slate-diag-actions');
-  const refreshBtn = el('button', 'slate-btn');
+  const refreshBtn = el('button', 'slate-btn slate-btn-sm');
   refreshBtn.type = 'button';
-  const copyBtn = el('button', 'slate-btn');
+  const copyBtn = el('button', 'slate-btn slate-btn-sm');
   copyBtn.type = 'button';
-  const clearBtn = el('button', 'slate-btn');
+  const clearBtn = el('button', 'slate-btn slate-btn-sm');
   clearBtn.type = 'button';
   actionsRow.append(refreshBtn, copyBtn, clearBtn);
+  actionsRowWrap.appendChild(actionsRow);
 
-  sectionEl.append(titleEl, gridEl, hkHeading, hkList, logToggle, logBox, actionsRow);
+  sectionEl.append(titleEl, gridRow, hkRowWrap, logRowWrap, actionsRowWrap);
 
   let lastInfo = null;
   let logExpanded = false;

@@ -949,5 +949,16 @@ export function initAiDrawer() {
     }
   });
 
+  window.__TAURI__?.event?.listen?.('slate://toggle-ai-panel', (ev) => {
+    const wasHidden = Boolean(ev?.payload?.wasHidden);
+    if (wasHidden) {
+      openDrawer({ holdOpen: true });
+    } else if (isOpen) {
+      closeDrawer();
+    } else {
+      openDrawer({ holdOpen: true });
+    }
+  });
+
   if (portToggleBtn) portToggleBtn.textContent = `:${getAiPort()}`;
 }

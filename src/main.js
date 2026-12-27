@@ -15,6 +15,11 @@ import {
 import { getLazyModulesStats } from './lazy-modules.js';
 import { mountDiagnosticsSection } from './diagnostics-ui.js';
 import { mountIslandSoundsSettings } from './island-sounds-ui.js';
+import {
+  createSettingsShell,
+  createSettingsGroup,
+  createSettingsRow,
+} from './settings-ui.js';
 import { initHabitReminders } from './habits/reminders.js';
 const SCHEDULE_STORAGE_KEY = 'slate_schedule_v1';
 const HABITS_STORAGE_KEY = 'slate_habits_v1';
@@ -2491,7 +2496,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   })();
 
-  const openSlateModal = ({ title, maxWidth = '560px', render }) => {
+  const openSlateModal = ({ title, maxWidth = '560px', cardClass = '', hideHeader = false, render }) => {
     closeAudioMixer(true);
     closeMoreMenu(true);
     if (activeModalClose) activeModalClose(true);
@@ -2501,6 +2506,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const card = document.createElement('div');
     card.className = 'slate-modal-card';
+    if (cardClass) card.classList.add(cardClass);
     card.style.maxWidth = maxWidth;
 
     const head = document.createElement('div');
@@ -2519,7 +2525,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     body.className = 'slate-modal-body';
 
     head.append(titleEl, closeBtn);
-    card.append(head, body);
+    if (!hideHeader) card.appendChild(head);
+    card.appendChild(body);
     overlay.appendChild(card);
 
     let closed = false;
@@ -2822,21 +2829,57 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
-  // --- Модальное окно «Настройки» ----------------------------------------
-  const openSettingsModal = ({ focusUpdates = false, focusModules = false } = {}) => {
+  // --- Модальное окно «Настройки» (v2.6 двухколоночный каркас) ------------
+  let activeSettingsShell = null;
+  const openSettingsTab = (tabId = 'general') => {
+    if (activeSettingsShell) {
+      activeSettingsShell.clearSearch();
+      activeSettingsShell.setActiveTab(tabId);
+    } else {
+      openSettingsModal({ initialTab: tabId });
+    }
+  };
+  window.openSettingsTab = openSettingsTab;
+
+  const openSettingsModal = ({ focusUpdates = false, focusModules = false, initialTab = null } = {}) => {
+    const startTab = initialTab || (focusModules ? 'modules' : focusUpdates ? 'system' : 'general');
     openSlateModal({
       title: t('settings.title'),
-      maxWidth: '490px',
+      maxWidth: '860px',
+      cardClass: 'slate-settings-modal',
+      hideHeader: true,
       render: async (body, closeModal, modalRefs = {}) => {
         const sec = document.createElement('div');
-        sec.className = 'slate-modal-section';
+        sec.className = 'slate-settings-sentinel';
+
+        let diagCtrl = null;
+        let islandSoundsCtrl = null;
+        let refreshDataSyncTab = () => {};
+        let refreshWindowsDndStatus = () => {};
+
+        const settingsShell = createSettingsShell({
+          container: body,
+          initialTab: startTab,
+          onClose: () => closeModal(false),
+          onTabChange: (tabId) => {
+            if (tabId === 'system') diagCtrl?.refreshData();
+            else if (tabId === 'island') {
+              islandSoundsCtrl?.refreshCustomSounds?.();
+              refreshWindowsDndStatus();
+            } else if (tabId === 'data') {
+              refreshDataSyncTab();
+            } else if (tabId === 'hotkeys') {
+              refreshHotkeyStatuses();
+            }
+          },
+          getVersionText: () => (currentAppVersion ? `Slate v${currentAppVersion}` : 'Slate'),
+        });
+        activeSettingsShell = settingsShell;
 
         const secTitle = document.createElement('div');
         secTitle.className = 'slate-section-label';
         secTitle.textContent = t('settings.systemSection');
 
-        const langField = document.createElement('div');
-        langField.className = 'slate-monitor-field';
         const langLbl = document.createElement('div');
         langLbl.className = 'slate-setting-title';
         langLbl.textContent = t('settings.languageLabel');
@@ -2853,11 +2896,17 @@ document.addEventListener('DOMContentLoaded', async () => {
           langSelect.appendChild(opt);
         });
         langSelect.value = getLang();
-        langField.append(langLbl, langSelect);
+        const langRowObj = createSettingsRow({
+          title: t('settings.languageLabel'),
+          controlEl: langSelect,
+          searchTags: 'language locale english ukrainian russian',
+        });
 
-        const createToggleRow = (title, desc) => {
+        const createToggleRow = (title, desc, searchTags = '') => {
           const item = document.createElement('div');
-          item.className = 'slate-setting-item';
+          item.className = 'slate-setting-item settings-row';
+          item.dataset.settingsItem = '1';
+          if (searchTags) item.dataset.searchTags = searchTags;
 
           const copy = document.createElement('div');
           copy.className = 'slate-setting-copy';
@@ -2885,27 +2934,29 @@ document.addEventListener('DOMContentLoaded', async () => {
           return { item, input, titleEl, descEl };
         };
 
-        const launchToggle = createToggleRow(t('settings.launchAtStartup'), null);
+        const launchToggle = createToggleRow(t('settings.launchAtStartup'), null, 'autostart startup windows boot');
         const startMinToggle = createToggleRow(
           t('settings.startMinimized'),
           t('settings.startMinimizedDesc'),
+          'minimized tray startup',
         );
         const trayToggle = createToggleRow(
           t('settings.closeToTray'),
           t('settings.closeToTrayDesc'),
+          'tray minimize close',
         );
         const gameMinToggle = createToggleRow(
           t('settings.minimizeOnGameLaunch'),
           t('settings.minimizeOnGameLaunchDesc'),
+          'game fullscreen minimize',
         );
 
         const clipboardAutoPasteToggle = createToggleRow(
           t('settings.clipboardAutoPaste'),
           t('settings.clipboardAutoPasteDesc'),
+          'clipboard paste history',
         );
 
-        const monitorField = document.createElement('div');
-        monitorField.className = 'slate-monitor-field';
         const monitorLbl = document.createElement('div');
         monitorLbl.className = 'slate-setting-title';
         monitorLbl.textContent = t('settings.monitorLabel');
@@ -2915,20 +2966,42 @@ document.addEventListener('DOMContentLoaded', async () => {
         primaryOpt.value = '';
         primaryOpt.textContent = t('settings.monitorPrimary');
         monitorSelect.appendChild(primaryOpt);
-        monitorField.append(monitorLbl, monitorSelect);
+        const monitorRowObj = createSettingsRow({
+          title: t('settings.monitorLabel'),
+          controlEl: monitorSelect,
+          searchTags: 'monitor display screen primary',
+        });
+        const monitorField = monitorRowObj.rowEl;
+
+        const openAppearanceBtn = document.createElement('button');
+        openAppearanceBtn.type = 'button';
+        openAppearanceBtn.className = 'slate-btn slate-btn-sm';
+        openAppearanceBtn.textContent = t('settingsNav.grpAppearanceBtn');
+        openAppearanceBtn.addEventListener('click', () => {
+          closeModal(true);
+          themeBtn?.click();
+        });
+        const appearanceRowObj = createSettingsRow({
+          title: t('settingsNav.grpAppearanceRow'),
+          desc: t('settingsNav.grpAppearanceDesc'),
+          controlEl: openAppearanceBtn,
+          searchTags: 'theme wallpaper surface shell accent color appearance',
+        });
 
         const notifTitle = document.createElement('div');
         notifTitle.className = 'slate-section-label';
-        notifTitle.style.marginTop = '4px';
         notifTitle.textContent = t('settings.notificationsSection');
 
         const islandNotifToggle = createToggleRow(
           t('settings.islandNotifications'),
           t('settings.islandNotificationsDesc'),
+          'island notifications toast windows',
         );
 
         const dndStatusRow = document.createElement('div');
-        dndStatusRow.className = 'slate-notif-hint-row';
+        dndStatusRow.className = 'slate-notif-hint-row settings-row';
+        dndStatusRow.dataset.settingsItem = '1';
+        dndStatusRow.dataset.searchTags = 'dnd do not disturb windows focus assist';
         dndStatusRow.style.justifyContent = 'flex-start';
         dndStatusRow.style.gap = '8px';
         const dndStatusDot = document.createElement('span');
@@ -2960,7 +3033,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
         renderWindowsDndStatus();
 
-        const refreshWindowsDndStatus = async () => {
+        refreshWindowsDndStatus = async () => {
           if (!sec.isConnected) return;
           const active = await tauriInvoke('get_windows_dnd_active').catch(() => false);
           if (!sec.isConnected) return;
@@ -2969,7 +3042,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
 
         const telegramHintRow = document.createElement('div');
-        telegramHintRow.className = 'slate-notif-hint-row';
+        telegramHintRow.className = 'slate-notif-hint-row settings-row';
+        telegramHintRow.dataset.settingsItem = '1';
+        telegramHintRow.dataset.searchTags = 'telegram notifications windows settings';
         const telegramHintText = document.createElement('span');
         telegramHintText.className = 'slate-notif-hint-text';
         telegramHintText.textContent = t('settings.islandTelegramHint');
@@ -2983,7 +3058,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         telegramHintRow.append(telegramHintText, winNotifSettingsBtn);
 
         const sourcesBox = document.createElement('div');
-        sourcesBox.className = 'slate-notif-sources-box';
+        sourcesBox.className = 'slate-notif-sources-box settings-row is-stacked';
+        sourcesBox.dataset.settingsItem = '1';
+        sourcesBox.dataset.searchTags = 'blocked sources filter mute app';
         const sourcesLbl = document.createElement('div');
         sourcesLbl.className = 'slate-setting-title';
         sourcesLbl.textContent = t('settings.notificationSourcesLabel');
@@ -3016,14 +3093,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         testLongNotifBtn.className = 'slate-btn slate-btn-sm';
         testLongNotifBtn.textContent = t('settings.testIslandNotifLong');
         testNotifRow.append(testShortNotifBtn, testLongNotifBtn);
+        const testNotifRowObj = createSettingsRow({
+          title: t('settingsNav.grpIslandTestRow'),
+          controlEl: testNotifRow,
+          searchTags: 'test notification preview island toast',
+        });
 
         const greetingToggle = createToggleRow(
           t('settings.startupGreeting'),
           t('settings.startupGreetingDesc'),
+          'greeting startup welcome toast',
         );
 
+        const statusEl = document.createElement('div');
+        statusEl.className = 'slate-modal-status';
+
         const islandSoundsWrap = document.createElement('div');
-        const islandSoundsCtrl = mountIslandSoundsSettings(islandSoundsWrap, {
+        islandSoundsCtrl = mountIslandSoundsSettings(islandSoundsWrap, {
           onStatus: (msg, isErr) => {
             lastStatusKey = null;
             statusEl.textContent = msg || '';
@@ -3031,26 +3117,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           },
         });
 
-        const statusEl = document.createElement('div');
-        statusEl.className = 'slate-modal-status';
-
-        sec.append(
-          secTitle,
-          langField,
-          launchToggle.item,
-          startMinToggle.item,
-          trayToggle.item,
-          gameMinToggle.item,
-          clipboardAutoPasteToggle.item,
-          monitorField,
-          notifTitle,
-          islandNotifToggle.item,
-          dndStatusRow,
-          telegramHintRow,
-          sourcesBox,
-          testNotifRow,
-          islandSoundsWrap,
-        );
+        settingsShell.statusFooterEl.appendChild(statusEl);
+        settingsShell.panes.general.appendChild(sec);
+        sec.hidden = true;
 
         const updSec = document.createElement('div');
         updSec.className = 'slate-modal-section';
@@ -3154,6 +3223,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           { field: 'toggleIsland', labelKey: 'settings.hotkeyToggleIsland' },
           { field: 'quickCapture', labelKey: 'settings.hotkeyQuickCapture' },
           { field: 'toggleMicMute', labelKey: 'settings.hotkeyMicMute' },
+          { field: 'toggleAiPanel', labelKey: 'settings.hotkeyToggleAiPanel', clearable: true },
           { field: 'screenOcr', labelKey: 'settings.hotkeyScreenOcr' },
           { field: 'screenPin', labelKey: 'settings.hotkeyScreenPin', clearable: true },
           { field: 'colorPicker', labelKey: 'settings.hotkeyColorPicker', clearable: true },
@@ -3161,10 +3231,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         const hkRowRefs = {};
         hkActions.forEach(({ field, labelKey, clearable }) => {
           const row = document.createElement('div');
-          row.className = 'slate-hk-row';
+          row.className = 'slate-hk-row settings-row';
+          row.dataset.settingsItem = '1';
+          row.dataset.searchTags = `hotkey shortcut ${field}`;
+          const info = document.createElement('div');
+          info.className = 'slate-hk-info';
           const lbl = document.createElement('span');
           lbl.className = 'slate-hk-label';
           lbl.textContent = t(labelKey);
+          const conflictEl = document.createElement('span');
+          conflictEl.className = 'slate-hk-conflict-hint';
+          conflictEl.hidden = true;
+          info.append(lbl, conflictEl);
           const recBtn = document.createElement('button');
           recBtn.type = 'button';
           recBtn.className = 'slate-hk-recorder';
@@ -3177,12 +3255,20 @@ document.addEventListener('DOMContentLoaded', async () => {
             clearBtn.className = 'slate-hk-clear';
             clearBtn.appendChild(createChromeIconSvg('close', 11));
             controls.append(recBtn, clearBtn);
-            row.append(lbl, controls);
+            row.append(info, controls);
           } else {
-            row.append(lbl, recBtn);
+            row.append(info, recBtn);
           }
           hkList.appendChild(row);
-          hkRowRefs[field] = { lbl, recBtn, clearBtn, labelKey, clearable: Boolean(clearable) };
+          hkRowRefs[field] = {
+            row,
+            lbl,
+            conflictEl,
+            recBtn,
+            clearBtn,
+            labelKey,
+            clearable: Boolean(clearable),
+          };
         });
 
         const hkStatusEl = document.createElement('div');
@@ -3448,7 +3534,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
           group.items.forEach((item) => {
             const row = document.createElement('div');
-            row.className = 'slate-mod-row';
+            row.className = 'slate-mod-row settings-row';
+            row.dataset.settingsItem = '1';
+            row.dataset.searchTags = `module widget ${item.type}`;
             const left = document.createElement('div');
             left.className = 'slate-mod-left';
             const iconWrap = document.createElement('span');
@@ -3789,7 +3877,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         backupSec.append(backupTitle, backupDesc, backupClipLabel, backupBtnRow, backupPreviewCard, backupStatusEl);
 
-        const diagCtrl = mountDiagnosticsSection({
+        diagCtrl = mountDiagnosticsSection({
           invoke: tauriInvoke,
           getActiveShellLabel: () => {
             const raw = document.documentElement.getAttribute('data-surface') || 'slate-noir';
@@ -3809,11 +3897,124 @@ document.addEventListener('DOMContentLoaded', async () => {
           getLoadedLazyStats: getLazyModulesStats,
         });
 
-        body.append(sec, statusEl, modSec, hkSec, dataSyncSec, backupSec, updSec, diagCtrl.sectionEl, guideSec);
+        // --- Assemble all 6 logical panes (v2.6) ---
+        const grpInterface = createSettingsGroup({ labelKey: 'settingsNav.grpInterface' });
+        grpInterface.cardEl.append(langRowObj.rowEl, monitorRowObj.rowEl, appearanceRowObj.rowEl);
+
+        const grpBehavior = createSettingsGroup({ labelKey: 'settingsNav.grpBehavior' });
+        grpBehavior.cardEl.append(
+          launchToggle.item,
+          startMinToggle.item,
+          trayToggle.item,
+          gameMinToggle.item,
+          clipboardAutoPasteToggle.item,
+          greetingToggle.item,
+        );
+        settingsShell.panes.general.append(grpInterface.groupEl, grpBehavior.groupEl);
+
+        const modIntro = document.createElement('div');
+        modIntro.className = 'settings-pane-intro';
+        modIntro.append(modDesc, modEnableAllBtn);
+        settingsShell.panes.modules.append(modIntro);
+        Array.from(modGroupsWrap.children).forEach((gWrap, idx) => {
+          const gMeta = WIDGET_MODULE_GROUPS[idx];
+          const grp = createSettingsGroup({ labelKey: gMeta?.labelKey || '' });
+          const innerList = gWrap.querySelector('.slate-mod-list');
+          if (innerList) grp.cardEl.appendChild(innerList);
+          settingsShell.panes.modules.appendChild(grp.groupEl);
+        });
+
+        const grpHkList = createSettingsGroup({ labelKey: 'settingsNav.grpHotkeysList', actionEl: hkResetBtn });
+        grpHkList.cardEl.append(hkList, hkStatusEl);
+        const grpHkGuard = createSettingsGroup({ labelKey: 'settingsNav.grpHotkeysGuard' });
+        grpHkGuard.cardEl.append(gameGuardToggle.item);
+        settingsShell.panes.hotkeys.append(grpHkList.groupEl, grpHkGuard.groupEl);
+
+        const grpIslandNotifs = createSettingsGroup({ labelKey: 'settingsNav.grpIslandNotifs' });
+        grpIslandNotifs.cardEl.append(islandNotifToggle.item, dndStatusRow, telegramHintRow, testNotifRowObj.rowEl);
+        const grpIslandFilter = createSettingsGroup({ labelKey: 'settingsNav.grpIslandFilter' });
+        grpIslandFilter.cardEl.append(sourcesBox);
+        const grpIslandSounds = createSettingsGroup({ labelKey: 'settingsNav.grpIslandSounds' });
+        grpIslandSounds.groupEl.appendChild(islandSoundsWrap);
+        grpIslandSounds.cardEl.remove();
+        settingsShell.panes.island.append(
+          grpIslandNotifs.groupEl,
+          grpIslandFilter.groupEl,
+          grpIslandSounds.groupEl,
+        );
+
+        const grpDataStorage = createSettingsGroup({ labelKey: 'settingsNav.grpDataStorage' });
+        const dsRowMain = createSettingsRow({ stacked: true, searchTags: 'storage folder sync slate-data.json' });
+        dsRowMain.rowEl.append(dsHead, dsPathEl, dsBtnRow, dsConflictCard, dsHint);
+        const dsRowBackups = createSettingsRow({ stacked: true, searchTags: 'backups 7 days restore auto' });
+        dsRowBackups.rowEl.append(dsBackupsToggle, dsBackupsList, dsStatusEl);
+        grpDataStorage.cardEl.append(dsRowMain.rowEl, dsRowBackups.rowEl);
+
+        const grpDataBackup = createSettingsGroup({ labelKey: 'settingsNav.grpDataManualBackup' });
+        const backupRowMain = createSettingsRow({ stacked: true, searchTags: 'backup export import json clipboard' });
+        backupRowMain.rowEl.append(backupDesc, backupClipLabel, backupBtnRow, backupPreviewCard, backupStatusEl);
+        grpDataBackup.cardEl.append(backupRowMain.rowEl);
+
+        const grpDataDanger = createSettingsGroup({ labelKey: 'settingsNav.grpDataDanger', danger: true });
+        const dangerResetRow = createSettingsRow({
+          title: t('settingsNav.grpDataResetRow'),
+          desc: t('settingsNav.grpDataResetDesc'),
+          controlEl: dsResetBtn,
+          searchTags: 'reset default folder storage danger',
+        });
+        grpDataDanger.cardEl.append(dangerResetRow.rowEl);
+        grpDataDanger.groupEl.hidden = dsResetBtn.hidden;
+        settingsShell.panes.data.append(
+          grpDataStorage.groupEl,
+          grpDataBackup.groupEl,
+          grpDataDanger.groupEl,
+        );
+
+        const syncDangerVisibility = () => {
+          grpDataDanger.groupEl.hidden = dsResetBtn.hidden;
+        };
+        const dsResetObserver = new MutationObserver(syncDangerVisibility);
+        dsResetObserver.observe(dsResetBtn, { attributes: true, attributeFilter: ['hidden'] });
+        syncDangerVisibility();
+
+        refreshDataSyncTab = () => {
+          tauriInvoke('storage_load')
+            .then((res) => {
+              dsState = res;
+              renderDataSyncUI();
+              syncDangerVisibility();
+            })
+            .catch(() => {});
+          if (dsBackupsOpen) {
+            tauriInvoke('storage_list_backups')
+              .then((list) => {
+                dsBackups = Array.isArray(list) ? list : [];
+                renderDsBackups();
+              })
+              .catch(() => {});
+          }
+        };
+
+        const grpSysAbout = createSettingsGroup({ labelKey: 'settingsNav.grpSystemAbout' });
+        const updRowMain = createSettingsRow({ stacked: true, searchTags: 'update version release check' });
+        updRowMain.rowEl.append(updTopRow, updStatusEl, updCard);
+        const guideRowObj = createSettingsRow({
+          title: t('settings.guideSection'),
+          controlEl: guideRow,
+          searchTags: 'onboarding tour guide changelog whats new history',
+        });
+        grpSysAbout.cardEl.append(updRowMain.rowEl, guideRowObj.rowEl);
+
+        const grpSysDiag = createSettingsGroup({ labelKey: 'settingsNav.grpSystemDiagnostics' });
+        grpSysDiag.groupEl.appendChild(diagCtrl.sectionEl);
+        grpSysDiag.cardEl.remove();
+
+        settingsShell.panes.system.append(grpSysAbout.groupEl, grpSysDiag.groupEl);
 
         const renderUpdateSection = () => {
-          if (!updSec.isConnected) return false;
+          if (!updSec.isConnected && !grpSysAbout.groupEl.isConnected) return false;
           verBadge.textContent = currentAppVersion ? `Slate v${currentAppVersion}` : 'Slate';
+          settingsShell.updateVersionFooter();
           checkUpdBtn.disabled = updateState.checking || updateState.installing;
           checkUpdBtn.textContent = updateState.checking ? t('updates.checkingBtn') : t('updates.checkBtn');
 
@@ -3863,9 +4064,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         if (focusUpdates) {
-          requestAnimationFrame(() => updSec.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+          settingsShell.setActiveTab('system', { notify: false });
         } else if (focusModules) {
-          requestAnimationFrame(() => modSec.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+          settingsShell.setActiveTab('modules', { notify: false });
         }
 
         const [loadedCfg, monitors, initialSeenSources] = await Promise.all([
@@ -3898,7 +4099,11 @@ document.addEventListener('DOMContentLoaded', async () => {
             toggleMain: loadedCfg?.hotkeys?.toggleMain || 'Control+Alt+S',
             toggleIsland: loadedCfg?.hotkeys?.toggleIsland || 'Alt+M',
             quickCapture: loadedCfg?.hotkeys?.quickCapture || 'Alt+Space',
-            toggleMicMute: loadedCfg?.hotkeys?.toggleMicMute || 'Alt+G',
+            toggleMicMute: loadedCfg?.hotkeys?.toggleMicMute || 'Alt+Shift+M',
+            toggleAiPanel:
+              typeof loadedCfg?.hotkeys?.toggleAiPanel === 'string'
+                ? loadedCfg.hotkeys.toggleAiPanel
+                : 'Alt+Shift+A',
             screenOcr: loadedCfg?.hotkeys?.screenOcr || 'Alt+Shift+T',
             screenPin:
               typeof loadedCfg?.hotkeys?.screenPin === 'string'
@@ -4001,29 +4206,41 @@ document.addEventListener('DOMContentLoaded', async () => {
           return 'settings.hotkeyErrInvalid';
         };
 
+        const DEFAULT_HOTKEYS_CFG = {
+          toggleMain: 'Control+Alt+S',
+          toggleIsland: 'Alt+M',
+          quickCapture: 'Alt+Space',
+          toggleMicMute: 'Alt+Shift+M',
+          toggleAiPanel: 'Alt+Shift+A',
+          screenOcr: 'Alt+Shift+T',
+          screenPin: 'Alt+Shift+P',
+          colorPicker: 'Alt+Shift+C',
+        };
+        let hotkeyStatusMap = new Map();
+
         const renderHotkeysUI = () => {
-          const hk = currentCfg.hotkeys || {
-            toggleMain: 'Control+Alt+S',
-            toggleIsland: 'Alt+M',
-            quickCapture: 'Alt+Space',
-            toggleMicMute: 'Alt+G',
-            screenOcr: 'Alt+Shift+T',
-            screenPin: 'Alt+Shift+P',
-            colorPicker: 'Alt+Shift+C',
-          };
+          const hk = currentCfg.hotkeys || DEFAULT_HOTKEYS_CFG;
           hkActions.forEach(({ field, labelKey }) => {
             const ref = hkRowRefs[field];
             if (!ref) return;
             ref.lbl.textContent = t(labelKey);
             const active = recordingField === field;
             const rawVal = typeof hk[field] === 'string' ? hk[field].trim() : '';
+            const st = hotkeyStatusMap.get(field);
+            const hasConflict = st?.status === 'error';
+            ref.row.classList.toggle('is-conflict', hasConflict);
             ref.recBtn.classList.toggle('is-recording', active);
             ref.recBtn.classList.toggle('is-unset', !active && !rawVal);
+            ref.recBtn.classList.toggle('is-conflict', hasConflict);
             ref.recBtn.textContent = active
               ? t('settings.hotkeyPressCombo')
               : rawVal
                 ? formatHotkeyDisplay(rawVal)
                 : t('settings.hotkeyUnset');
+            if (ref.conflictEl) {
+              ref.conflictEl.hidden = !hasConflict;
+              ref.conflictEl.textContent = hasConflict ? t('settings.hotkeyExternalConflict') : '';
+            }
             if (ref.clearBtn) {
               ref.clearBtn.hidden = !rawVal;
               ref.clearBtn.title = t('settings.hotkeyClearTitle');
@@ -4032,8 +4249,47 @@ document.addEventListener('DOMContentLoaded', async () => {
           });
         };
 
+        const applyHotkeyStatuses = (list) => {
+          hotkeyStatusMap = new Map();
+          if (Array.isArray(list)) {
+            list.forEach((st) => {
+              if (st?.id) hotkeyStatusMap.set(st.id, st);
+            });
+          }
+          renderHotkeysUI();
+        };
+
+        const refreshHotkeyStatuses = async () => {
+          try {
+            const info = await tauriInvoke('diagnostics_get_info');
+            if (Array.isArray(info?.hotkeys)) applyHotkeyStatuses(info.hotkeys);
+          } catch {
+            // ignore outside Tauri
+          }
+        };
+
         const applyHotkeyCombo = async (targetField, combo, successKey = 'settings.hotkeySaved') => {
           const prevHk = { ...currentCfg.hotkeys };
+          const normCombo = String(combo || '').trim().toLowerCase();
+          if (normCombo) {
+            const hasDup = hkActions.some(({ field }) => {
+              if (field === targetField) return false;
+              const existing = String(prevHk[field] || '').trim().toLowerCase();
+              return Boolean(existing) && existing === normCombo;
+            });
+            if (hasDup) {
+              const wasSuspended = hkSuspended;
+              recordingField = null;
+              window.removeEventListener('keydown', onHotkeyKeyDown, true);
+              if (wasSuspended) {
+                hkSuspended = false;
+                tauriInvoke('set_hotkeys_suspended', { suspended: false }).catch(() => {});
+              }
+              setHkStatus('settings.hotkeyErrDuplicate', true);
+              renderHotkeysUI();
+              return;
+            }
+          }
           const nextHk = { ...prevHk, [targetField]: combo };
           recordingField = null;
           window.removeEventListener('keydown', onHotkeyKeyDown, true);
@@ -4044,11 +4300,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             hkSuspended = false;
             currentCfg.hotkeys = res?.hotkeys || nextHk;
             setHkStatus(successKey, false);
+            if (Array.isArray(res?.statuses)) applyHotkeyStatuses(res.statuses);
+            else refreshHotkeyStatuses();
           } catch (err) {
             currentCfg.hotkeys = prevHk;
             hkSuspended = false;
             tauriInvoke('set_hotkeys_suspended', { suspended: false }).catch(() => {});
             setHkStatus(mapHotkeyErrorKey(err), true);
+            refreshHotkeyStatuses();
           }
           renderHotkeysUI();
         };
@@ -4135,20 +4394,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           try {
             const res = await tauriInvoke('reset_hotkeys');
             hkSuspended = false;
-            currentCfg.hotkeys = res?.hotkeys || {
-              toggleMain: 'Control+Alt+S',
-              toggleIsland: 'Alt+M',
-              quickCapture: 'Alt+Space',
-              toggleMicMute: 'Alt+G',
-              screenOcr: 'Alt+Shift+T',
-              screenPin: 'Alt+Shift+P',
-              colorPicker: 'Alt+Shift+C',
-            };
+            currentCfg.hotkeys = res?.hotkeys || { ...DEFAULT_HOTKEYS_CFG };
             if (res?.errorCode) {
               setHkStatus(mapHotkeyErrorKey(res.errorCode), true);
             } else {
               setHkStatus('settings.hotkeyResetDone', false);
             }
+            if (Array.isArray(res?.statuses)) applyHotkeyStatuses(res.statuses);
+            else refreshHotkeyStatuses();
           } catch (err) {
             hkSuspended = false;
             setHkStatus(mapHotkeyErrorKey(err), true);
@@ -4156,7 +4409,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           renderHotkeysUI();
         });
 
-        modalRefs.setEscGuard?.(() => Boolean(recordingField));
+        modalRefs.setEscGuard?.((e) => Boolean(recordingField) || settingsShell.handleEscape(e));
         modalRefs.setOnClose?.(() => {
           if (recordingField || hkSuspended) {
             stopHotkeyRecording(true);
@@ -4296,9 +4549,18 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!sec.isConnected) return false;
           if (modalRefs.titleEl) modalRefs.titleEl.textContent = t('settings.title');
           if (modalRefs.closeBtn) modalRefs.closeBtn.title = t('common.close');
+          settingsShell.refreshTexts();
           secTitle.textContent = t('settings.systemSection');
           langLbl.textContent = t('settings.languageLabel');
+          if (langRowObj.titleEl) langRowObj.titleEl.textContent = t('settings.languageLabel');
           langSelect.value = getLang();
+          if (appearanceRowObj.titleEl) appearanceRowObj.titleEl.textContent = t('settingsNav.grpAppearanceRow');
+          if (appearanceRowObj.descEl) appearanceRowObj.descEl.textContent = t('settingsNav.grpAppearanceDesc');
+          openAppearanceBtn.textContent = t('settingsNav.grpAppearanceBtn');
+          if (testNotifRowObj.titleEl) testNotifRowObj.titleEl.textContent = t('settingsNav.grpIslandTestRow');
+          if (dangerResetRow.titleEl) dangerResetRow.titleEl.textContent = t('settingsNav.grpDataResetRow');
+          if (dangerResetRow.descEl) dangerResetRow.descEl.textContent = t('settingsNav.grpDataResetDesc');
+          if (guideRowObj.titleEl) guideRowObj.titleEl.textContent = t('settings.guideSection');
           launchToggle.titleEl.textContent = t('settings.launchAtStartup');
           startMinToggle.titleEl.textContent = t('settings.startMinimized');
           if (startMinToggle.descEl) startMinToggle.descEl.textContent = t('settings.startMinimizedDesc');
@@ -4311,6 +4573,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             clipboardAutoPasteToggle.descEl.textContent = t('settings.clipboardAutoPasteDesc');
           }
           monitorLbl.textContent = t('settings.monitorLabel');
+          if (monitorRowObj.titleEl) monitorRowObj.titleEl.textContent = t('settings.monitorLabel');
           renderMonitorOptions();
           notifTitle.textContent = t('settings.notificationsSection');
           islandNotifToggle.titleEl.textContent = t('settings.islandNotifications');
@@ -4526,6 +4789,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             .catch(() => {});
         }
         refreshWindowsDndStatus();
+        refreshHotkeyStatuses();
         const onWindowFocusDnd = () => {
           refreshWindowsDndStatus();
         };
@@ -4538,6 +4802,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             unlistenSources = null;
           }
           islandSoundsCtrl.cleanup();
+          dsResetObserver.disconnect();
+          if (activeSettingsShell === settingsShell) activeSettingsShell = null;
           if (typeof prevOnCloseModal === 'function') prevOnCloseModal();
           if (recordingField || hkSuspended) stopHotkeyRecording(true);
         });
@@ -4558,6 +4824,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     openSettingsModal({
       focusUpdates: Boolean(e.detail?.focusUpdates),
       focusModules: Boolean(e.detail?.focusModules),
+      initialTab: e.detail?.tab || null,
     });
   });
   updateReadyBtn?.addEventListener('click', () => {

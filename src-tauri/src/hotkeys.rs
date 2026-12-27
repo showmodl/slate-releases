@@ -56,6 +56,7 @@ struct RegisteredHotkeys {
     toggle_island: Option<Shortcut>,
     quick_capture: Option<Shortcut>,
     toggle_mic_mute: Option<Shortcut>,
+    toggle_ai_panel: Option<Shortcut>,
     screen_ocr: Option<Shortcut>,
     screen_pin: Option<Shortcut>,
     color_picker: Option<Shortcut>,
@@ -71,6 +72,7 @@ pub struct HotkeyApplyResult {
     pub hotkeys: HotkeySettings,
     pub failed: Vec<String>,
     pub error_code: Option<String>,
+    pub statuses: Vec<HotkeyStatus>,
 }
 
 fn is_borderless_covering_monitor(
@@ -190,6 +192,7 @@ fn normalize_and_validate_hotkeys(hotkeys: &HotkeySettings) -> Result<HotkeySett
         toggle_island: normalize_shortcut_str(&hotkeys.toggle_island)?,
         quick_capture: normalize_shortcut_str(&hotkeys.quick_capture)?,
         toggle_mic_mute: normalize_shortcut_str(&hotkeys.toggle_mic_mute)?,
+        toggle_ai_panel: normalize_optional_shortcut_str(&hotkeys.toggle_ai_panel)?,
         screen_ocr: normalize_shortcut_str(&hotkeys.screen_ocr)?,
         screen_pin: normalize_optional_shortcut_str(&hotkeys.screen_pin)?,
         color_picker: normalize_optional_shortcut_str(&hotkeys.color_picker)?,
@@ -200,6 +203,7 @@ fn normalize_and_validate_hotkeys(hotkeys: &HotkeySettings) -> Result<HotkeySett
         &normalized.toggle_island,
         &normalized.quick_capture,
         &normalized.toggle_mic_mute,
+        &normalized.toggle_ai_panel,
         &normalized.screen_ocr,
         &normalized.screen_pin,
         &normalized.color_picker,
@@ -223,13 +227,14 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
 
     let mut next = RegisteredHotkeys::default();
     let mut failed = Vec::new();
-    let mut statuses = Vec::with_capacity(7);
+    let mut statuses = Vec::with_capacity(8);
 
     for (action, raw, optional) in [
         ("toggleMain", hotkeys.toggle_main.as_str(), false),
         ("toggleIsland", hotkeys.toggle_island.as_str(), false),
         ("quickCapture", hotkeys.quick_capture.as_str(), false),
         ("toggleMicMute", hotkeys.toggle_mic_mute.as_str(), false),
+        ("toggleAiPanel", hotkeys.toggle_ai_panel.as_str(), true),
         ("screenOcr", hotkeys.screen_ocr.as_str(), false),
         ("screenPin", hotkeys.screen_pin.as_str(), true),
         ("colorPicker", hotkeys.color_picker.as_str(), true),
@@ -251,6 +256,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
                         "toggleIsland" => next.toggle_island = Some(sc),
                         "quickCapture" => next.quick_capture = Some(sc),
                         "toggleMicMute" => next.toggle_mic_mute = Some(sc),
+                        "toggleAiPanel" => next.toggle_ai_panel = Some(sc),
                         "screenOcr" => next.screen_ocr = Some(sc),
                         "screenPin" => next.screen_pin = Some(sc),
                         "colorPicker" => next.color_picker = Some(sc),
@@ -299,6 +305,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let island_sc = parse_shortcut(&hotkeys.toggle_island)?;
     let capture_sc = parse_shortcut(&hotkeys.quick_capture)?;
     let mic_sc = parse_shortcut(&hotkeys.toggle_mic_mute)?;
+    let ai_sc = parse_optional_shortcut(&hotkeys.toggle_ai_panel)?;
     let ocr_sc = parse_shortcut(&hotkeys.screen_ocr)?;
     let pin_sc = parse_optional_shortcut(&hotkeys.screen_pin)?;
     let picker_sc = parse_optional_shortcut(&hotkeys.color_picker)?;
@@ -307,12 +314,13 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let _ = gs.unregister_all();
 
     let mut next = RegisteredHotkeys::default();
-    let mut statuses = Vec::with_capacity(7);
+    let mut statuses = Vec::with_capacity(8);
     for (action, raw, sc_opt) in [
         ("toggleMain", hotkeys.toggle_main.as_str(), Some(main_sc)),
         ("toggleIsland", hotkeys.toggle_island.as_str(), Some(island_sc)),
         ("quickCapture", hotkeys.quick_capture.as_str(), Some(capture_sc)),
         ("toggleMicMute", hotkeys.toggle_mic_mute.as_str(), Some(mic_sc)),
+        ("toggleAiPanel", hotkeys.toggle_ai_panel.as_str(), ai_sc),
         ("screenOcr", hotkeys.screen_ocr.as_str(), Some(ocr_sc)),
         ("screenPin", hotkeys.screen_pin.as_str(), pin_sc),
         ("colorPicker", hotkeys.color_picker.as_str(), picker_sc),
@@ -335,6 +343,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
             "toggleIsland" => next.toggle_island = Some(sc),
             "quickCapture" => next.quick_capture = Some(sc),
             "toggleMicMute" => next.toggle_mic_mute = Some(sc),
+            "toggleAiPanel" => next.toggle_ai_panel = Some(sc),
             "screenOcr" => next.screen_ocr = Some(sc),
             "screenPin" => next.screen_pin = Some(sc),
             "colorPicker" => next.color_picker = Some(sc),
@@ -372,6 +381,7 @@ pub fn init_hotkeys(app: &tauri::AppHandle, settings: &AppSettings) -> HotkeyApp
         hotkeys: settings.hotkeys.clone(),
         failed,
         error_code,
+        statuses: get_hotkey_statuses(),
     }
 }
 
@@ -391,7 +401,7 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
     }
 
     if reg.toggle_mic_mute.as_ref() == Some(shortcut) {
-        // Ignore OS key-repeat presses within cooldown so holding Alt+G never flips mute back on.
+        // Ignore OS key-repeat presses within cooldown so holding the mic mute shortcut never flips mute back on.
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -420,6 +430,20 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
             return;
         }
         crate::settings::handle_main_toggle_shortcut(app);
+    } else if reg.toggle_ai_panel.as_ref() == Some(shortcut) {
+        if guard_games && is_fullscreen_game_active() {
+            return;
+        }
+        let was_hidden = app
+            .get_window("main")
+            .map(|w| !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false))
+            .unwrap_or(true);
+        crate::system_app::show_main_window(app);
+        let _ = app.emit_to(
+            "main",
+            "slate://toggle-ai-panel",
+            serde_json::json!({ "wasHidden": was_hidden }),
+        );
     } else if reg.quick_capture.as_ref() == Some(shortcut) {
         if guard_games && is_fullscreen_game_active() {
             return;
@@ -496,6 +520,7 @@ pub fn update_hotkeys(
         hotkeys: normalized,
         failed: Vec::new(),
         error_code: None,
+        statuses: get_hotkey_statuses(),
     })
 }
 
@@ -531,6 +556,7 @@ pub fn reset_hotkeys(
         hotkeys: defaults,
         failed,
         error_code,
+        statuses: get_hotkey_statuses(),
     })
 }
 
@@ -569,6 +595,32 @@ mod tests {
     }
 
     #[test]
+    fn default_hotkeys_pass_validation_with_zero_collisions() {
+        use super::normalize_and_validate_hotkeys;
+        use crate::settings::HotkeySettings;
+        use std::collections::HashSet;
+
+        let validated =
+            normalize_and_validate_hotkeys(&HotkeySettings::default()).expect("defaults valid");
+        let all = [
+            validated.toggle_main,
+            validated.toggle_island,
+            validated.quick_capture,
+            validated.toggle_mic_mute,
+            validated.toggle_ai_panel,
+            validated.screen_ocr,
+            validated.screen_pin,
+            validated.color_picker,
+        ];
+        let mut set = HashSet::new();
+        for s in all {
+            assert!(!s.is_empty());
+            assert!(set.insert(s), "duplicate default");
+        }
+        assert_eq!(set.len(), 8);
+    }
+
+    #[test]
     fn validates_duplicate_and_empty_optional_hotkeys() {
         use super::normalize_and_validate_hotkeys;
         use crate::settings::HotkeySettings;
@@ -580,15 +632,23 @@ mod tests {
         assert_eq!(validated.color_picker, "Control+Alt+C");
         assert_eq!(validated.screen_pin, "");
 
-        let mut both_cleared = HotkeySettings::default();
-        both_cleared.screen_pin = String::new();
-        both_cleared.color_picker = String::new();
-        assert!(normalize_and_validate_hotkeys(&both_cleared).is_ok());
+        let mut all_cleared = HotkeySettings::default();
+        all_cleared.screen_pin = String::new();
+        all_cleared.color_picker = String::new();
+        all_cleared.toggle_ai_panel = String::new();
+        assert!(normalize_and_validate_hotkeys(&all_cleared).is_ok());
 
         let mut dup = HotkeySettings::default();
         dup.color_picker = "alt+shift+t".to_string();
         assert_eq!(
             normalize_and_validate_hotkeys(&dup).unwrap_err(),
+            "duplicate"
+        );
+
+        let mut dup_ai = HotkeySettings::default();
+        dup_ai.toggle_ai_panel = "alt+shift+m".to_string();
+        assert_eq!(
+            normalize_and_validate_hotkeys(&dup_ai).unwrap_err(),
             "duplicate"
         );
     }

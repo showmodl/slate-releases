@@ -15,7 +15,8 @@ const DEFAULT_TOGGLE_HOTKEY: &str = "Ctrl+Alt+S";
 pub const DEFAULT_HOTKEY_TOGGLE_MAIN: &str = "Control+Alt+S";
 pub const DEFAULT_HOTKEY_TOGGLE_ISLAND: &str = "Alt+M";
 pub const DEFAULT_HOTKEY_QUICK_CAPTURE: &str = "Alt+Space";
-pub const DEFAULT_HOTKEY_TOGGLE_MIC_MUTE: &str = "Alt+G";
+pub const DEFAULT_HOTKEY_TOGGLE_MIC_MUTE: &str = "Alt+Shift+M";
+pub const DEFAULT_HOTKEY_TOGGLE_AI_PANEL: &str = "Alt+Shift+A";
 pub const DEFAULT_HOTKEY_SCREEN_OCR: &str = "Alt+Shift+T";
 pub const DEFAULT_HOTKEY_SCREEN_PIN: &str = "Alt+Shift+P";
 pub const DEFAULT_HOTKEY_COLOR_PICKER: &str = "Alt+Shift+C";
@@ -34,6 +35,10 @@ fn default_hotkey_toggle_island() -> String {
 
 fn default_hotkey_toggle_mic_mute() -> String {
     DEFAULT_HOTKEY_TOGGLE_MIC_MUTE.to_string()
+}
+
+fn default_hotkey_toggle_ai_panel() -> String {
+    DEFAULT_HOTKEY_TOGGLE_AI_PANEL.to_string()
 }
 
 fn default_hotkey_quick_capture() -> String {
@@ -63,6 +68,8 @@ pub struct HotkeySettings {
     pub quick_capture: String,
     #[serde(default = "default_hotkey_toggle_mic_mute", alias = "toggle_mic_mute")]
     pub toggle_mic_mute: String,
+    #[serde(default = "default_hotkey_toggle_ai_panel", alias = "toggle_ai_panel")]
+    pub toggle_ai_panel: String,
     #[serde(default = "default_hotkey_screen_ocr", alias = "screen_ocr")]
     pub screen_ocr: String,
     #[serde(default = "default_hotkey_screen_pin", alias = "screen_pin")]
@@ -78,6 +85,7 @@ impl Default for HotkeySettings {
             toggle_island: default_hotkey_toggle_island(),
             quick_capture: default_hotkey_quick_capture(),
             toggle_mic_mute: default_hotkey_toggle_mic_mute(),
+            toggle_ai_panel: default_hotkey_toggle_ai_panel(),
             screen_ocr: default_hotkey_screen_ocr(),
             screen_pin: default_hotkey_screen_pin(),
             color_picker: default_hotkey_color_picker(),
@@ -608,6 +616,9 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
         .unwrap_or_else(|_| default_hotkey_quick_capture());
     settings.hotkeys.toggle_mic_mute = normalize_shortcut_str(&settings.hotkeys.toggle_mic_mute)
         .unwrap_or_else(|_| default_hotkey_toggle_mic_mute());
+    settings.hotkeys.toggle_ai_panel =
+        normalize_optional_shortcut_str(&settings.hotkeys.toggle_ai_panel)
+            .unwrap_or_else(|_| default_hotkey_toggle_ai_panel());
     settings.hotkeys.screen_ocr = normalize_shortcut_str(&settings.hotkeys.screen_ocr)
         .unwrap_or_else(|_| default_hotkey_screen_ocr());
     settings.hotkeys.screen_pin = normalize_optional_shortcut_str(&settings.hotkeys.screen_pin)
@@ -620,6 +631,49 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
             if legacy != DEFAULT_HOTKEY_TOGGLE_MAIN {
                 settings.hotkeys.toggle_main = legacy;
             }
+        }
+    }
+
+    deduplicate_hotkeys(&mut settings.hotkeys);
+}
+
+fn deduplicate_hotkeys(hk: &mut HotkeySettings) {
+    let canonical = [
+        DEFAULT_HOTKEY_TOGGLE_MAIN,
+        DEFAULT_HOTKEY_TOGGLE_ISLAND,
+        DEFAULT_HOTKEY_QUICK_CAPTURE,
+        DEFAULT_HOTKEY_TOGGLE_MIC_MUTE,
+        DEFAULT_HOTKEY_SCREEN_OCR,
+        DEFAULT_HOTKEY_SCREEN_PIN,
+        DEFAULT_HOTKEY_COLOR_PICKER,
+        DEFAULT_HOTKEY_TOGGLE_AI_PANEL,
+    ];
+    let mut used: HashSet<String> = HashSet::new();
+    let slots = [
+        (&mut hk.toggle_main, DEFAULT_HOTKEY_TOGGLE_MAIN, false),
+        (&mut hk.toggle_island, DEFAULT_HOTKEY_TOGGLE_ISLAND, false),
+        (&mut hk.quick_capture, DEFAULT_HOTKEY_QUICK_CAPTURE, false),
+        (&mut hk.toggle_mic_mute, DEFAULT_HOTKEY_TOGGLE_MIC_MUTE, false),
+        (&mut hk.screen_ocr, DEFAULT_HOTKEY_SCREEN_OCR, false),
+        (&mut hk.screen_pin, DEFAULT_HOTKEY_SCREEN_PIN, true),
+        (&mut hk.color_picker, DEFAULT_HOTKEY_COLOR_PICKER, true),
+        (&mut hk.toggle_ai_panel, DEFAULT_HOTKEY_TOGGLE_AI_PANEL, true),
+    ];
+    for (slot, own_default, optional) in slots {
+        if slot.is_empty() {
+            continue;
+        }
+        if used.insert(slot.clone()) {
+            continue;
+        }
+        if optional {
+            *slot = String::new();
+        } else if !used.contains(own_default) {
+            *slot = own_default.to_string();
+            used.insert(slot.clone());
+        } else if let Some(cand) = canonical.iter().find(|c| !used.contains(**c)) {
+            *slot = (*cand).to_string();
+            used.insert(slot.clone());
         }
     }
 }
@@ -1611,7 +1665,8 @@ mod tests {
         assert_eq!(legacy.hotkeys.toggle_main, "Control+Alt+S");
         assert_eq!(legacy.hotkeys.toggle_island, "Alt+M");
         assert_eq!(legacy.hotkeys.quick_capture, "Alt+Space");
-        assert_eq!(legacy.hotkeys.toggle_mic_mute, "Alt+G");
+        assert_eq!(legacy.hotkeys.toggle_mic_mute, "Alt+Shift+M");
+        assert_eq!(legacy.hotkeys.toggle_ai_panel, "Alt+Shift+A");
         assert_eq!(legacy.hotkeys.screen_ocr, "Alt+Shift+T");
         assert_eq!(legacy.hotkeys.screen_pin, "Alt+Shift+P");
         assert_eq!(legacy.hotkeys.color_picker, "Alt+Shift+C");
@@ -1698,5 +1753,57 @@ mod tests {
         assert_eq!(roundtrip.hotkeys.screen_pin, "");
         assert_eq!(roundtrip.surface_shell, "material-you");
         assert_eq!(roundtrip.material_you_seed.as_deref(), Some("#3B82F6"));
+    }
+
+    #[test]
+    fn default_hotkeys_are_all_unique() {
+        let defs = super::HotkeySettings::default();
+        let fields = [
+            defs.toggle_main,
+            defs.toggle_island,
+            defs.quick_capture,
+            defs.toggle_mic_mute,
+            defs.toggle_ai_panel,
+            defs.screen_ocr,
+            defs.screen_pin,
+            defs.color_picker,
+        ];
+        let mut set = std::collections::HashSet::new();
+        for raw in fields {
+            let norm = super::normalize_shortcut_str(&raw).expect("valid default hotkey");
+            assert!(set.insert(norm), "duplicate default hotkey: {raw}");
+        }
+        assert_eq!(set.len(), 8);
+    }
+
+    #[test]
+    fn deduplicates_conflicting_hotkeys_and_preserves_surface_shell() {
+        let mut cfg: AppSettings = serde_json::from_str(
+            r##"{"surfaceShell":"material-you","materialYouSeed":"#3b82f6","hotkeys":{"toggleMain":"alt+m","toggleIsland":"Alt+M","screenPin":"Alt+Shift+A"}}"##,
+        )
+        .unwrap();
+        normalize_settings(&mut cfg);
+        assert_eq!(cfg.surface_shell, "material-you");
+        assert_eq!(cfg.material_you_seed.as_deref(), Some("#3B82F6"));
+        assert_eq!(cfg.hotkeys.toggle_main, "Alt+M");
+        assert_ne!(cfg.hotkeys.toggle_island, "Alt+M");
+        assert_eq!(cfg.hotkeys.screen_pin, "Alt+Shift+A");
+        assert_eq!(cfg.hotkeys.toggle_ai_panel, "");
+
+        let mut seen = std::collections::HashSet::new();
+        for val in [
+            &cfg.hotkeys.toggle_main,
+            &cfg.hotkeys.toggle_island,
+            &cfg.hotkeys.quick_capture,
+            &cfg.hotkeys.toggle_mic_mute,
+            &cfg.hotkeys.toggle_ai_panel,
+            &cfg.hotkeys.screen_ocr,
+            &cfg.hotkeys.screen_pin,
+            &cfg.hotkeys.color_picker,
+        ] {
+            if !val.is_empty() {
+                assert!(seen.insert(val.clone()), "collision remained: {val}");
+            }
+        }
     }
 }

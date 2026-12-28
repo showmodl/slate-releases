@@ -4325,3 +4325,94 @@
   background-color: rgba(78, 110, 93, 0.12);
 }
 
+/* Sticky Pinned Notes & Note Pin Button (4 shells) */
+:root[data-surface="material-you"] .pn-shell {
+  background: var(--my-surface, #1e2230);
+  border-color: var(--my-border, rgba(255, 255, 255, 0.12));
+  border-radius: 18px;
+}
+
+:root[data-surface="material-you"] .pn-header {
+  border-bottom-color: var(--my-outline-variant, rgba(255, 255, 255, 0.1));
+}
+
+:root[data-surface="material-you"] .pn-btn,
+:root[data-surface="material-you"] .pn-fmt-btn {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .pn-fmt-btn.is-active,
+:root[data-surface="material-you"] .note-tab-pin-toggle.is-active {
+  background: var(--my-primary-container, rgba(158, 197, 255, 0.24));
+  border-color: transparent;
+  color: var(--my-on-primary-container, #e6f0ff);
+}
+
+:root[data-surface="native-fluent"] .pn-shell {
+  background: #2b2b2d;
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+}
+
+:root[data-surface="native-fluent"] .pn-header {
+  background: #242426;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="soft-paper"] .pn-shell {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pn-header {
+  background: #d3ccbe;
+  border-bottom-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pn-title,
+:root[data-surface="soft-paper"] .pn-btn,
+:root[data-surface="soft-paper"] .pn-fmt-btn {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pn-title-input {
+  background: var(--paper-elev);
+  border-color: var(--paper-accent);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pn-btn:hover,
+:root[data-surface="soft-paper"] .pn-fmt-btn:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pn-btn.is-close:hover {
+  background: rgba(185, 28, 28, 0.85);
+  color: #ffffff;
+}
+
+:root[data-surface="soft-paper"] .pn-opacity-badge {
+  background: var(--paper-elev);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pn-stats {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .pn-fmt-btn.is-active,
+:root[data-surface="soft-paper"] .note-tab-pin-toggle.is-active {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .note-tab-pin-toggle {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+

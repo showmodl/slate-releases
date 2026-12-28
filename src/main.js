@@ -2480,7 +2480,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   windowCloseBtn?.addEventListener('click', () => {
-    tauriInvoke('close_main_window').catch(() => {});
+    tauriInvoke('close_main_window').catch((err) => {
+      console.error('Slate: close_main_window failed:', err);
+    });
   });
 
   windowLayoutsBtn?.addEventListener('click', () => {

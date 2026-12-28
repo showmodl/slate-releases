@@ -15,6 +15,7 @@ mod note_media;
 mod notifications;
 mod notify_sound;
 mod ocr;
+mod pinned_notes;
 mod power_timer;
 mod quick_capture;
 mod routines;
@@ -188,6 +189,7 @@ pub fn run() {
         .manage(notifications::NotificationHistoryState::default())
         .manage(ocr::OcrOverlayState::default())
         .manage(screen_tools::ScreenToolsState::default())
+        .manage(pinned_notes::PinnedNotesState::default())
         .manage(drop_studio::DropServerState::default())
         .setup(|app| {
             diagnostics::mark_process_started();
@@ -274,6 +276,8 @@ pub fn run() {
                     }
                 } else if window.label() == "dynamic_island" {
                     island::set_island_visible(window.app_handle(), false);
+                } else if window.label().starts_with("pinned-note-") {
+                    pinned_notes::handle_window_destroyed(window.app_handle(), window.label());
                 }
             }
             _ => {}
@@ -447,6 +451,11 @@ pub fn run() {
             screen_tools::close_pin_window,
             screen_tools::send_pin_to_module,
             screen_tools::complete_picker_copy,
+            pinned_notes::notes_pin_open,
+            pinned_notes::notes_pin_close,
+            pinned_notes::notes_pin_list,
+            pinned_notes::notes_pin_set_collapsed,
+            pinned_notes::notes_pin_open_in_main,
             surface::surface_get_state,
             surface::surface_set_shell,
             surface::surface_apply_runtime,
@@ -508,6 +517,7 @@ pub fn run() {
                     notifications::restore_windows_dnd_on_exit(app_handle);
                     clipboard::stop_clipboard_listener();
                     screen_tools::close_all_screen_tools(app_handle);
+                    pinned_notes::close_all_pinned_notes(app_handle);
                     drop_studio::shutdown_drop_server(app_handle);
                     system_app::cleanup_tray(app_handle);
                 }

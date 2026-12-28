@@ -530,6 +530,28 @@
   color: #ffffff;
 }
 
+.note-tab-pin-toggle {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.note-tab-pin-toggle:hover,
+.note-tab-pin-toggle.is-active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.22);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.5);
+  color: #ffffff;
+}
+
 /* Full-screen glass lightbox */
 .slate-rich-lightbox {
   position: fixed;

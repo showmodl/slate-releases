@@ -146,6 +146,8 @@ const VALID_PROVIDERS = new Set(AI_PROVIDERS.map((p) => p.value));
 const LEGACY_ROW_MAP = { 1: 3, 2: 5, 3: 7 };
 
 const spaces = new Map();
+const pinnedNoteIds = new Set();
+let pinnedNoteListenersBound = false;
 const panelCache = new Map();
 const createdPanels = new Set();
 const lastRefreshAt = new Map();
@@ -1386,7 +1388,14 @@ function renderNoteBody(bodyEl, widget, state) {
   toggleToolbarBtn.className = `note-tab-fmt-toggle${widget.data.toolbarHidden ? '' : ' is-active'}`;
   toggleToolbarBtn.title = t('editor.toggleToolbarTitle');
   toggleToolbarBtn.appendChild(makeFormatToggleSvg());
-  tabsRow.append(tabsScroll, renameTabBtn, addTabBtn, toggleToolbarBtn);
+
+  const pinTabBtn = document.createElement('button');
+  pinTabBtn.type = 'button';
+  pinTabBtn.className = 'note-tab-pin-toggle';
+  pinTabBtn.appendChild(
+    svgIcon(['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'], 13)
+  );
+  tabsRow.append(tabsScroll, renameTabBtn, addTabBtn, toggleToolbarBtn, pinTabBtn);
 
   const editorHost = document.createElement('div');
   editorHost.style.display = 'flex';
@@ -1409,13 +1418,46 @@ function renderNoteBody(bodyEl, widget, state) {
   bodyEl.appendChild(shell);
 
   let saveTimer = null;
+  let syncEmitTimer = null;
   let dirty = false;
+  let applyingRemoteSync = false;
 
   const getActiveTab = () => {
     const found = widget.data.tabs.find((tabItem) => tabItem.id === widget.data.activeTabId);
     if (found) return found;
     widget.data.activeTabId = widget.data.tabs[0].id;
     return widget.data.tabs[0];
+  };
+
+  const syncPinBtnState = () => {
+    const tab = getActiveTab();
+    const isPinned = pinnedNoteIds.has(makeNotePinId(widget.id, tab.id));
+    pinTabBtn.classList.toggle('is-active', isPinned);
+    pinTabBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
+    const title = isPinned ? t('note.unpinNoteTitle') : t('note.pinNoteTitle');
+    pinTabBtn.title = title;
+    pinTabBtn.setAttribute('aria-label', title);
+  };
+
+  const schedulePinnedSync = (tab) => {
+    const pinId = makeNotePinId(widget.id, tab.id);
+    if (!pinnedNoteIds.has(pinId)) return;
+    if (syncEmitTimer !== null) clearTimeout(syncEmitTimer);
+    syncEmitTimer = setTimeout(() => {
+      syncEmitTimer = null;
+      emitNoteSyncToPinned(pinId, tab, state.spaceId, widget.id, 'main');
+    }, 200);
+  };
+
+  const flushPinnedSyncNow = (tab) => {
+    if (syncEmitTimer !== null) {
+      clearTimeout(syncEmitTimer);
+      syncEmitTimer = null;
+    }
+    const pinId = makeNotePinId(widget.id, tab.id);
+    if (pinnedNoteIds.has(pinId)) {
+      emitNoteSyncToPinned(pinId, tab, state.spaceId, widget.id, 'main');
+    }
   };
 
   const updateStats = (stats) => {
@@ -1452,18 +1494,22 @@ function renderNoteBody(bodyEl, widget, state) {
     placeholder: t('editor.placeholder'),
     toolbarVisible: !widget.data.toolbarHidden,
     onChange: (html, stats) => {
+      if (applyingRemoteSync) return;
       const tab = getActiveTab();
       tab.content = html;
       tab.rich = true;
       updateStats(stats);
       scheduleSave();
+      schedulePinnedSync(tab);
     },
     onBlur: (html, stats) => {
+      if (applyingRemoteSync) return;
       const tab = getActiveTab();
       tab.content = html;
       tab.rich = true;
       updateStats(stats);
       flushSave();
+      flushPinnedSyncNow(tab);
     },
     onOpenExternalUrl: (url) => {
       queuePanelInvoke('open_local_path', { path: url });
@@ -1489,6 +1535,36 @@ function renderNoteBody(bodyEl, widget, state) {
     widget.data.toolbarHidden = !nextVisible;
     toggleToolbarBtn.classList.toggle('is-active', nextVisible);
     saveWidgets(state.spaceId, state.widgets);
+  });
+
+  pinTabBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+
+  pinTabBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const tab = getActiveTab();
+    tab.content = editor.getHtml();
+    tab.rich = true;
+    flushSave();
+    const pinId = makeNotePinId(widget.id, tab.id);
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') {
+      console.error('Slate: Tauri invoke unavailable for pinned note toggle');
+      return;
+    }
+    if (pinnedNoteIds.has(pinId)) {
+      invoke('notes_pin_close', { noteId: pinId }).catch((err) => {
+        console.error('Slate: notes_pin_close failed:', err);
+      });
+    } else {
+      invoke('notes_pin_open', {
+        noteId: pinId,
+        title: translateDefaultNoteTabTitle(tab.title),
+      }).catch((err) => {
+        console.error('Slate: notes_pin_open failed:', err);
+      });
+    }
   });
 
   copyBtn.addEventListener('click', async () => {
@@ -1535,6 +1611,7 @@ function renderNoteBody(bodyEl, widget, state) {
       if (save && next) {
         tab.title = next;
         saveWidgets(state.spaceId, state.widgets);
+        flushPinnedSyncNow(tab);
       }
       inp.remove();
       label.textContent = tab.title;
@@ -1583,6 +1660,7 @@ function renderNoteBody(bodyEl, widget, state) {
           el.classList.toggle('active', el.dataset.tabId === tab.id);
         });
         loadActiveTabIntoEditor();
+        syncPinBtnState();
       });
 
       btn.addEventListener('dblclick', (e) => {
@@ -1617,6 +1695,7 @@ function renderNoteBody(bodyEl, widget, state) {
           }
           flushSave();
           saveWidgets(state.spaceId, state.widgets);
+          closePinnedNotesForTabs(widget.id, [tab]);
           deleteOrphanedNoteMedia(mediaToCheck);
           renderTabs();
           loadActiveTabIntoEditor();
@@ -1626,6 +1705,7 @@ function renderNoteBody(bodyEl, widget, state) {
 
       tabsScroll.appendChild(btn);
     });
+    syncPinBtnState();
   };
 
   renameTabBtn.addEventListener('click', () => {
@@ -1681,6 +1761,7 @@ function renderNoteBody(bodyEl, widget, state) {
       loadActiveTabIntoEditor();
       const activeBtn = tabsScroll.querySelector('.note-tab.active');
       activeBtn?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      syncPinBtnState();
     }
     editor.focus();
   });
@@ -1712,14 +1793,42 @@ function renderNoteBody(bodyEl, widget, state) {
   });
 
   state.noteCleanupMap?.set(widget.id, () => {
+    if (syncEmitTimer !== null) {
+      clearTimeout(syncEmitTimer);
+      syncEmitTimer = null;
+    }
     flushSave();
     editor.destroy();
+  });
+
+  state.notePinUiSyncMap?.set(widget.id, syncPinBtnState);
+
+  state.noteRemoteApplyMap?.set(widget.id, ({ tabId, title, content }) => {
+    const tab = widget.data.tabs.find((x) => x.id === tabId);
+    if (!tab) return;
+    if (typeof title === 'string' && title.trim()) {
+      tab.title = title.trim();
+      const tabBtn = tabsScroll.querySelector(`.note-tab[data-tab-id="${CSS.escape(tabId)}"] .note-tab-title`);
+      if (tabBtn && !tabBtn.closest('.note-tab')?.dataset?.renaming) {
+        tabBtn.textContent = translateDefaultNoteTabTitle(tab.title);
+      }
+    }
+    if (widget.data.activeTabId === tabId && typeof content === 'string' && content !== editor.getHtml()) {
+      applyingRemoteSync = true;
+      try {
+        editor.setHtml(content);
+        updateStats(editor.getStats());
+      } finally {
+        applyingRemoteSync = false;
+      }
+    }
   });
 
   state.langSyncMap?.set(widget.id, () => {
     renameTabBtn.title = t('note.renameTabTitle');
     addTabBtn.title = t('note.newTabTitle');
     toggleToolbarBtn.title = t('editor.toggleToolbarTitle');
+    syncPinBtnState();
     copyBtn.textContent = t('common.copy');
     copyBtn.title = t('editor.copyTextTitle');
     editor.refreshLanguage();
@@ -3836,6 +3945,9 @@ export function closeSpaceWindow(spaceId, widgetId) {
       removedMediaIds.push(...removedWidget.data.items.flatMap((it) => extractMediaIdsFromHtml(it.noteHtml)));
     }
   }
+  if (removedWidget?.type === 'note') {
+    closePinnedNotesForTabs(widgetId, removedWidget.data?.tabs || []);
+  }
   state.noteCleanupMap?.get(widgetId)?.();
   state.widgets = state.widgets.filter((w) => w.id !== widgetId);
   if (removedMediaIds.length > 0) deleteOrphanedNoteMedia(removedMediaIds);
@@ -3847,6 +3959,8 @@ export function closeSpaceWindow(spaceId, widgetId) {
   state.noteAppendMap?.delete(widgetId);
   state.noteSelectTabMap?.delete(widgetId);
   state.noteCreateTabMap?.delete(widgetId);
+  state.notePinUiSyncMap?.delete(widgetId);
+  state.noteRemoteApplyMap?.delete(widgetId);
   state.noteFlushMap?.delete(widgetId);
   state.noteCleanupMap?.delete(widgetId);
   state.occludedMap?.delete(widgetId);
@@ -4683,6 +4797,8 @@ export function initWorkspaceGrid(spaceId) {
     noteAppendMap: new Map(),
     noteSelectTabMap: new Map(),
     noteCreateTabMap: new Map(),
+    notePinUiSyncMap: new Map(),
+    noteRemoteApplyMap: new Map(),
     noteFlushMap: new Map(),
     noteCleanupMap: new Map(),
     occludedMap: new Map(),
@@ -4727,6 +4843,7 @@ function bindClipperEvents() {
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen !== 'function') return;
   clipperEventsBound = true;
+  bindPinnedNoteEvents();
 
   listen('slate:clipper-selected', (event) => {
     const payload = event?.payload;
@@ -5158,6 +5275,152 @@ window.addEventListener('beforeunload', () => {
   }
 });
 
+function makeNotePinId(widgetId, tabId) {
+  return `${widgetId}::${tabId}`;
+}
+
+function parseNotePinId(noteId) {
+  const raw = String(noteId || '');
+  const sep = raw.indexOf('::');
+  if (sep < 0) return { widgetId: raw, tabId: '' };
+  return { widgetId: raw.slice(0, sep), tabId: raw.slice(sep + 2) };
+}
+
+function refreshPinnedNoteButtons() {
+  for (const spState of spaces.values()) {
+    for (const syncFn of spState.notePinUiSyncMap?.values() || []) {
+      syncFn();
+    }
+  }
+}
+
+function emitNoteSyncToPinned(noteId, tab, spaceId, widgetId, origin = 'main') {
+  const emit = window.__TAURI__?.event?.emit;
+  if (typeof emit !== 'function' || !pinnedNoteIds.has(noteId)) return;
+  emit('slate:pinned-note-sync', {
+    noteId,
+    spaceId,
+    widgetId,
+    tabId: tab.id,
+    title: tab.title,
+    content: tab.content,
+    origin,
+  }).catch(() => {});
+}
+
+function closePinnedNotesForTabs(widgetId, tabs) {
+  if (!Array.isArray(tabs) || tabs.length === 0) return;
+  const emit = window.__TAURI__?.event?.emit;
+  for (const tab of tabs) {
+    if (!tab?.id) continue;
+    const pinId = makeNotePinId(widgetId, tab.id);
+    if (!pinnedNoteIds.has(pinId)) continue;
+    if (typeof emit === 'function') {
+      emit('slate:pinned-note-deleted', { noteId: pinId }).catch(() => {});
+    }
+    window.__TAURI__?.core?.invoke?.('notes_pin_close', { noteId: pinId })?.catch?.((err) => {
+      console.error('Slate: notes_pin_close failed:', err);
+    });
+  }
+}
+
+function findNoteTabByPinId(noteId) {
+  const { widgetId, tabId } = parseNotePinId(noteId);
+  if (!widgetId) return null;
+  for (const spState of spaces.values()) {
+    const widget = spState.widgets.find((w) => w.id === widgetId && w.type === 'note');
+    if (!widget || !Array.isArray(widget.data?.tabs)) continue;
+    const tab = tabId ? widget.data.tabs.find((x) => x.id === tabId) : widget.data.tabs[0];
+    if (tab) return { state: spState, widget, tab };
+  }
+  return null;
+}
+
+function bindPinnedNoteEvents() {
+  if (pinnedNoteListenersBound) return;
+  const listen = window.__TAURI__?.event?.listen;
+  const emit = window.__TAURI__?.event?.emit;
+  if (typeof listen !== 'function') return;
+  pinnedNoteListenersBound = true;
+
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function') {
+    invoke('notes_pin_list')
+      .then((list) => {
+        pinnedNoteIds.clear();
+        if (Array.isArray(list)) {
+          for (const id of list) {
+            if (typeof id === 'string' && id) pinnedNoteIds.add(id);
+          }
+        }
+        refreshPinnedNoteButtons();
+      })
+      .catch(() => {});
+  }
+
+  listen('slate:pinned-notes-changed', (ev) => {
+    pinnedNoteIds.clear();
+    const list = ev?.payload?.noteIds;
+    if (Array.isArray(list)) {
+      for (const id of list) {
+        if (typeof id === 'string' && id) pinnedNoteIds.add(id);
+      }
+    }
+    refreshPinnedNoteButtons();
+  });
+
+  listen('slate:pinned-note-request', (ev) => {
+    const noteId = ev?.payload?.noteId;
+    if (!noteId || typeof emit !== 'function') return;
+    const found = findNoteTabByPinId(noteId);
+    if (!found) {
+      emit('slate:pinned-note-deleted', { noteId }).catch(() => {});
+      return;
+    }
+    ensureNoteTabMigrated(found.tab);
+    emit('slate:pinned-note-sync', {
+      noteId,
+      spaceId: found.state.spaceId,
+      widgetId: found.widget.id,
+      tabId: found.tab.id,
+      title: found.tab.title,
+      content: found.tab.content,
+      origin: 'main',
+    }).catch(() => {});
+  });
+
+  listen('slate:pinned-note-update', (ev) => {
+    const payload = ev?.payload;
+    if (!payload?.noteId) return;
+    const found = findNoteTabByPinId(payload.noteId);
+    if (!found) {
+      if (typeof emit === 'function') {
+        emit('slate:pinned-note-deleted', { noteId: payload.noteId }).catch(() => {});
+      }
+      return;
+    }
+    const { state: spState, widget, tab } = found;
+    let changed = false;
+    if (typeof payload.title === 'string' && payload.title.trim() && payload.title.trim() !== tab.title) {
+      tab.title = payload.title.trim();
+      changed = true;
+    }
+    if (typeof payload.content === 'string' && payload.content !== tab.content) {
+      tab.content = payload.content;
+      tab.rich = true;
+      changed = true;
+    }
+    if (changed) {
+      spState.noteRemoteApplyMap?.get(widget.id)?.({
+        tabId: tab.id,
+        title: tab.title,
+        content: tab.content,
+      });
+      saveWidgets(spState.spaceId, spState.widgets);
+    }
+  });
+}
+
 export function findSpaceWithWidget(type) {
   if (!type) return null;
   for (const [spaceId, spState] of spaces.entries()) {
@@ -5237,6 +5500,8 @@ export function moveWidgetToSpace(fromSpaceId, toSpaceId, widgetId) {
   fromState.noteAppendMap?.delete(widgetId);
   fromState.noteSelectTabMap?.delete(widgetId);
   fromState.noteCreateTabMap?.delete(widgetId);
+  fromState.notePinUiSyncMap?.delete(widgetId);
+  fromState.noteRemoteApplyMap?.delete(widgetId);
   fromState.noteFlushMap?.delete(widgetId);
   fromState.noteCleanupMap?.delete(widgetId);
   fromState.occludedMap?.delete(widgetId);

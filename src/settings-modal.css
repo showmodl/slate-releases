@@ -639,8 +639,13 @@
     flex-direction: row;
     overflow-x: auto;
     overflow-y: hidden;
+    scrollbar-width: none;
     padding: 0 10px 10px;
     gap: 4px;
+  }
+
+  .settings-nav::-webkit-scrollbar {
+    display: none;
   }
 
   .settings-nav-btn {

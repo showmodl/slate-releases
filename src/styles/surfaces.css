@@ -3602,6 +3602,50 @@
   background: rgba(140, 43, 50, 0.08);
   border-color: rgba(140, 43, 50, 0.24);
 }
+:root[data-surface="slate-noir"] :is(.slate-bug-privacy-box, .slate-bug-preview-box, .slate-bug-textarea) {
+  background: #121218;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+:root[data-surface="material-you"] :is(.slate-bug-privacy-box, .slate-bug-preview-box, .slate-bug-textarea) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 12px;
+}
+:root[data-surface="native-fluent"] :is(.slate-bug-privacy-box, .slate-bug-preview-box, .slate-bug-textarea) {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+:root[data-surface="soft-paper"] :is(.slate-bug-privacy-box, .slate-bug-preview-box, .slate-bug-textarea) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+:root[data-surface="soft-paper"] .slate-bug-cat-btn {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+:root[data-surface="soft-paper"] .slate-bug-cat-btn.is-active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.14);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.55);
+}
+:root[data-surface="soft-paper"] :is(.slate-bug-label, .slate-bug-privacy-note, .slate-bug-remain, .slate-bug-counter, .slate-bug-hint:not(.is-warn)) {
+  color: var(--paper-muted);
+}
+:root[data-surface="soft-paper"] .slate-bug-hint.is-warn {
+  color: #8a5a19;
+}
+:root[data-surface="soft-paper"] .slate-bug-banner.is-err {
+  color: #8c2b32;
+  background: rgba(140, 43, 50, 0.08);
+  border-color: rgba(140, 43, 50, 0.24);
+}
+:root[data-surface="soft-paper"] .slate-bug-banner.is-warn {
+  color: #8a5a19;
+  background: rgba(138, 90, 25, 0.09);
+  border-color: rgba(138, 90, 25, 0.28);
+}
 
 /* --- 17. Unified Today Summary Window (all 4 shells) --------------------- */
 :root[data-surface="slate-noir"] .tdy-slot:not(.is-now) {

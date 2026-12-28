@@ -1,5 +1,6 @@
 mod audio_diagnostics;
 mod backup;
+mod bug_report;
 mod clipboard;
 mod diagnostics;
 mod drop_studio;
@@ -517,7 +518,10 @@ pub fn run() {
             diagnostics::diagnostics_save_full_log,
             diagnostics::diagnostics_log_frontend_error,
             diagnostics::diagnostics_clear_events,
-            diagnostics::mark_bug_moment
+            diagnostics::mark_bug_moment,
+            bug_report::get_bug_report_status,
+            bug_report::get_bug_report_preview,
+            bug_report::submit_bug_report
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

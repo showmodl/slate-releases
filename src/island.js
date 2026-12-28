@@ -777,6 +777,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const isOcrToast = kind === 'ocr_ok' || kind === 'ocr_empty' || kind === 'ocr_note_saved';
     const isKeepAwakeToast = kind === 'keep_awake_done';
     const isDiagMarkerToast = kind === 'diag_marker';
+    const isBugReportSentToast = kind === 'bug_report_sent';
     const isPomodoroToast =
       kind === 'pomodoro_focus' ||
       kind === 'pomodoro_short' ||
@@ -821,6 +822,10 @@ document.addEventListener('DOMContentLoaded', () => {
       badge = t('diagnostics.toastBadge');
       title = t('diagnostics.toastMarkedTitle');
       subtitle = t('diagnostics.toastMarkedSub');
+    } else if (isBugReportSentToast) {
+      badge = t('bugReport.toastBadge');
+      title = t('bugReport.toastSentTitle');
+      subtitle = t('bugReport.toastSentSub');
     } else if (isPomodoroToast) {
       capsule.classList.add('island-toast-pomodoro');
       badge = 'POMODORO';
@@ -903,7 +908,7 @@ document.addEventListener('DOMContentLoaded', () => {
         toastIconEl.replaceChildren(makeMicToastSvg(kind === 'mic_muted'));
       } else if (isOcrToast) {
         toastIconEl.textContent = kind === 'ocr_ok' || kind === 'ocr_note_saved' ? '✓' : '○';
-      } else if (isDiagMarkerToast) {
+      } else if (isDiagMarkerToast || isBugReportSentToast) {
         toastIconEl.textContent = '✓';
       } else if (isPomodoroToast) {
         toastIconEl.replaceChildren(makePomodoroToastSvg(kind === 'pomodoro_focus'));

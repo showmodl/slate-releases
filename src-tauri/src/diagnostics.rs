@@ -395,7 +395,7 @@ pub fn install_panic_hook() {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct FrontendDiagnosticsMeta {
     pub webview2_version: Option<String>,
     pub startup_ms: Option<u64>,

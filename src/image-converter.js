@@ -1,5 +1,6 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
+import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
 import {
   registerModuleHandler,
@@ -335,6 +336,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
 
   const thumbStrip = el('div', 'ic-thumb-strip');
   thumbStrip.hidden = true;
+  attachHorizontalScroll(thumbStrip);
 
   stageCol.append(previewWrap, metaBar, thumbStrip);
 

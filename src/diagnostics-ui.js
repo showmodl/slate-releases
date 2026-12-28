@@ -69,6 +69,7 @@ export function mountDiagnosticsSection({
   getActiveShellLabel,
   getModulesCounts,
   getLoadedLazyStats,
+  onOpenBugReport,
 }) {
   const sectionEl = el('div', 'slate-modal-section slate-diag-sec settings-card');
   const titleEl = el('div', 'slate-section-label');
@@ -120,6 +121,8 @@ export function mountDiagnosticsSection({
 
   const markBugBtn = el('button', 'slate-btn slate-btn-sm slate-btn-primary');
   markBugBtn.type = 'button';
+  const reportBugBtn = el('button', 'slate-btn slate-btn-sm');
+  reportBugBtn.type = 'button';
   const copyBtn = el('button', 'slate-btn slate-btn-sm');
   copyBtn.type = 'button';
   const saveFullBtn = el('button', 'slate-btn slate-btn-sm');
@@ -129,7 +132,7 @@ export function mountDiagnosticsSection({
   const clearBtn = el('button', 'slate-btn slate-btn-sm');
   clearBtn.type = 'button';
 
-  actionsRow.append(markBugBtn, copyBtn, saveFullBtn, refreshBtn, clearBtn);
+  actionsRow.append(markBugBtn, reportBugBtn, copyBtn, saveFullBtn, refreshBtn, clearBtn);
   actionsRowWrap.appendChild(actionsRow);
 
   sectionEl.append(titleEl, gridRow, audioRowWrap, hkRowWrap, epicRowWrap, logRowWrap, actionsRowWrap);
@@ -380,6 +383,11 @@ export function mountDiagnosticsSection({
       markBugBtn.append(createChromeIconSvg('shield', 12), document.createTextNode(` ${t('diagnostics.markBugBtn')}`));
     }
 
+    reportBugBtn.replaceChildren(
+      createChromeIconSvg('bell', 12),
+      document.createTextNode(` ${t('diagnostics.reportBugBtn')}`),
+    );
+
     copyBtn.replaceChildren();
     if (copyDone) {
       copyBtn.append(createChromeIconSvg('check', 12), document.createTextNode(` ${t('common.copied')}`));
@@ -441,6 +449,10 @@ export function mountDiagnosticsSection({
     }
   });
 
+  reportBugBtn.addEventListener('click', () => {
+    if (typeof onOpenBugReport === 'function') onOpenBugReport();
+  });
+
   refreshBtn.addEventListener('click', () => {
     refreshData();
   });
@@ -498,5 +510,5 @@ export function mountDiagnosticsSection({
   refreshTexts();
   refreshData();
 
-  return { sectionEl, refreshTexts, refreshData };
+  return { sectionEl, refreshTexts, refreshData, getFrontendMeta };
 }

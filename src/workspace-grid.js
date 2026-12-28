@@ -1,4 +1,5 @@
 import { t, onLanguageChange, getAllTranslations, localizeAudioDeviceName } from './i18n.js';
+import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
 import { loadWindowLayouts, applyWindowLayoutById } from './window-layouts.js';
 import {
   createRichEditor,
@@ -1374,6 +1375,26 @@ function renderNoteBody(bodyEl, widget, state) {
   tabsRow.className = 'note-tabs-row';
   const tabsScroll = document.createElement('div');
   tabsScroll.className = 'note-tabs-scroll';
+  const syncTabsFade = () => {
+    const overflow = tabsScroll.scrollWidth > tabsScroll.clientWidth + 1;
+    tabsScroll.classList.toggle('has-fade-left', overflow && tabsScroll.scrollLeft > 2);
+    tabsScroll.classList.toggle(
+      'has-fade-right',
+      overflow && tabsScroll.scrollLeft + tabsScroll.clientWidth < tabsScroll.scrollWidth - 2,
+    );
+  };
+  const scrollActiveTabIntoView = (behavior = 'auto') => {
+    requestAnimationFrame(() => {
+      const activeBtn = tabsScroll.querySelector('.note-tab.active');
+      activeBtn?.scrollIntoView?.({ behavior, block: 'nearest', inline: 'nearest' });
+      syncTabsFade();
+    });
+  };
+  tabsScroll.addEventListener('scroll', syncTabsFade, { passive: true });
+  const detachTabsHScroll = attachHorizontalScroll(tabsScroll);
+  const tabsResizeObserver =
+    typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncTabsFade) : null;
+  tabsResizeObserver?.observe(tabsScroll);
   const renameTabBtn = document.createElement('button');
   renameTabBtn.type = 'button';
   renameTabBtn.className = 'note-tab-rename';
@@ -1635,7 +1656,7 @@ function renderNoteBody(bodyEl, widget, state) {
     inp.addEventListener('blur', () => commit(true));
   };
 
-  const renderTabs = () => {
+  const renderTabs = ({ scrollBehavior = 'auto' } = {}) => {
     tabsScroll.replaceChildren();
     const active = getActiveTab();
 
@@ -1647,8 +1668,9 @@ function renderNoteBody(bodyEl, widget, state) {
 
       const label = document.createElement('span');
       label.className = 'note-tab-title';
-      label.textContent = translateDefaultNoteTabTitle(tab.title);
-      label.title = t('note.tabRenameHint');
+      const displayTitle = translateDefaultNoteTabTitle(tab.title);
+      label.textContent = displayTitle;
+      label.title = `${displayTitle}\n${t('note.tabRenameHint')}`;
 
       btn.addEventListener('click', (e) => {
         if (e.target.closest('.note-tab-close, input')) return;
@@ -1660,6 +1682,7 @@ function renderNoteBody(bodyEl, widget, state) {
         tabsScroll.querySelectorAll('.note-tab').forEach((el) => {
           el.classList.toggle('active', el.dataset.tabId === tab.id);
         });
+        scrollActiveTabIntoView('smooth');
         loadActiveTabIntoEditor();
         syncPinBtnState();
       });
@@ -1707,6 +1730,7 @@ function renderNoteBody(bodyEl, widget, state) {
       tabsScroll.appendChild(btn);
     });
     syncPinBtnState();
+    scrollActiveTabIntoView(scrollBehavior);
   };
 
   renameTabBtn.addEventListener('click', () => {
@@ -1726,7 +1750,7 @@ function renderNoteBody(bodyEl, widget, state) {
     widget.data.tabs.push(newTab);
     widget.data.activeTabId = newTab.id;
     saveWidgets(state.spaceId, state.widgets);
-    renderTabs();
+    renderTabs({ scrollBehavior: 'smooth' });
     loadActiveTabIntoEditor();
     editor.focus();
   });
@@ -1758,10 +1782,8 @@ function renderNoteBody(bodyEl, widget, state) {
     if (target) {
       widget.data.activeTabId = target.id;
       saveWidgets(state.spaceId, state.widgets);
-      renderTabs();
+      renderTabs({ scrollBehavior: 'smooth' });
       loadActiveTabIntoEditor();
-      const activeBtn = tabsScroll.querySelector('.note-tab.active');
-      activeBtn?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       syncPinBtnState();
     }
     editor.focus();
@@ -1782,7 +1804,7 @@ function renderNoteBody(bodyEl, widget, state) {
     widget.data.activeTabId = newTab.id;
     saveWidgets(state.spaceId, state.widgets);
     flushStorageSync().catch?.(() => {});
-    renderTabs();
+    renderTabs({ scrollBehavior: 'smooth' });
     loadActiveTabIntoEditor();
     if (focusEditor) editor.focus();
     return newTab.id;
@@ -1794,6 +1816,8 @@ function renderNoteBody(bodyEl, widget, state) {
   });
 
   state.noteCleanupMap?.set(widget.id, () => {
+    detachTabsHScroll();
+    tabsResizeObserver?.disconnect();
     if (syncEmitTimer !== null) {
       clearTimeout(syncEmitTimer);
       syncEmitTimer = null;
@@ -2324,16 +2348,7 @@ function renderWebClipBody(bodyEl, widget, state) {
 
   const tabsStrip = document.createElement('div');
   tabsStrip.className = 'web-tabs-strip';
-  tabsStrip.addEventListener(
-    'wheel',
-    (e) => {
-      if (Math.abs(e.deltaY) > 0 && tabsStrip.scrollWidth > tabsStrip.clientWidth) {
-        e.preventDefault();
-        tabsStrip.scrollLeft += e.deltaY;
-      }
-    },
-    { passive: false }
-  );
+  attachHorizontalScroll(tabsStrip);
 
   const actionsEl = document.createElement('div');
   actionsEl.className = 'web-toolbar-actions';
@@ -4777,6 +4792,7 @@ export function initWorkspaceGrid(spaceId) {
   const minimizedDock = document.createElement('div');
   minimizedDock.className = 'minimized-dock';
   minimizedDock.hidden = true;
+  attachHorizontalScroll(minimizedDock);
 
   container.append(grid, minimizedDock);
 

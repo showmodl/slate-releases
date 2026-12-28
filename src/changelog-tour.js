@@ -4,6 +4,14 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.7.1',
+    slides: [
+      { id: 'v271-diag2', keyPrefix: 'changelog.v271_s1' },
+      { id: 'v271-bugreport', keyPrefix: 'changelog.v271_s2' },
+      { id: 'v271-micsound', keyPrefix: 'changelog.v271_s3' },
+    ],
+  },
+  {
     version: '2.7.0',
     slides: [
       { id: 'v270-search', keyPrefix: 'changelog.v270_s1' },
@@ -190,7 +198,34 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v270-search') {
+  if (cardId === 'v271-diag2') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Flight Recorder'),
+      el('span', 'tour-mini-chip', 'Audio Telemetry'),
+      el('span', 'tour-mini-chip', 'Bug Marker'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v271-bugreport') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Report Modal'),
+      el('span', 'tour-mini-chip', 'Masked Logs'),
+      el('span', 'tour-mini-chip', 'Proof-of-Work'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v271-micsound') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('bell'),
+      el('span', 'tour-mini-chip', 'Mic Mute'),
+      el('span', 'tour-mini-chip', 'Per-Category'),
+      el('span', 'tour-mini-chip', 'Silent Option'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-search') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       makeMiniIcon('sparkles'),

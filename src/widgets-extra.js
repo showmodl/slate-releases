@@ -1,6 +1,7 @@
 import { getLang, t, onLanguageChange, getAllTranslations } from './i18n.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 import { sendFilesToModule } from './module-bridge.js';
+import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
 
 const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
 
@@ -724,6 +725,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
 
   const tabsBarEl = document.createElement('div');
   tabsBarEl.className = 'shelf-tabs-bar';
+  attachHorizontalScroll(tabsBarEl);
 
   const dropzoneEl = document.createElement('div');
   dropzoneEl.className = 'shelf-dropzone';

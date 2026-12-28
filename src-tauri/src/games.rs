@@ -677,8 +677,11 @@ pub struct EpicScanDiagnostics {
     pub existing_manifest_dirs: Vec<String>,
     pub checked_dat_paths: Vec<String>,
     pub existing_dat_paths: Vec<String>,
+    pub checked_eglv2_paths: Vec<String>,
+    pub existing_eglv2_paths: Vec<String>,
     pub item_files_found: usize,
     pub dat_entries_found: usize,
+    pub eglv2_entries_found: usize,
     pub games_found: usize,
     pub skipped_reasons: Vec<String>,
 }
@@ -1010,19 +1013,22 @@ fn parse_epic_manifest_value(
     ))
 }
 
-fn read_egstore_mancpn_meta(install_loc: &Path) -> Option<(String, String)> {
+fn read_egstore_meta(install_loc: &Path) -> Option<(String, String, String)> {
     let egstore = install_loc.join(".egstore");
     let entries = fs::read_dir(egstore).ok()?;
+    let mut best_display = String::new();
+    let mut best_item_id = String::new();
+    let mut best_launch_exe = String::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() {
             continue;
         }
-        let is_mancpn = path
+        let is_meta = path
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("mancpn"));
-        if !is_mancpn {
+            .is_some_and(|e| e.eq_ignore_ascii_case("mancpn") || e.eq_ignore_ascii_case("item"));
+        if !is_meta {
             continue;
         }
         let Ok(raw_bytes) = fs::read(&path) else {
@@ -1033,13 +1039,303 @@ fn read_egstore_mancpn_meta(install_loc: &Path) -> Option<(String, String)> {
         let Ok(val) = serde_json::from_str::<Value>(clean) else {
             continue;
         };
-        let display_name = json_str(&val, "DisplayName").to_string();
-        let catalog_item_id = json_str(&val, "CatalogItemId").to_string();
-        if !display_name.is_empty() || !catalog_item_id.is_empty() {
-            return Some((display_name, catalog_item_id));
+        if best_display.is_empty() {
+            best_display = json_str(&val, "DisplayName").to_string();
+        }
+        if best_item_id.is_empty() {
+            best_item_id = json_str(&val, "CatalogItemId").to_string();
+        }
+        if best_launch_exe.is_empty() {
+            best_launch_exe = json_str(&val, "LaunchExecutable").to_string();
         }
     }
-    None
+    if best_display.is_empty() && best_item_id.is_empty() && best_launch_exe.is_empty() {
+        None
+    } else {
+        Some((best_display, best_item_id, best_launch_exe))
+    }
+}
+
+fn read_egstore_mancpn_meta(install_loc: &Path) -> Option<(String, String)> {
+    let (display_name, catalog_item_id, _) = read_egstore_meta(install_loc)?;
+    if display_name.is_empty() && catalog_item_id.is_empty() {
+        None
+    } else {
+        Some((display_name, catalog_item_id))
+    }
+}
+
+fn is_service_exe_name(file_name: &str) -> bool {
+    let low = file_name.to_ascii_lowercase();
+    for needle in [
+        "unins",
+        "crash",
+        "vc_redist",
+        "vcredist",
+        "dxsetup",
+        "epicwebhelper",
+        "eos",
+        "prereq",
+        "ue4prereq",
+        "easyanticheat",
+        "battleye",
+    ] {
+        if low.contains(needle) {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_best_game_exe_in_dir(dir: &Path) -> Option<String> {
+    let mut best: Option<(u64, PathBuf)> = None;
+    let scan_folder = |folder: &Path, best: &mut Option<(u64, PathBuf)>| {
+        let Ok(rd) = fs::read_dir(folder) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let is_exe = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+            if !is_exe {
+                continue;
+            }
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if is_service_exe_name(name) {
+                continue;
+            }
+            let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if best.as_ref().is_none_or(|(b_len, _)| len > *b_len) {
+                *best = Some((len, p));
+            }
+        }
+    };
+
+    scan_folder(dir, &mut best);
+    if best.is_none() {
+        let direct_win64 = dir.join("Binaries").join("Win64");
+        if direct_win64.is_dir() {
+            scan_folder(&direct_win64, &mut best);
+        }
+        if best.is_none() {
+            if let Ok(rd) = fs::read_dir(dir) {
+                for entry in rd.flatten() {
+                    let sub = entry.path();
+                    if !sub.is_dir() {
+                        continue;
+                    }
+                    let name = sub
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if name.ends_with("game") {
+                        let win64 = sub.join("Binaries").join("Win64");
+                        if win64.is_dir() {
+                            scan_folder(&win64, &mut best);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, p)| p.to_string_lossy().into_owned())
+}
+
+fn json_str_any<'a>(val: &'a Value, keys: &[&str]) -> &'a str {
+    for &k in keys {
+        let s = json_str(val, k);
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    ""
+}
+
+fn parse_eglv2_installations_jsonl_with_stats(
+    raw_text: &str,
+    catalog: &HashMap<String, (String, String)>,
+    seen_apps: &mut HashSet<String>,
+    seen_paths: &mut HashSet<String>,
+    check_disk: bool,
+    mut skips: Option<&mut HashMap<&'static str, usize>>,
+) -> (Vec<(GameInfo, String)>, usize) {
+    let clean_text = raw_text.trim_start_matches('\u{feff}');
+    let mut latest: HashMap<String, Value> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+
+    for line in clean_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            if let Some(s) = skips.as_deref_mut() {
+                bump_skip_reason(s, "parse_error");
+            }
+            continue;
+        };
+        let inst_id = json_str_any(&val, &["installationId", "InstallationId"]);
+        if inst_id.is_empty() {
+            // Header/metadata lines without installationId are expected in EGL v2 JSONL.
+            continue;
+        }
+        let key = inst_id.to_string();
+        if !latest.contains_key(&key) {
+            order.push(key.clone());
+        }
+        latest.insert(key, val);
+    }
+
+    let mut out = Vec::new();
+    let mut found_entries = 0usize;
+
+    for inst_id in order {
+        let Some(val) = latest.get(&inst_id) else {
+            continue;
+        };
+        let deleted = val
+            .get("deleted")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if deleted {
+            if let Some(s) = skips.as_deref_mut() {
+                bump_skip_reason(s, "deleted");
+            }
+            continue;
+        }
+        let complete = val
+            .get("complete")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !complete {
+            if let Some(s) = skips.as_deref_mut() {
+                bump_skip_reason(s, "incomplete");
+            }
+            continue;
+        }
+
+        let dir = normalize_install_location(json_str_any(val, &["dir", "InstallLocation"]));
+        if dir.is_empty() || (check_disk && !Path::new(&dir).exists()) {
+            if let Some(s) = skips.as_deref_mut() {
+                bump_skip_reason(s, "missing_dir");
+            }
+            continue;
+        }
+
+        let namespace = json_str_any(val, &["namespace", "namespaceId", "NamespaceId"]);
+        let item_id = json_str_any(val, &["itemId", "catalogItemId", "ItemId", "CatalogItemId"]);
+        let artifact_id_raw = json_str_any(val, &["artifactId", "appName", "AppName"]);
+        let artifact_id = if !artifact_id_raw.is_empty() {
+            artifact_id_raw
+        } else {
+            inst_id.as_str()
+        };
+        found_entries += 1;
+
+        if is_service_epic_name(artifact_id) {
+            if let Some(s) = skips.as_deref_mut() {
+                bump_skip_reason(s, "engine/dlc");
+            }
+            continue;
+        }
+
+        let app_key = artifact_id.to_ascii_lowercase();
+        let path_key = normalize_path_key(&dir);
+        if seen_apps.contains(&app_key) || seen_paths.contains(&path_key) {
+            if let Some(s) = skips.as_deref_mut() {
+                bump_skip_reason(s, "duplicate");
+            }
+            continue;
+        }
+
+        let egstore_meta = check_disk
+            .then(|| read_egstore_meta(Path::new(&dir)))
+            .flatten();
+        let egstore_title = egstore_meta
+            .as_ref()
+            .map(|(d, _, _)| d.as_str())
+            .filter(|s| !s.is_empty());
+        let egstore_item_id = egstore_meta
+            .as_ref()
+            .map(|(_, id, _)| id.as_str())
+            .filter(|s| !s.is_empty());
+        let egstore_exe = egstore_meta
+            .as_ref()
+            .map(|(_, _, exe)| exe.as_str())
+            .filter(|s| !s.is_empty());
+
+        let cat_entry = catalog
+            .get(item_id)
+            .or_else(|| egstore_item_id.and_then(|id| catalog.get(id)));
+
+        let record_title = json_str_any(val, &["displayName", "title", "DisplayName"]);
+        let title = if !record_title.is_empty() {
+            record_title.to_string()
+        } else if let Some(et) = egstore_title {
+            et.to_string()
+        } else if let Some((ct, _)) = cat_entry.filter(|(t, _)| !t.is_empty()) {
+            ct.clone()
+        } else {
+            Path::new(&dir)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(artifact_id)
+                .to_string()
+        };
+
+        if is_service_epic_name(&title) {
+            if let Some(s) = skips.as_deref_mut() {
+                bump_skip_reason(s, "engine/dlc");
+            }
+            continue;
+        }
+
+        let exe_path = if !check_disk {
+            String::new()
+        } else if let Some(rel) = egstore_exe {
+            let cand = Path::new(&dir).join(rel);
+            if cand.is_file() {
+                cand.to_string_lossy().into_owned()
+            } else {
+                find_best_game_exe_in_dir(Path::new(&dir)).unwrap_or_default()
+            }
+        } else {
+            find_best_game_exe_in_dir(Path::new(&dir)).unwrap_or_default()
+        };
+
+        let mut cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
+        if cover_url.is_empty() && check_disk && !exe_path.is_empty() {
+            if let Some(icon) = crate::system_app::extract_path_icon_data_url(&exe_path) {
+                cover_url = icon;
+            }
+        }
+
+        seen_apps.insert(app_key);
+        seen_paths.insert(path_key);
+        out.push((
+            GameInfo {
+                id: format!("epic_{artifact_id}"),
+                title,
+                platform: "Epic".to_string(),
+                launch_uri: build_epic_launch_uri(namespace, item_id, artifact_id),
+                cover_url,
+                exe_path,
+            },
+            dir,
+        ));
+    }
+
+    (out, found_entries)
 }
 
 fn build_epic_launch_uri(namespace: &str, item_id: &str, app_name: &str) -> String {
@@ -1183,6 +1479,7 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
     let mut skip_map: HashMap<&'static str, usize> = HashMap::new();
     let mut item_files_found = 0usize;
     let mut dat_entries_found = 0usize;
+    let mut eglv2_entries_found = 0usize;
 
     let app_data_paths = collect_epic_registry_app_data_paths();
     let (manifest_dirs, checked_manifest_dirs) =
@@ -1321,13 +1618,68 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
         }
     }
 
+    let mut eglv2_candidates = Vec::new();
+    for app_data in &app_data_paths {
+        eglv2_candidates.push(app_data.join("installations.jsonl"));
+        if let Some(parent) = app_data.parent() {
+            eglv2_candidates.push(parent.join("installations.jsonl"));
+        }
+    }
+    if let Some(local_app) = std::env::var_os("LOCALAPPDATA").filter(|s| !s.is_empty()) {
+        eglv2_candidates.push(
+            PathBuf::from(local_app)
+                .join("com.epicgames.eglv2")
+                .join("installations.jsonl"),
+        );
+    } else if let Some(user_profile) = std::env::var_os("USERPROFILE").filter(|s| !s.is_empty()) {
+        eglv2_candidates.push(
+            PathBuf::from(user_profile)
+                .join("AppData")
+                .join("Local")
+                .join("com.epicgames.eglv2")
+                .join("installations.jsonl"),
+        );
+    }
+
+    let mut seen_eglv2_paths = HashSet::new();
+    let mut checked_eglv2_paths = Vec::new();
+    let mut existing_eglv2_paths = Vec::new();
+    for candidate in eglv2_candidates {
+        let key = normalize_path_key(&candidate.to_string_lossy());
+        if key.is_empty() || !seen_eglv2_paths.insert(key) {
+            continue;
+        }
+        checked_eglv2_paths.push(candidate.to_string_lossy().into_owned());
+        let Ok(raw_bytes) = fs::read(&candidate) else {
+            continue;
+        };
+        existing_eglv2_paths.push(candidate.to_string_lossy().into_owned());
+        let text = String::from_utf8_lossy(&raw_bytes);
+        let (parsed, count) = parse_eglv2_installations_jsonl_with_stats(
+            &text,
+            &catalog,
+            &mut seen_apps,
+            &mut seen_paths,
+            true,
+            Some(&mut skip_map),
+        );
+        eglv2_entries_found += count;
+        for (info, install_loc) in parsed {
+            install_dirs.push(install_loc);
+            games.push(info);
+        }
+    }
+
     store_epic_scan_diagnostics(EpicScanDiagnostics {
         checked_manifest_dirs,
         existing_manifest_dirs,
         checked_dat_paths,
         existing_dat_paths,
+        checked_eglv2_paths,
+        existing_eglv2_paths,
         item_files_found,
         dat_entries_found,
+        eglv2_entries_found,
         games_found: games.len(),
         skipped_reasons: format_skip_reasons(skip_map),
     });
@@ -2185,5 +2537,77 @@ mod tests {
         assert!(super::should_keep_lnk_path(r"C:\Program Files (x86)\Steam\Steam.exe"));
         assert!(super::should_keep_lnk_path(r"C:\Program Files\Epic Games\Launcher\Engine\Binaries\Win64\EpicGamesLauncher.exe"));
         assert!(!super::should_keep_lnk_path(r"D:\Games\Hades\Hades.exe"));
+    }
+
+    #[test]
+    fn eglv2_jsonl_parses_updates_tombstones_fallback_title_and_uri() {
+        let temp_dir = std::env::temp_dir().join("slate_eglv2_test_jsonl");
+        let fortnite_dir = temp_dir.join("Fortnite");
+        let removed_dir = temp_dir.join("OldGame");
+        let _ = std::fs::create_dir_all(&fortnite_dir);
+        let _ = std::fs::create_dir_all(&removed_dir);
+
+        let fn_esc = fortnite_dir.to_string_lossy().replace('\\', "\\\\");
+        let rm_esc = removed_dir.to_string_lossy().replace('\\', "\\\\");
+        let jsonl = format!(
+            "\u{feff}{{\"schemaVersion\":1,\"type\":\"header\"}}\n\
+             {{\"installationId\":\"id-fn\",\"namespace\":\"fn\",\"itemId\":\"4fe75bbc5a674f4f9b356b5c90567da5\",\"artifactId\":\"Fortnite\",\"dir\":\"{fn_esc}\",\"complete\":false}}\n\
+             {{\"installationId\":\"id-rm\",\"namespace\":\"ns2\",\"itemId\":\"it2\",\"artifactId\":\"OldGame\",\"dir\":\"{rm_esc}\",\"complete\":true}}\n\
+             {{\"installationId\":\"id-fn\",\"namespace\":\"fn\",\"itemId\":\"4fe75bbc5a674f4f9b356b5c90567da5\",\"artifactId\":\"Fortnite\",\"dir\":\"{fn_esc}\",\"complete\":true}}\n\
+             {{\"installationId\":\"id-rm\",\"deleted\":true}}\n"
+        );
+
+        let catalog = HashMap::new();
+        let mut seen_apps = std::collections::HashSet::new();
+        let mut seen_paths = std::collections::HashSet::new();
+        let mut skips = HashMap::new();
+
+        let (parsed, count) = super::parse_eglv2_installations_jsonl_with_stats(
+            &jsonl,
+            &catalog,
+            &mut seen_apps,
+            &mut seen_paths,
+            true,
+            Some(&mut skips),
+        );
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert_eq!(count, 1);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0.title, "Fortnite");
+        assert_eq!(
+            parsed[0].0.launch_uri,
+            "com.epicgames.launcher://apps/fn%3A4fe75bbc5a674f4f9b356b5c90567da5%3AFortnite?action=launch&silent=true"
+        );
+        assert_eq!(skips.get("deleted"), Some(&1));
+    }
+
+    #[test]
+    fn eglv2_deduplicates_against_legacy_v1_by_artifact_and_dir() {
+        let jsonl = "\
+            {\"installationId\":\"a1\",\"namespace\":\"ns\",\"itemId\":\"it\",\"artifactId\":\"HadesApp\",\"dir\":\"D:\\\\Games\\\\Hades\",\"complete\":true}\n\
+            {\"installationId\":\"a2\",\"namespace\":\"ns2\",\"itemId\":\"it2\",\"artifactId\":\"DifferentId\",\"dir\":\"D:\\\\Games\\\\Celeste\",\"complete\":true}\n\
+            {\"installationId\":\"a3\",\"namespace\":\"ns3\",\"itemId\":\"it3\",\"artifactId\":\"UniqueGame\",\"dir\":\"D:\\\\Games\\\\UniqueGame\",\"complete\":true}\n";
+
+        let catalog = HashMap::new();
+        let mut seen_apps = std::collections::HashSet::new();
+        let mut seen_paths = std::collections::HashSet::new();
+        seen_apps.insert("hadesapp".to_string());
+        seen_paths.insert(super::normalize_path_key(r"D:\Games\Celeste"));
+        let mut skips = HashMap::new();
+
+        let (parsed, count) = super::parse_eglv2_installations_jsonl_with_stats(
+            jsonl,
+            &catalog,
+            &mut seen_apps,
+            &mut seen_paths,
+            false,
+            Some(&mut skips),
+        );
+
+        assert_eq!(count, 3);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0.title, "UniqueGame");
+        assert_eq!(skips.get("duplicate"), Some(&2));
     }
 }

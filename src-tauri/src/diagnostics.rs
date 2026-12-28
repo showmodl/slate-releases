@@ -636,8 +636,11 @@ fn format_report_body(
     lines.push(String::new());
     lines.push("Epic Games Scanner:".to_string());
     lines.push(format!(
-        "  Games: {}, .item={}, .dat={}",
-        info.epic_scan.games_found, info.epic_scan.item_files_found, info.epic_scan.dat_entries_found
+        "  Games: {}, .item={}, .dat={}, eglv2={}",
+        info.epic_scan.games_found,
+        info.epic_scan.item_files_found,
+        info.epic_scan.dat_entries_found,
+        info.epic_scan.eglv2_entries_found
     ));
     if !info.epic_scan.existing_manifest_dirs.is_empty() {
         lines.push(format!(
@@ -649,6 +652,12 @@ fn format_report_body(
         lines.push(format!(
             "  Existing .dat: {}",
             info.epic_scan.existing_dat_paths.join(" | ")
+        ));
+    }
+    if !info.epic_scan.existing_eglv2_paths.is_empty() {
+        lines.push(format!(
+            "  Existing EGLv2: {}",
+            info.epic_scan.existing_eglv2_paths.join(" | ")
         ));
     }
     if !info.epic_scan.skipped_reasons.is_empty() {

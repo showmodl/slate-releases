@@ -272,7 +272,11 @@
   overflow-x: auto;
   overflow-y: hidden;
   flex-shrink: 0;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.ic-thumb-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .ic-thumb-item {

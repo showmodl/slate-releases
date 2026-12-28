@@ -417,3 +417,30 @@ pub fn submit_quick_capture(
 
     hide_internal(&app)
 }
+
+#[tauri::command]
+pub fn palette_navigate_item(
+    app: tauri::AppHandle,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    hide_internal(&app)?;
+    crate::system_app::show_main_window(&app);
+    app.emit_to("main", "slate:navigate-item", payload)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn palette_dispatch_bridge(
+    app: tauri::AppHandle,
+    payload: serde_json::Value,
+    show_main: bool,
+) -> Result<(), String> {
+    hide_internal(&app)?;
+    if show_main {
+        crate::system_app::show_main_window(&app);
+    }
+    app.emit_to("main", "slate:module-bridge", payload)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

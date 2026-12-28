@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slate Note</title>
+  <link rel="stylesheet" href="rich-editor.css" />
+  <link rel="stylesheet" href="pinned-note.css" />
+  <link rel="stylesheet" href="styles/surfaces.css" />
+</head>
+<body>
+  <div class="pn-shell" id="pn-shell">
+    <header class="pn-header" id="pn-header" data-tauri-drag-region>
+      <div class="pn-title-wrap" data-tauri-drag-region>
+        <span class="pn-title" id="pn-title" data-tauri-drag-region></span>
+        <input type="text" class="pn-title-input" id="pn-title-input" maxlength="48" hidden />
+      </div>
+      <span class="pn-opacity-badge" id="pn-opacity-badge" aria-live="polite"></span>
+      <div class="pn-actions">
+        <button type="button" class="pn-btn" id="pn-btn-opacity">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button type="button" class="pn-btn" id="pn-btn-collapse">
+          <svg id="pn-collapse-icon" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+        </button>
+        <button type="button" class="pn-btn" id="pn-btn-open-main">
+          <svg viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+        </button>
+        <button type="button" class="pn-btn is-close" id="pn-btn-close">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="pn-body" id="pn-body">
+      <div class="pn-editor-host" id="pn-editor-host"></div>
+      <div class="pn-footer" id="pn-footer">
+        <span class="pn-stats" id="pn-stats"></span>
+        <button type="button" class="pn-fmt-btn" id="pn-btn-fmt">
+          <svg viewBox="0 0 24 24"><path d="M4 19 9 5l5 14"/><path d="M6.2 13h5.6"/><path d="M16 12.5c0-1.4 1.1-2.5 2.5-2.5S21 11 21 12.5V19"/><path d="M21 15.5c-1.8 0-4.5.4-4.5 2s1.5 1.7 2.5 1.7 2-.8 2-2"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="pinned-note.js"></script>
+</body>
+</html>

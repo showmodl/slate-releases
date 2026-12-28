@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
 
 function makeSvg(paths, size = 16) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -230,6 +231,7 @@ export function createSettingsShell({
   const nav = document.createElement('nav');
   nav.className = 'settings-nav';
   nav.setAttribute('role', 'tablist');
+  attachHorizontalScroll(nav);
 
   const navBtnMap = new Map();
   const paneMap = new Map();

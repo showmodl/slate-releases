@@ -13,6 +13,7 @@ const CATEGORY_LABEL_KEYS = {
   reminders: 'islandSounds.catReminders',
   drop: 'islandSounds.catDrop',
   system: 'islandSounds.catSystem',
+  mic: 'islandSounds.catMic',
 };
 
 function makeSvg(paths, size = 14) {

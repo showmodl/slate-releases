@@ -1,6 +1,16 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
+import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
+import {
+  registerModuleHandler,
+  unregisterModuleHandler,
+  sendFilesToModule,
+} from './module-bridge.js';
+
+export function openWithFiles(paths, opts = {}) {
+  return sendFilesToModule('image-converter', paths, opts);
+}
 
 const controllers = new Map();
 
@@ -326,6 +336,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
 
   const thumbStrip = el('div', 'ic-thumb-strip');
   thumbStrip.hidden = true;
+  attachHorizontalScroll(thumbStrip);
 
   stageCol.append(previewWrap, metaBar, thumbStrip);
 
@@ -1289,18 +1300,27 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     else previewTimer = setTimeout(run, 180);
   };
 
-  const addPaths = async (paths) => {
+  const addPaths = async (paths, opts = {}) => {
     if (!Array.isArray(paths) || paths.length === 0 || disposed) return;
     showError('');
     try {
       const inspected = await invoke('media_inspect_images', { paths });
       if (disposed || !Array.isArray(inspected)) return;
       const seen = new Set(queue.map((q) => q.path.toLowerCase()));
+      const prevLen = queue.length;
       let added = 0;
+      let firstMatchedIdx = -1;
       for (const info of inspected) {
         const key = String(info?.path || '').toLowerCase();
-        if (!key || seen.has(key)) continue;
+        if (!key) continue;
+        if (seen.has(key)) {
+          if (firstMatchedIdx < 0) {
+            firstMatchedIdx = queue.findIndex((q) => q.path.toLowerCase() === key);
+          }
+          continue;
+        }
         seen.add(key);
+        if (firstMatchedIdx < 0) firstMatchedIdx = queue.length;
         queue.push(info);
         added += 1;
       }
@@ -1308,11 +1328,15 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
         showError(t('imgConverter.noSupportedFiles'));
         return;
       }
-      if (activeIndex >= queue.length) activeIndex = 0;
+      if (opts?.selectAdded && firstMatchedIdx >= 0) {
+        activeIndex = firstMatchedIdx;
+      } else if (activeIndex >= queue.length) {
+        activeIndex = prevLen < queue.length ? prevLen : 0;
+      }
       lastReport = null;
       syncStageVisibility();
       syncControls();
-      if (added > 0) schedulePreview(true);
+      if (added > 0 || opts?.selectAdded) schedulePreview(true);
     } catch (err) {
       showError(t('common.errorPrefix', { error: err }));
     }
@@ -1585,6 +1609,9 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     dropzoneEl: root,
     addPaths: (paths) => addPaths(paths),
   });
+  registerModuleHandler('image-converter', widget.id, {
+    openWithFiles: (paths) => addPaths(paths, { selectAdded: true }),
+  });
 
   invoke('media_default_dirs')
     .then((dirs) => {
@@ -1606,6 +1633,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
       window.removeEventListener('paste', onPasteEvent);
       window.removeEventListener('keydown', onKeyDownPaste);
       unregisterExternalDropTarget(widget.id);
+      unregisterModuleHandler(widget.id);
       offLang?.();
     },
   });

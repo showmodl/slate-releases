@@ -792,6 +792,42 @@ pub fn push_keep_awake_finished_toast(app: &tauri::AppHandle) {
     let _ = push_notification_internal(app, payload);
 }
 
+pub fn push_diagnostics_marker_toast(app: &tauri::AppHandle) {
+    let payload = IslandNotificationPayload {
+        id: "diag-marker".to_string(),
+        kind: "diag_marker".to_string(),
+        title: String::new(),
+        subtitle: String::new(),
+        urgency: "calm".to_string(),
+        duration_ms: 2200,
+        sound: "none".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
+        accent_color: None,
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
+pub fn push_bug_report_sent_toast(app: &tauri::AppHandle) {
+    let payload = IslandNotificationPayload {
+        id: "bug-report-sent".to_string(),
+        kind: "bug_report_sent".to_string(),
+        title: String::new(),
+        subtitle: String::new(),
+        urgency: "calm".to_string(),
+        duration_ms: 2600,
+        sound: "none".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
+        accent_color: None,
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
 pub fn push_screen_tool_toast(
     app: &tauri::AppHandle,
     kind: &str,
@@ -1087,11 +1123,13 @@ pub fn island_notification_action(
             if let Some(text) = maybe_text.filter(|s| !s.trim().is_empty()) {
                 let _ = app.emit_to(
                     "main",
-                    "slate:quick-capture",
+                    "slate:module-bridge",
                     serde_json::json!({
-                        "text": text,
-                        "targetType": "note",
-                        "spaceId": serde_json::Value::Null
+                        "target": "note",
+                        "action": "createNoteFromText",
+                        "source": "ocr",
+                        "content": text,
+                        "focusMain": false
                     }),
                 );
             }

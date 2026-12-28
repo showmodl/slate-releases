@@ -4,6 +4,24 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.7.1',
+    slides: [
+      { id: 'v271-diag2', keyPrefix: 'changelog.v271_s1' },
+      { id: 'v271-bugreport', keyPrefix: 'changelog.v271_s2' },
+      { id: 'v271-micsound', keyPrefix: 'changelog.v271_s3' },
+    ],
+  },
+  {
+    version: '2.7.0',
+    slides: [
+      { id: 'v270-search', keyPrefix: 'changelog.v270_s1' },
+      { id: 'v270-bridge', keyPrefix: 'changelog.v270_s2' },
+      { id: 'v270-pinned', keyPrefix: 'changelog.v270_s3' },
+      { id: 'v270-palette-apps', keyPrefix: 'changelog.v270_s4' },
+      { id: 'v270-epic-diag', keyPrefix: 'changelog.v270_s5' },
+    ],
+  },
+  {
     version: '2.6.0',
     slides: [
       { id: 'v260-studio', keyPrefix: 'changelog.v260_s1' },
@@ -180,7 +198,79 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v260-studio') {
+  if (cardId === 'v271-diag2') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Flight Recorder'),
+      el('span', 'tour-mini-chip', 'Audio Telemetry'),
+      el('span', 'tour-mini-chip', 'Bug Marker'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v271-bugreport') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Report Modal'),
+      el('span', 'tour-mini-chip', 'Masked Logs'),
+      el('span', 'tour-mini-chip', 'Proof-of-Work'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v271-micsound') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('bell'),
+      el('span', 'tour-mini-chip', 'Mic Mute'),
+      el('span', 'tour-mini-chip', 'Per-Category'),
+      el('span', 'tour-mini-chip', 'Silent Option'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-search') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Alt + Space'),
+      el('span', 'tour-mini-chip', 'Notes · Links'),
+      el('span', 'tour-mini-chip', 'Tasks · Habits'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-bridge') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Screen Pin'),
+      el('span', 'tour-mini-chip', 'OCR -> Note'),
+      el('span', 'tour-mini-chip', 'Shelf Send'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-pinned') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Always on Top'),
+      el('span', 'tour-mini-chip', 'Opacity'),
+      el('span', 'tour-mini-chip', 'Live Sync'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-palette-apps') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('folder'),
+      el('span', 'tour-mini-chip', 'Drag .lnk / .exe'),
+      el('span', 'tour-mini-chip', 'Tab / RMB'),
+      el('span', 'tour-mini-chip', 'Shelf · Games'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-epic-diag') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Epic .item'),
+      el('span', 'tour-mini-chip', 'LauncherInstalled'),
+      el('span', 'tour-mini-chip', 'Diagnostics'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v260-studio') {
     const icons = el('div', 'tour-mini-chips');
     const wrap = el('span', 'tour-card-icon');
     wrap.appendChild(createChromeIconSvg('image', 16));

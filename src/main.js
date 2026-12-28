@@ -11,10 +11,15 @@ import {
 import {
   initDiagnosticsLogger,
   markStartupReady,
+  getStartupMs,
+  getWebView2Version,
 } from './diagnostics-logger.js';
 import { getLazyModulesStats } from './lazy-modules.js';
 import { mountDiagnosticsSection } from './diagnostics-ui.js';
+import { openBugReportModal } from './bug-report-modal.js';
 import { mountIslandSoundsSettings } from './island-sounds-ui.js';
+import { playIslandSound } from './island-sounds.js';
+import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
 import {
   createSettingsShell,
   createSettingsGroup,
@@ -46,6 +51,7 @@ import {
   HIDE_AFTER_LAYOUT_KEY,
 } from './window-layouts.js';
 import { initPowerTimerTopbar } from './power-timer.js';
+import { initModuleBridge } from './module-bridge.js';
 import {
   initSurface,
   mountSurfaceSettingsSection,
@@ -173,6 +179,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const windowLayoutsBtn = document.getElementById('btn-window-layouts');
   const appShell = document.querySelector('.app-shell');
   const dockNav = document.getElementById('dock-nav');
+  if (dockNav) attachHorizontalScroll(dockNav);
+  const aiProviderTabsEl = document.querySelector('.ai-provider-tabs');
+  if (aiProviderTabsEl) attachHorizontalScroll(aiProviderTabsEl);
   const dockPillEl = document.getElementById('dock-active-pill');
   const btnAddSpace = document.getElementById('btn-add-space');
   const workspaceArea = document.querySelector('.workspace-area');
@@ -2479,7 +2488,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   windowCloseBtn?.addEventListener('click', () => {
-    tauriInvoke('close_main_window').catch(() => {});
+    tauriInvoke('close_main_window').catch((err) => {
+      console.error('Slate: close_main_window failed:', err);
+    });
   });
 
   windowLayoutsBtn?.addEventListener('click', () => {
@@ -3879,6 +3890,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         diagCtrl = mountDiagnosticsSection({
           invoke: tauriInvoke,
+          onOpenBugReport: () => openBugReportFromApp(),
           getActiveShellLabel: () => {
             const raw = document.documentElement.getAttribute('data-surface') || 'slate-noir';
             return raw;
@@ -5224,6 +5236,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const track = document.createElement('div');
         track.className = 'theme-accent-track';
+        attachHorizontalScroll(track);
 
         const nextArrow = document.createElement('button');
         nextArrow.type = 'button';
@@ -5964,7 +5977,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     ev.stopPropagation();
     if (topMicBtn.disabled) return;
     tauriInvoke('toggle_mic_mute', { showToast: false })
-      .then((status) => applyTopMicStatus(status))
+      .then((status) => {
+        applyTopMicStatus(status);
+        if (status?.available) playIslandSound('mic');
+      })
       .catch(() => {});
   });
 
@@ -6056,6 +6072,38 @@ document.addEventListener('DOMContentLoaded', async () => {
   tauriInvoke('keep_awake_get')
     .then((st) => renderKeepAwakeTopUi(st))
     .catch(() => {});
+  const getDiagFrontendMeta = () => {
+    const total = WIDGET_MODULE_GROUPS.reduce((sum, g) => sum + g.items.length, 0);
+    const disabled = getDisabledModules();
+    let hiddenCount = 0;
+    WIDGET_MODULE_GROUPS.forEach((g) => {
+      g.items.forEach((it) => {
+        if (disabled.has(it.type)) hiddenCount += 1;
+      });
+    });
+    const lazy = getLazyModulesStats();
+    const startup = getStartupMs();
+    return {
+      webview2Version: getWebView2Version(),
+      startupMs: startup != null ? Math.round(startup) : null,
+      activeShell: document.documentElement.getAttribute('data-surface') || 'slate-noir',
+      modulesSummary: `${Math.max(0, total - hiddenCount)}/${total} (lazy: ${lazy.loaded.length}/${lazy.total} [${lazy.loaded.join(', ')}])`,
+    };
+  };
+
+  const openBugReportFromApp = () => {
+    openBugReportModal({
+      openSlateModal,
+      invoke: tauriInvoke,
+      getFrontendMeta: getDiagFrontendMeta,
+    });
+  };
+
+  window.__TAURI__?.event?.listen?.('slate://open-bug-report', () => {
+    if (isMainSleeping) setMainSleeping(false);
+    openBugReportFromApp();
+  });
+
   window.__TAURI__?.event?.listen?.('slate://palette-action', async (ev) => {
     const actionType = ev?.payload?.type;
     const actionId = ev?.payload?.id;
@@ -6074,6 +6122,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (actionType === 'open-settings') {
       openSettingsModal();
     }
+  });
+
+  initModuleBridge({
+    getActiveSpaceId: () => activeSpaceId,
+    switchWorkspace: (id) => switchWorkspace(id),
+    wakeMain: () => {
+      if (isMainSleeping) setMainSleeping(false);
+    },
+    invoke: tauriInvoke,
+    getDisabledModules,
+    showInfoToast: (title, subtitle = '') => {
+      tauriInvoke('push_island_notification', {
+        payload: {
+          id: `bridge-info-${Date.now()}`,
+          kind: 'info',
+          title,
+          subtitle,
+          urgency: 'calm',
+          durationMs: 2800,
+          sound: 'none',
+          interactive: false,
+          actions: [],
+        },
+      }).catch(() => {});
+    },
   });
 
   document.addEventListener('visibilitychange', () => {

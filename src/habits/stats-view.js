@@ -1,5 +1,6 @@
 import { t } from '../i18n.js';
 import { createChromeIconSvg } from '../ui-icons.js';
+import { attachHorizontalScroll } from '../utils/horizontal-scroll.js';
 import {
   toLocalDateKey,
   computeHabitStreak,
@@ -77,6 +78,7 @@ export function renderHabitsStatsView(ctx) {
 
   // Single-line horizontally scrollable filter strip
   const filterBar = el('div', 'hab-filter-bar');
+  attachHorizontalScroll(filterBar);
   const allChip = el('button', `hab-filter-chip${data.statsFilter === 'all' ? ' is-active' : ''}`);
   allChip.type = 'button';
   allChip.textContent = t('habits.statsFilterAll');

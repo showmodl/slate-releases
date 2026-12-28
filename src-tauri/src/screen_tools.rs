@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 pub const PIN_OVERLAY_LABEL: &str = "pin-overlay";
 pub const PICKER_OVERLAY_LABEL: &str = "picker-overlay";
@@ -18,6 +18,10 @@ const PIN_MAX_SCALE: f64 = 3.00;
 const PIN_MIN_DIM_PX: u32 = 60;
 const DIB_HEADER_BYTES: usize = 40;
 const BMP_FILE_HEADER_BYTES: usize = 14;
+const BRIDGE_TEMP_SUBDIR: &str = "slate-bridge";
+const BRIDGE_MAX_AGE_SECS: u64 = 24 * 60 * 60;
+
+static BRIDGE_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 static OVERLAY_OPENING: AtomicBool = AtomicBool::new(false);
 
@@ -772,6 +776,91 @@ pub fn complete_picker_copy(
     Ok(())
 }
 
+fn cleanup_stale_bridge_files(dir: &std::path::Path, max_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let age = now.duration_since(modified).unwrap_or_default();
+        if age > max_age {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn save_bmp_as_bridge_png(
+    bmp_bytes: &[u8],
+    dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("bridge_dir_failed: {e}"))?;
+    cleanup_stale_bridge_files(dir, std::time::Duration::from_secs(BRIDGE_MAX_AGE_SECS));
+
+    let img = image::load_from_memory_with_format(bmp_bytes, image::ImageFormat::Bmp)
+        .map_err(|e| format!("bridge_bmp_decode_failed: {e}"))?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let seq = BRIDGE_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("pin-{millis}-{seq}.png"));
+    img.save_with_format(&path, image::ImageFormat::Png)
+        .map_err(|e| format!("bridge_png_save_failed: {e}"))?;
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn send_pin_to_module(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ScreenToolsState>,
+    pin_id: String,
+    target: String,
+) -> Result<String, String> {
+    if target != "image-converter" && target != "drop-studio" {
+        return Err("invalid_bridge_target".to_string());
+    }
+    let bmp_bytes = {
+        let pins = state
+            .pins
+            .lock()
+            .map_err(|_| "screen_tools_lock_poisoned".to_string())?;
+        pins.get(&pin_id)
+            .map(|rec| rec.bmp.clone())
+            .ok_or_else(|| "pin_not_found".to_string())?
+    };
+
+    let dir = std::env::temp_dir().join(BRIDGE_TEMP_SUBDIR);
+    let saved_path = tauri::async_runtime::spawn_blocking(move || save_bmp_as_bridge_png(&bmp_bytes, &dir))
+        .await
+        .map_err(|e| format!("bridge_save_task_failed: {e}"))??;
+    let png_path_str = saved_path.to_string_lossy().to_string();
+
+    crate::system_app::show_main_window(&app);
+    app.emit_to(
+        "main",
+        "slate:module-bridge",
+        serde_json::json!({
+            "target": target,
+            "action": "openWithFiles",
+            "paths": [png_path_str],
+            "source": "screen-pin"
+        }),
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(png_path_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -847,5 +936,56 @@ mod tests {
         let bmp = dib_to_bmp(&dib);
         assert_eq!(&bmp[0..2], b"BM");
         assert_eq!(u32::from_le_bytes([bmp[2], bmp[3], bmp[4], bmp[5]]), bmp.len() as u32);
+    }
+
+    #[test]
+    fn bridge_png_roundtrip_writes_valid_png() {
+        let dir = std::env::temp_dir().join(format!(
+            "slate-bridge-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let mut rgba = image::RgbaImage::new(2, 2);
+        rgba.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        rgba.put_pixel(1, 1, image::Rgba([0, 255, 0, 255]));
+        let mut bmp_bytes = Vec::new();
+        rgba.write_to(
+            &mut std::io::Cursor::new(&mut bmp_bytes),
+            image::ImageFormat::Bmp,
+        )
+        .expect("encode bmp");
+
+        let out = save_bmp_as_bridge_png(&bmp_bytes, &dir).expect("save bridge png");
+        assert!(out.exists());
+        assert_eq!(out.extension().and_then(|e| e.to_str()), Some("png"));
+        let decoded = image::open(&out).expect("decode saved png");
+        assert_eq!(decoded.width(), 2);
+        assert_eq!(decoded.height(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleanup_stale_bridge_files_respects_age() {
+        let dir = std::env::temp_dir().join(format!(
+            "slate-bridge-clean-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        let file = dir.join("pin-old.png");
+        std::fs::write(&file, b"dummy").expect("write test file");
+
+        cleanup_stale_bridge_files(&dir, std::time::Duration::from_secs(BRIDGE_MAX_AGE_SECS));
+        assert!(file.exists());
+
+        cleanup_stale_bridge_files(&dir, std::time::Duration::ZERO);
+        assert!(!file.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

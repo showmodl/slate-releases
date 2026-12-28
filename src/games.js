@@ -2,9 +2,162 @@ const { invoke } = window.__TAURI__.core;
 
 import { t, applyTranslations, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
+import { registerExternalDropTarget } from './widgets-extra.js';
 
 const CUSTOM_GAMES_KEY = 'slate_custom_games';
+const GAME_DROP_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd']);
 let gamesInitialized = false;
+let liveRenderCustomGames = null;
+let liveScannedGamesRef = [];
+
+function normalizeGameCompareKey(raw) {
+  return String(raw || '').trim().replace(/^["']|["']$/g, '').replace(/\//g, '\\').toLowerCase();
+}
+
+function readCustomGamesRaw() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_GAMES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((g) => {
+        if (!g || typeof g !== 'object') return null;
+        const id = String(g.id || '').trim();
+        const path = String(g.path || '').trim();
+        const title = String(g.title || '').trim();
+        if (!id || !path || !title) return null;
+        return {
+          id,
+          title,
+          path,
+          args: String(g.args || ''),
+          hasCustomCover: Boolean(g.hasCustomCover),
+          iconDataUrl:
+            typeof g.iconDataUrl === 'string' && g.iconDataUrl.startsWith('data:image/')
+              ? g.iconDataUrl
+              : null,
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function emitGamesToast(title) {
+  invoke('push_island_notification', {
+    payload: {
+      id: `games-bridge-${Date.now()}`,
+      kind: 'info',
+      title,
+      subtitle: '',
+      urgency: 'calm',
+      durationMs: 2600,
+      sound: 'none',
+      interactive: false,
+      actions: [],
+    },
+  }).catch(() => {});
+}
+
+export async function addCustomGamesFromPaths(rawPaths, { showToast } = {}) {
+  const paths = (Array.isArray(rawPaths) ? rawPaths : [])
+    .map((p) => String(p || '').trim())
+    .filter(Boolean);
+  if (paths.length === 0) return { added: [], duplicates: [], unsupported: [] };
+
+  const notify = typeof showToast === 'function' ? showToast : emitGamesToast;
+  const current = readCustomGamesRaw();
+  const knownPaths = new Set();
+  const knownTitles = new Set();
+  for (const g of current) {
+    knownPaths.add(normalizeGameCompareKey(g.path));
+    knownTitles.add(g.title.toLowerCase());
+  }
+  for (const g of liveScannedGamesRef) {
+    if (g?.exe_path) knownPaths.add(normalizeGameCompareKey(g.exe_path));
+    if (g?.title) knownTitles.add(String(g.title).toLowerCase());
+  }
+
+  const added = [];
+  const duplicates = [];
+  const unsupported = [];
+
+  for (const p of paths) {
+    const base = p.split(/[\\/]/).pop() || '';
+    const dot = base.lastIndexOf('.');
+    const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+    if (!GAME_DROP_EXTS.has(ext)) {
+      unsupported.push(p);
+      continue;
+    }
+
+    let info = null;
+    try {
+      info = await invoke('inspect_custom_game_path', { path: p });
+    } catch {
+      info = null;
+    }
+    const targetPath = String(info?.path || p).trim();
+    const title = String(info?.suggestedName || base.replace(/\.[^.]+$/, '') || p).trim();
+    const pathKey = normalizeGameCompareKey(targetPath);
+    const origKey = normalizeGameCompareKey(p);
+    const titleKey = title.toLowerCase();
+
+    if (knownPaths.has(pathKey) || knownPaths.has(origKey) || knownTitles.has(titleKey)) {
+      duplicates.push(title);
+      continue;
+    }
+
+    knownPaths.add(pathKey);
+    knownPaths.add(origKey);
+    knownTitles.add(titleKey);
+    const entry = {
+      id: `custom_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      path: targetPath,
+      args: String(info?.args || ''),
+      hasCustomCover: false,
+      iconDataUrl:
+        typeof info?.iconDataUrl === 'string' && info.iconDataUrl.startsWith('data:image/')
+          ? info.iconDataUrl
+          : null,
+    };
+    current.push(entry);
+    added.push(entry);
+  }
+
+  if (added.length > 0) {
+    try {
+      localStorage.setItem(CUSTOM_GAMES_KEY, JSON.stringify(current));
+    } catch (err) {
+      console.warn('Slate: failed to save custom games:', err);
+    }
+    const exeNames = [];
+    const installDirs = [];
+    for (const g of current) {
+      if (g?.path) {
+        exeNames.push(g.path);
+        const sep = Math.max(g.path.lastIndexOf('\\'), g.path.lastIndexOf('/'));
+        if (sep > 2) installDirs.push(g.path.slice(0, sep));
+      }
+    }
+    invoke('set_registered_games_filter', { exeNames, installDirs }).catch(() => {});
+    liveRenderCustomGames?.();
+    if (added.length === 1) {
+      notify(t('games.toastAdded', { name: added[0].title }));
+    } else {
+      notify(t('games.toastAddedCount', { count: added.length }));
+    }
+  } else if (duplicates.length > 0) {
+    notify(t('games.toastAlreadyExists', { name: duplicates[0] }));
+  } else if (unsupported.length > 0) {
+    notify(t('games.toastUnsupportedDrop'));
+  }
+
+  return { added, duplicates, unsupported };
+}
 
 function initGames() {
   console.log('Slate: games.js запущен');
@@ -99,8 +252,26 @@ function initGames() {
   cards.className = 'games-grid';
   cards.id = 'games-cards';
 
+  const dropOverlay = document.createElement('div');
+  dropOverlay.className = 'games-drop-overlay';
+  const dropInner = document.createElement('div');
+  dropInner.className = 'games-drop-overlay-inner';
+  const dropText = document.createElement('span');
+  dropText.dataset.i18n = 'games.dropHint';
+  dropText.textContent = t('games.dropHint');
+  dropInner.append(createChromeIconSvg('plus', 18), dropText);
+  dropOverlay.appendChild(dropInner);
+
   grid.innerHTML = '';
-  grid.append(toolbar, cards);
+  grid.append(toolbar, cards, dropOverlay);
+
+  liveRenderCustomGames = () => renderAllGames();
+  registerExternalDropTarget('games-library', {
+    widget: { id: 'games-library', zIndex: 1 },
+    cardEl: grid,
+    dropzoneEl: grid,
+    addPaths: (paths) => addCustomGamesFromPaths(paths),
+  });
 
   const countEl = toolbar.querySelector('#games-count');
   const addCustomBtn = toolbar.querySelector('#btn-add-custom-game');
@@ -249,6 +420,7 @@ function initGames() {
     try {
       const result = await invoke('scan_games');
       scannedGames = Array.isArray(result) ? result : [];
+      liveScannedGamesRef = scannedGames;
     } catch (error) {
       console.error('Slate: ошибка сканирования игр:', error);
     }

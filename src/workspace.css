@@ -343,6 +343,7 @@ body.slate-resizing .widget-card,
   display: flex;
   align-items: center;
   gap: 4px;
+  padding-right: 4px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -351,12 +352,28 @@ body.slate-resizing .widget-card,
   display: none;
 }
 
+.note-tabs-scroll.has-fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 16px), transparent 100%);
+}
+
+.note-tabs-scroll.has-fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 100%);
+}
+
+.note-tabs-scroll.has-fade-left.has-fade-right {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 14px, #000 calc(100% - 16px), transparent 100%);
+}
+
 .note-tab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 26px;
-  max-width: 140px;
+  max-width: min(150px, 100%);
+  box-sizing: border-box;
   padding: 0 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -381,6 +398,8 @@ body.slate-resizing .widget-card,
 }
 
 .note-tab-title {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -399,6 +418,7 @@ body.slate-resizing .widget-card,
 }
 
 .note-tab-close {
+  flex-shrink: 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -2053,12 +2073,11 @@ body.slate-resizing {
   overflow-x: auto;
   overflow-y: hidden;
   padding-bottom: 2px;
+  scrollbar-width: none;
 }
 
-.shelf-tabs-bar::-webkit-scrollbar { height: 4px; }
-.shelf-tabs-bar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 2px;
+.shelf-tabs-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .shelf-tab {
@@ -3157,12 +3176,17 @@ body.slate-resizing {
   gap: 6px;
   max-width: calc(100% - 24px);
   overflow-x: auto;
+  scrollbar-width: none;
   padding: 5px 8px;
   border-radius: 12px;
   background: rgba(18, 21, 31, 0.88);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.minimized-dock::-webkit-scrollbar {
+  display: none;
 }
 
 .minimized-dock[hidden] {

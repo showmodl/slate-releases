@@ -970,9 +970,13 @@
   flex-wrap: nowrap;
   gap: 5px;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   padding-bottom: 2px;
   flex-shrink: 0;
+}
+
+.hab-filter-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .hab-filter-chip {

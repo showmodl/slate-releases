@@ -271,6 +271,10 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
                 }
                 Err(err) => {
                     eprintln!("Slate hotkey '{action}' ({raw}) unavailable: {err}");
+                    crate::diagnostics::record_warn(
+                        "hotkey",
+                        format!("Hotkey '{action}' ({raw}) unavailable: {err}"),
+                    );
                     failed.push(action.to_string());
                     statuses.push(HotkeyStatus {
                         id: action.to_string(),
@@ -282,6 +286,10 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
             },
             Err(_) => {
                 eprintln!("Slate hotkey '{action}' ({raw}) invalid");
+                crate::diagnostics::record_warn(
+                    "hotkey",
+                    format!("Hotkey '{action}' ({raw}) invalid"),
+                );
                 failed.push(action.to_string());
                 statuses.push(HotkeyStatus {
                     id: action.to_string(),
@@ -336,6 +344,10 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
         };
         if let Err(err) = gs.register(sc) {
             eprintln!("Slate hotkey conflict on '{action}': {err}");
+            crate::diagnostics::record_warn(
+                "hotkey",
+                format!("Hotkey conflict on '{action}' ({raw}): {err}"),
+            );
             return Err(format!("conflict:{action}"));
         }
         match action {

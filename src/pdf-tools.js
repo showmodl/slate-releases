@@ -1,6 +1,15 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
+import {
+  registerModuleHandler,
+  unregisterModuleHandler,
+  sendFilesToModule,
+} from './module-bridge.js';
+
+export function openWithFiles(paths, opts = {}) {
+  return sendFilesToModule('pdf-tools', paths, opts);
+}
 
 const controllers = new Map();
 const VALID_TABS = new Set(['images', 'merge', 'extract']);
@@ -451,6 +460,23 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
     else setExtractPdf(paths);
   };
 
+  const openBridgePaths = (paths) => {
+    const clean = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p.trim());
+    if (clean.length === 0) return;
+    const pdfPaths = clean.filter((p) => /\.pdf$/i.test(p.trim()));
+    if (pdfPaths.length > 0) {
+      if (data.activeTab === 'extract') {
+        setExtractPdf(pdfPaths);
+      } else {
+        switchTab('merge');
+        addPdfsToMerge(pdfPaths);
+      }
+      return;
+    }
+    switchTab('images');
+    addImages(clean);
+  };
+
   const switchTab = (tab) => {
     data.activeTab = tab;
     showError('');
@@ -599,11 +625,15 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
 
   const offLang = onLanguageChange(() => applyTranslations());
   applyTranslations();
+  registerModuleHandler('pdf-tools', widget.id, {
+    openWithFiles: (paths) => openBridgePaths(paths),
+  });
 
   controllers.set(widget.id, {
     dispose: () => {
       disposed = true;
       unregisterExternalDropTarget(widget.id);
+      unregisterModuleHandler(widget.id);
       offLang?.();
     },
   });

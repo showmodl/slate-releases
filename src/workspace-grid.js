@@ -1,4 +1,5 @@
 import { t, onLanguageChange, getAllTranslations, localizeAudioDeviceName } from './i18n.js';
+import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
 import { loadWindowLayouts, applyWindowLayoutById } from './window-layouts.js';
 import {
   createRichEditor,
@@ -18,7 +19,8 @@ import {
   renderPomodoroBody,
   renderMonitorBody,
   renderDeadlinesBody,
-  cleanupWidgetResources
+  cleanupWidgetResources,
+  addPathsToShelfWidget,
 } from './widgets-extra.js';
 import {
   isLazyWidgetType,
@@ -27,6 +29,7 @@ import {
   cleanupLazyWidget,
 } from './lazy-modules.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
+import { flushStorageSync } from './storage-sync.js';
 
 const LEGACY_ROW_HEIGHT = 72;
 const LEGACY_GAP = 12;
@@ -145,6 +148,8 @@ const VALID_PROVIDERS = new Set(AI_PROVIDERS.map((p) => p.value));
 const LEGACY_ROW_MAP = { 1: 3, 2: 5, 3: 7 };
 
 const spaces = new Map();
+const pinnedNoteIds = new Set();
+let pinnedNoteListenersBound = false;
 const panelCache = new Map();
 const createdPanels = new Set();
 const lastRefreshAt = new Map();
@@ -1370,6 +1375,26 @@ function renderNoteBody(bodyEl, widget, state) {
   tabsRow.className = 'note-tabs-row';
   const tabsScroll = document.createElement('div');
   tabsScroll.className = 'note-tabs-scroll';
+  const syncTabsFade = () => {
+    const overflow = tabsScroll.scrollWidth > tabsScroll.clientWidth + 1;
+    tabsScroll.classList.toggle('has-fade-left', overflow && tabsScroll.scrollLeft > 2);
+    tabsScroll.classList.toggle(
+      'has-fade-right',
+      overflow && tabsScroll.scrollLeft + tabsScroll.clientWidth < tabsScroll.scrollWidth - 2,
+    );
+  };
+  const scrollActiveTabIntoView = (behavior = 'auto') => {
+    requestAnimationFrame(() => {
+      const activeBtn = tabsScroll.querySelector('.note-tab.active');
+      activeBtn?.scrollIntoView?.({ behavior, block: 'nearest', inline: 'nearest' });
+      syncTabsFade();
+    });
+  };
+  tabsScroll.addEventListener('scroll', syncTabsFade, { passive: true });
+  const detachTabsHScroll = attachHorizontalScroll(tabsScroll);
+  const tabsResizeObserver =
+    typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncTabsFade) : null;
+  tabsResizeObserver?.observe(tabsScroll);
   const renameTabBtn = document.createElement('button');
   renameTabBtn.type = 'button';
   renameTabBtn.className = 'note-tab-rename';
@@ -1385,7 +1410,14 @@ function renderNoteBody(bodyEl, widget, state) {
   toggleToolbarBtn.className = `note-tab-fmt-toggle${widget.data.toolbarHidden ? '' : ' is-active'}`;
   toggleToolbarBtn.title = t('editor.toggleToolbarTitle');
   toggleToolbarBtn.appendChild(makeFormatToggleSvg());
-  tabsRow.append(tabsScroll, renameTabBtn, addTabBtn, toggleToolbarBtn);
+
+  const pinTabBtn = document.createElement('button');
+  pinTabBtn.type = 'button';
+  pinTabBtn.className = 'note-tab-pin-toggle';
+  pinTabBtn.appendChild(
+    svgIcon(['M12 17v5', 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'], 13)
+  );
+  tabsRow.append(tabsScroll, renameTabBtn, addTabBtn, toggleToolbarBtn, pinTabBtn);
 
   const editorHost = document.createElement('div');
   editorHost.style.display = 'flex';
@@ -1408,13 +1440,46 @@ function renderNoteBody(bodyEl, widget, state) {
   bodyEl.appendChild(shell);
 
   let saveTimer = null;
+  let syncEmitTimer = null;
   let dirty = false;
+  let applyingRemoteSync = false;
 
   const getActiveTab = () => {
     const found = widget.data.tabs.find((tabItem) => tabItem.id === widget.data.activeTabId);
     if (found) return found;
     widget.data.activeTabId = widget.data.tabs[0].id;
     return widget.data.tabs[0];
+  };
+
+  const syncPinBtnState = () => {
+    const tab = getActiveTab();
+    const isPinned = pinnedNoteIds.has(makeNotePinId(widget.id, tab.id));
+    pinTabBtn.classList.toggle('is-active', isPinned);
+    pinTabBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
+    const title = isPinned ? t('note.unpinNoteTitle') : t('note.pinNoteTitle');
+    pinTabBtn.title = title;
+    pinTabBtn.setAttribute('aria-label', title);
+  };
+
+  const schedulePinnedSync = (tab) => {
+    const pinId = makeNotePinId(widget.id, tab.id);
+    if (!pinnedNoteIds.has(pinId)) return;
+    if (syncEmitTimer !== null) clearTimeout(syncEmitTimer);
+    syncEmitTimer = setTimeout(() => {
+      syncEmitTimer = null;
+      emitNoteSyncToPinned(pinId, tab, state.spaceId, widget.id, 'main');
+    }, 200);
+  };
+
+  const flushPinnedSyncNow = (tab) => {
+    if (syncEmitTimer !== null) {
+      clearTimeout(syncEmitTimer);
+      syncEmitTimer = null;
+    }
+    const pinId = makeNotePinId(widget.id, tab.id);
+    if (pinnedNoteIds.has(pinId)) {
+      emitNoteSyncToPinned(pinId, tab, state.spaceId, widget.id, 'main');
+    }
   };
 
   const updateStats = (stats) => {
@@ -1451,18 +1516,22 @@ function renderNoteBody(bodyEl, widget, state) {
     placeholder: t('editor.placeholder'),
     toolbarVisible: !widget.data.toolbarHidden,
     onChange: (html, stats) => {
+      if (applyingRemoteSync) return;
       const tab = getActiveTab();
       tab.content = html;
       tab.rich = true;
       updateStats(stats);
       scheduleSave();
+      schedulePinnedSync(tab);
     },
     onBlur: (html, stats) => {
+      if (applyingRemoteSync) return;
       const tab = getActiveTab();
       tab.content = html;
       tab.rich = true;
       updateStats(stats);
       flushSave();
+      flushPinnedSyncNow(tab);
     },
     onOpenExternalUrl: (url) => {
       queuePanelInvoke('open_local_path', { path: url });
@@ -1488,6 +1557,36 @@ function renderNoteBody(bodyEl, widget, state) {
     widget.data.toolbarHidden = !nextVisible;
     toggleToolbarBtn.classList.toggle('is-active', nextVisible);
     saveWidgets(state.spaceId, state.widgets);
+  });
+
+  pinTabBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+
+  pinTabBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const tab = getActiveTab();
+    tab.content = editor.getHtml();
+    tab.rich = true;
+    flushSave();
+    const pinId = makeNotePinId(widget.id, tab.id);
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') {
+      console.error('Slate: Tauri invoke unavailable for pinned note toggle');
+      return;
+    }
+    if (pinnedNoteIds.has(pinId)) {
+      invoke('notes_pin_close', { noteId: pinId }).catch((err) => {
+        console.error('Slate: notes_pin_close failed:', err);
+      });
+    } else {
+      invoke('notes_pin_open', {
+        noteId: pinId,
+        title: translateDefaultNoteTabTitle(tab.title),
+      }).catch((err) => {
+        console.error('Slate: notes_pin_open failed:', err);
+      });
+    }
   });
 
   copyBtn.addEventListener('click', async () => {
@@ -1534,6 +1633,7 @@ function renderNoteBody(bodyEl, widget, state) {
       if (save && next) {
         tab.title = next;
         saveWidgets(state.spaceId, state.widgets);
+        flushPinnedSyncNow(tab);
       }
       inp.remove();
       label.textContent = tab.title;
@@ -1556,7 +1656,7 @@ function renderNoteBody(bodyEl, widget, state) {
     inp.addEventListener('blur', () => commit(true));
   };
 
-  const renderTabs = () => {
+  const renderTabs = ({ scrollBehavior = 'auto' } = {}) => {
     tabsScroll.replaceChildren();
     const active = getActiveTab();
 
@@ -1568,8 +1668,9 @@ function renderNoteBody(bodyEl, widget, state) {
 
       const label = document.createElement('span');
       label.className = 'note-tab-title';
-      label.textContent = translateDefaultNoteTabTitle(tab.title);
-      label.title = t('note.tabRenameHint');
+      const displayTitle = translateDefaultNoteTabTitle(tab.title);
+      label.textContent = displayTitle;
+      label.title = `${displayTitle}\n${t('note.tabRenameHint')}`;
 
       btn.addEventListener('click', (e) => {
         if (e.target.closest('.note-tab-close, input')) return;
@@ -1581,7 +1682,9 @@ function renderNoteBody(bodyEl, widget, state) {
         tabsScroll.querySelectorAll('.note-tab').forEach((el) => {
           el.classList.toggle('active', el.dataset.tabId === tab.id);
         });
+        scrollActiveTabIntoView('smooth');
         loadActiveTabIntoEditor();
+        syncPinBtnState();
       });
 
       btn.addEventListener('dblclick', (e) => {
@@ -1616,6 +1719,7 @@ function renderNoteBody(bodyEl, widget, state) {
           }
           flushSave();
           saveWidgets(state.spaceId, state.widgets);
+          closePinnedNotesForTabs(widget.id, [tab]);
           deleteOrphanedNoteMedia(mediaToCheck);
           renderTabs();
           loadActiveTabIntoEditor();
@@ -1625,6 +1729,8 @@ function renderNoteBody(bodyEl, widget, state) {
 
       tabsScroll.appendChild(btn);
     });
+    syncPinBtnState();
+    scrollActiveTabIntoView(scrollBehavior);
   };
 
   renameTabBtn.addEventListener('click', () => {
@@ -1644,7 +1750,7 @@ function renderNoteBody(bodyEl, widget, state) {
     widget.data.tabs.push(newTab);
     widget.data.activeTabId = newTab.id;
     saveWidgets(state.spaceId, state.widgets);
-    renderTabs();
+    renderTabs({ scrollBehavior: 'smooth' });
     loadActiveTabIntoEditor();
     editor.focus();
   });
@@ -1669,20 +1775,85 @@ function renderNoteBody(bodyEl, widget, state) {
     }
   });
 
+  state.noteSelectTabMap?.set(widget.id, (tabId) => {
+    getActiveTab().content = editor.getHtml();
+    flushSave();
+    const target = widget.data.tabs.find((tab) => tab.id === tabId) || getActiveTab();
+    if (target) {
+      widget.data.activeTabId = target.id;
+      saveWidgets(state.spaceId, state.widgets);
+      renderTabs({ scrollBehavior: 'smooth' });
+      loadActiveTabIntoEditor();
+      syncPinBtnState();
+    }
+    editor.focus();
+  });
+
+  state.noteCreateTabMap?.set(widget.id, ({ title, content, focusEditor } = {}) => {
+    getActiveTab().content = editor.getHtml();
+    flushSave();
+    const used = new Set(widget.data.tabs.map((x) => x.id));
+    const cleanTitle = String(title || '').trim() || t('note.defaultTabTitle', { index: widget.data.tabs.length + 1 });
+    const newTab = {
+      id: generateId(used),
+      title: cleanTitle,
+      content: appendPlainTextToRichHtml('', String(content || '')),
+      rich: true
+    };
+    widget.data.tabs.push(newTab);
+    widget.data.activeTabId = newTab.id;
+    saveWidgets(state.spaceId, state.widgets);
+    flushStorageSync().catch?.(() => {});
+    renderTabs({ scrollBehavior: 'smooth' });
+    loadActiveTabIntoEditor();
+    if (focusEditor) editor.focus();
+    return newTab.id;
+  });
+
   state.noteFlushMap?.set(widget.id, () => {
     getActiveTab().content = editor.getHtml();
     flushSave();
   });
 
   state.noteCleanupMap?.set(widget.id, () => {
+    detachTabsHScroll();
+    tabsResizeObserver?.disconnect();
+    if (syncEmitTimer !== null) {
+      clearTimeout(syncEmitTimer);
+      syncEmitTimer = null;
+    }
     flushSave();
     editor.destroy();
+  });
+
+  state.notePinUiSyncMap?.set(widget.id, syncPinBtnState);
+
+  state.noteRemoteApplyMap?.set(widget.id, ({ tabId, title, content }) => {
+    const tab = widget.data.tabs.find((x) => x.id === tabId);
+    if (!tab) return;
+    if (typeof title === 'string' && title.trim()) {
+      tab.title = title.trim();
+      const tabBtn = tabsScroll.querySelector(`.note-tab[data-tab-id="${CSS.escape(tabId)}"] .note-tab-title`);
+      if (tabBtn && !tabBtn.closest('.note-tab')?.dataset?.renaming) {
+        tabBtn.textContent = translateDefaultNoteTabTitle(tab.title);
+      }
+    }
+    if (widget.data.activeTabId === tabId && typeof content === 'string' && content !== editor.getHtml()) {
+      applyingRemoteSync = true;
+      try {
+        editor.setHtml(content);
+        updateStats(editor.getStats());
+      } finally {
+        applyingRemoteSync = false;
+      }
+    }
   });
 
   state.langSyncMap?.set(widget.id, () => {
     renameTabBtn.title = t('note.renameTabTitle');
     addTabBtn.title = t('note.newTabTitle');
     toggleToolbarBtn.title = t('editor.toggleToolbarTitle');
+    syncPinBtnState();
     copyBtn.textContent = t('common.copy');
     copyBtn.title = t('editor.copyTextTitle');
     editor.refreshLanguage();
@@ -2177,16 +2348,7 @@ function renderWebClipBody(bodyEl, widget, state) {
 
   const tabsStrip = document.createElement('div');
   tabsStrip.className = 'web-tabs-strip';
-  tabsStrip.addEventListener(
-    'wheel',
-    (e) => {
-      if (Math.abs(e.deltaY) > 0 && tabsStrip.scrollWidth > tabsStrip.clientWidth) {
-        e.preventDefault();
-        tabsStrip.scrollLeft += e.deltaY;
-      }
-    },
-    { passive: false }
-  );
+  attachHorizontalScroll(tabsStrip);
 
   const actionsEl = document.createElement('div');
   actionsEl.className = 'web-toolbar-actions';
@@ -3799,6 +3961,9 @@ export function closeSpaceWindow(spaceId, widgetId) {
       removedMediaIds.push(...removedWidget.data.items.flatMap((it) => extractMediaIdsFromHtml(it.noteHtml)));
     }
   }
+  if (removedWidget?.type === 'note') {
+    closePinnedNotesForTabs(widgetId, removedWidget.data?.tabs || []);
+  }
   state.noteCleanupMap?.get(widgetId)?.();
   state.widgets = state.widgets.filter((w) => w.id !== widgetId);
   if (removedMediaIds.length > 0) deleteOrphanedNoteMedia(removedMediaIds);
@@ -3808,6 +3973,10 @@ export function closeSpaceWindow(spaceId, widgetId) {
   state.webClipUiMap?.delete(widgetId);
   state.checklistAppendMap?.delete(widgetId);
   state.noteAppendMap?.delete(widgetId);
+  state.noteSelectTabMap?.delete(widgetId);
+  state.noteCreateTabMap?.delete(widgetId);
+  state.notePinUiSyncMap?.delete(widgetId);
+  state.noteRemoteApplyMap?.delete(widgetId);
   state.noteFlushMap?.delete(widgetId);
   state.noteCleanupMap?.delete(widgetId);
   state.occludedMap?.delete(widgetId);
@@ -4623,6 +4792,7 @@ export function initWorkspaceGrid(spaceId) {
   const minimizedDock = document.createElement('div');
   minimizedDock.className = 'minimized-dock';
   minimizedDock.hidden = true;
+  attachHorizontalScroll(minimizedDock);
 
   container.append(grid, minimizedDock);
 
@@ -4642,6 +4812,10 @@ export function initWorkspaceGrid(spaceId) {
     webClipUiMap: new Map(),
     checklistAppendMap: new Map(),
     noteAppendMap: new Map(),
+    noteSelectTabMap: new Map(),
+    noteCreateTabMap: new Map(),
+    notePinUiSyncMap: new Map(),
+    noteRemoteApplyMap: new Map(),
     noteFlushMap: new Map(),
     noteCleanupMap: new Map(),
     occludedMap: new Map(),
@@ -4686,6 +4860,7 @@ function bindClipperEvents() {
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen !== 'function') return;
   clipperEventsBound = true;
+  bindPinnedNoteEvents();
 
   listen('slate:clipper-selected', (event) => {
     const payload = event?.payload;
@@ -5116,3 +5291,469 @@ window.addEventListener('beforeunload', () => {
     for (const flushFn of spState.noteFlushMap?.values() || []) flushFn();
   }
 });
+
+function makeNotePinId(widgetId, tabId) {
+  return `${widgetId}::${tabId}`;
+}
+
+function parseNotePinId(noteId) {
+  const raw = String(noteId || '');
+  const sep = raw.indexOf('::');
+  if (sep < 0) return { widgetId: raw, tabId: '' };
+  return { widgetId: raw.slice(0, sep), tabId: raw.slice(sep + 2) };
+}
+
+function refreshPinnedNoteButtons() {
+  for (const spState of spaces.values()) {
+    for (const syncFn of spState.notePinUiSyncMap?.values() || []) {
+      syncFn();
+    }
+  }
+}
+
+function emitNoteSyncToPinned(noteId, tab, spaceId, widgetId, origin = 'main') {
+  const emit = window.__TAURI__?.event?.emit;
+  if (typeof emit !== 'function' || !pinnedNoteIds.has(noteId)) return;
+  emit('slate:pinned-note-sync', {
+    noteId,
+    spaceId,
+    widgetId,
+    tabId: tab.id,
+    title: tab.title,
+    content: tab.content,
+    origin,
+  }).catch(() => {});
+}
+
+function closePinnedNotesForTabs(widgetId, tabs) {
+  if (!Array.isArray(tabs) || tabs.length === 0) return;
+  const emit = window.__TAURI__?.event?.emit;
+  for (const tab of tabs) {
+    if (!tab?.id) continue;
+    const pinId = makeNotePinId(widgetId, tab.id);
+    if (!pinnedNoteIds.has(pinId)) continue;
+    if (typeof emit === 'function') {
+      emit('slate:pinned-note-deleted', { noteId: pinId }).catch(() => {});
+    }
+    window.__TAURI__?.core?.invoke?.('notes_pin_close', { noteId: pinId })?.catch?.((err) => {
+      console.error('Slate: notes_pin_close failed:', err);
+    });
+  }
+}
+
+function findNoteTabByPinId(noteId) {
+  const { widgetId, tabId } = parseNotePinId(noteId);
+  if (!widgetId) return null;
+  for (const spState of spaces.values()) {
+    const widget = spState.widgets.find((w) => w.id === widgetId && w.type === 'note');
+    if (!widget || !Array.isArray(widget.data?.tabs)) continue;
+    const tab = tabId ? widget.data.tabs.find((x) => x.id === tabId) : widget.data.tabs[0];
+    if (tab) return { state: spState, widget, tab };
+  }
+  return null;
+}
+
+function bindPinnedNoteEvents() {
+  if (pinnedNoteListenersBound) return;
+  const listen = window.__TAURI__?.event?.listen;
+  const emit = window.__TAURI__?.event?.emit;
+  if (typeof listen !== 'function') return;
+  pinnedNoteListenersBound = true;
+
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function') {
+    invoke('notes_pin_list')
+      .then((list) => {
+        pinnedNoteIds.clear();
+        if (Array.isArray(list)) {
+          for (const id of list) {
+            if (typeof id === 'string' && id) pinnedNoteIds.add(id);
+          }
+        }
+        refreshPinnedNoteButtons();
+      })
+      .catch(() => {});
+  }
+
+  listen('slate:pinned-notes-changed', (ev) => {
+    pinnedNoteIds.clear();
+    const list = ev?.payload?.noteIds;
+    if (Array.isArray(list)) {
+      for (const id of list) {
+        if (typeof id === 'string' && id) pinnedNoteIds.add(id);
+      }
+    }
+    refreshPinnedNoteButtons();
+  });
+
+  listen('slate:pinned-note-request', (ev) => {
+    const noteId = ev?.payload?.noteId;
+    if (!noteId || typeof emit !== 'function') return;
+    const found = findNoteTabByPinId(noteId);
+    if (!found) {
+      emit('slate:pinned-note-deleted', { noteId }).catch(() => {});
+      return;
+    }
+    ensureNoteTabMigrated(found.tab);
+    emit('slate:pinned-note-sync', {
+      noteId,
+      spaceId: found.state.spaceId,
+      widgetId: found.widget.id,
+      tabId: found.tab.id,
+      title: found.tab.title,
+      content: found.tab.content,
+      origin: 'main',
+    }).catch(() => {});
+  });
+
+  listen('slate:pinned-note-update', (ev) => {
+    const payload = ev?.payload;
+    if (!payload?.noteId) return;
+    const found = findNoteTabByPinId(payload.noteId);
+    if (!found) {
+      if (typeof emit === 'function') {
+        emit('slate:pinned-note-deleted', { noteId: payload.noteId }).catch(() => {});
+      }
+      return;
+    }
+    const { state: spState, widget, tab } = found;
+    let changed = false;
+    if (typeof payload.title === 'string' && payload.title.trim() && payload.title.trim() !== tab.title) {
+      tab.title = payload.title.trim();
+      changed = true;
+    }
+    if (typeof payload.content === 'string' && payload.content !== tab.content) {
+      tab.content = payload.content;
+      tab.rich = true;
+      changed = true;
+    }
+    if (changed) {
+      spState.noteRemoteApplyMap?.get(widget.id)?.({
+        tabId: tab.id,
+        title: tab.title,
+        content: tab.content,
+      });
+      saveWidgets(spState.spaceId, spState.widgets);
+    }
+  });
+}
+
+export function findSpaceWithWidget(type) {
+  if (!type) return null;
+  for (const [spaceId, spState] of spaces.entries()) {
+    if (spaceId === 'games') continue;
+    if (spState.widgets.some((w) => w.type === type)) return spaceId;
+  }
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(STORAGE_PREFIX)) continue;
+      const spaceId = key.slice(STORAGE_PREFIX.length);
+      if (!spaceId || spaceId === 'games') continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.some((w) => w && w.type === type)) {
+        return spaceId;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+export function getWidgetCardElement(spaceId, widgetId) {
+  return spaces.get(spaceId)?.cardMap?.get(widgetId) || null;
+}
+
+export function selectNoteTab(spaceId, widgetId, tabId) {
+  const fn = spaces.get(spaceId)?.noteSelectTabMap?.get(widgetId);
+  if (typeof fn === 'function') fn(tabId);
+}
+
+function formatOcrNoteTitle(now = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `OCR \u00b7 ${p(now.getDate())}.${p(now.getMonth() + 1)} ${p(now.getHours())}:${p(now.getMinutes())}`;
+}
+
+export function moveWidgetToSpace(fromSpaceId, toSpaceId, widgetId) {
+  if (!fromSpaceId || !toSpaceId || !widgetId) return null;
+  if (fromSpaceId === toSpaceId) {
+    activateSpaceWindow(toSpaceId, widgetId);
+    return spaces.get(toSpaceId)?.widgets?.find((w) => w.id === widgetId) || null;
+  }
+  const fromState = spaces.get(fromSpaceId);
+  const toState = spaces.get(toSpaceId);
+  if (!fromState || !toState) return null;
+
+  const widget = fromState.widgets.find((w) => w.id === widgetId);
+  if (!widget) return null;
+
+  if (widget.type === 'note') {
+    fromState.noteFlushMap?.get(widgetId)?.();
+  }
+  if (widget.type === 'checklist' && isChecklistDrawerOpenForWidget(widgetId)) {
+    closeChecklistItemDrawer({ immediate: true });
+  }
+  fromState.noteCleanupMap?.get(widgetId)?.();
+  if (isLazyWidgetType(widget.type)) {
+    cleanupLazyWidget(widgetId, widget.type);
+  } else {
+    cleanupWidgetResources(widgetId);
+  }
+
+  const oldCard = fromState.cardMap.get(widgetId);
+  const oldWebHost = fromState.webHostMap?.get(widgetId);
+  if (oldWebHost) fromState.resizeObserver?.unobserve(oldWebHost);
+  oldCard?.remove();
+
+  fromState.widgets = fromState.widgets.filter((w) => w.id !== widgetId);
+  fromState.cardMap.delete(widgetId);
+  fromState.webHostMap?.delete(widgetId);
+  fromState.changeDotMap?.delete(widgetId);
+  fromState.webClipUiMap?.delete(widgetId);
+  fromState.checklistAppendMap?.delete(widgetId);
+  fromState.noteAppendMap?.delete(widgetId);
+  fromState.noteSelectTabMap?.delete(widgetId);
+  fromState.noteCreateTabMap?.delete(widgetId);
+  fromState.notePinUiSyncMap?.delete(widgetId);
+  fromState.noteRemoteApplyMap?.delete(widgetId);
+  fromState.noteFlushMap?.delete(widgetId);
+  fromState.noteCleanupMap?.delete(widgetId);
+  fromState.occludedMap?.delete(widgetId);
+  fromState.maxBtnSyncMap?.delete(widgetId);
+  fromState.langSyncMap?.delete(widgetId);
+  fromState.checklistSyncMap?.delete(widgetId);
+  if (fromState.focusedId === widgetId) {
+    fromState.focusedId = pickTopVisibleWidgetId(fromState);
+  }
+  applyAllPositions(fromState);
+  renderMinimizedDock(fromState);
+  syncEmptyHint(fromState);
+  saveWidgets(fromSpaceId, fromState.widgets);
+  dispatchLayoutEvent('slate:layout-changed', { spaceId: fromSpaceId });
+  dispatchLayoutEvent('slate:windows-updated', { spaceId: fromSpaceId });
+
+  const existingIds = new Set(toState.widgets.map((w) => w.id));
+  if (existingIds.has(widget.id)) {
+    widget.id = generateId(existingIds);
+  }
+  const { width: canvasW, height: canvasH } = getCanvasSize(toState.grid);
+  const meta = WIDGET_META[widget.type];
+  const winWidth = Math.min(widget.width || meta?.width || 420, Math.max(meta?.minW || DEFAULT_MIN_W, canvasW - 32));
+  const winHeight = Math.min(widget.height || meta?.height || 320, Math.max(meta?.minH || DEFAULT_MIN_H, canvasH - 32));
+  const origin = computeCascadeOrigin(toState, winWidth, winHeight);
+
+  toState.topZ += 1;
+  widget.width = winWidth;
+  widget.height = winHeight;
+  widget.x = origin.x;
+  widget.y = origin.y;
+  widget.zIndex = toState.topZ;
+  widget.minimized = false;
+
+  toState.widgets.push(widget);
+  syncEmptyHint(toState);
+  const newCard = createWidgetCard(widget, toState);
+  toState.cardMap.set(widget.id, newCard);
+  toState.grid.appendChild(newCard);
+  focusWidget(toState, widget.id, false);
+  renderMinimizedDock(toState);
+  saveWidgets(toSpaceId, toState.widgets);
+  dispatchLayoutEvent('slate:layout-changed', { spaceId: toSpaceId });
+  dispatchLayoutEvent('slate:windows-updated', { spaceId: toSpaceId });
+  return widget;
+}
+
+export function createNoteFromText({ title, content, source, spaceId, focusMain = false } = {}) {
+  const cleanContent = String(content || '').trim();
+  if (!cleanContent) return null;
+
+  const resolvedTitle = String(title || '').trim()
+    || (source === 'ocr' ? formatOcrNoteTitle() : t('note.defaultTabTitle', { index: 1 }));
+
+  let state = null;
+  if (spaceId && spaceId !== 'games' && spaces.has(spaceId)) {
+    state = spaces.get(spaceId);
+  }
+  if (!state && (!spaceId || spaceId === 'games')) {
+    for (const [sid, spState] of spaces.entries()) {
+      if (sid !== 'games' && spState.widgets.some((w) => w.type === 'note')) {
+        state = spState;
+        break;
+      }
+    }
+    if (!state) {
+      state = spaces.get('study') || Array.from(spaces.values()).find((s) => s.spaceId !== 'games') || null;
+    }
+  }
+
+  if (state) {
+    let widget = state.widgets.find((w) => w.type === 'note');
+    if (!widget) {
+      widget = addWidget(state.spaceId, 'note');
+    }
+    if (!widget) return null;
+
+    const liveCreate = state.noteCreateTabMap?.get(widget.id);
+    if (typeof liveCreate === 'function') {
+      const tabId = liveCreate({
+        title: resolvedTitle,
+        content: cleanContent,
+        focusEditor: Boolean(focusMain),
+      });
+      return { spaceId: state.spaceId, widgetId: widget.id, tabId };
+    }
+
+    if (!Array.isArray(widget.data?.tabs) || widget.data.tabs.length === 0) {
+      widget.data = normalizeWidgetData('note', widget.data);
+    }
+    const used = new Set(widget.data.tabs.map((x) => x.id));
+    const newTab = {
+      id: generateId(used),
+      title: resolvedTitle,
+      content: appendPlainTextToRichHtml('', cleanContent),
+      rich: true,
+    };
+    widget.data.tabs.push(newTab);
+    widget.data.activeTabId = newTab.id;
+    saveWidgets(state.spaceId, state.widgets);
+    flushStorageSync().catch?.(() => {});
+    return { spaceId: state.spaceId, widgetId: widget.id, tabId: newTab.id };
+  }
+
+  // Fallback when no modular workspace is mounted yet (e.g., cold start on Games tab).
+  const fallbackSpaceId = (spaceId && spaceId !== 'games')
+    ? spaceId
+    : (findSpaceWithWidget('note') || 'study');
+  let widgets = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + fallbackSpaceId);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) widgets = parsed;
+  } catch {
+    widgets = [];
+  }
+  let noteWidget = widgets.find((w) => w && w.type === 'note');
+  if (!noteWidget) {
+    const meta = WIDGET_META.note;
+    const usedWids = new Set(widgets.map((w) => w?.id).filter(Boolean));
+    noteWidget = {
+      id: generateId(usedWids),
+      type: 'note',
+      title: meta ? t(meta.titleKey) : 'Note',
+      x: 32,
+      y: 32,
+      width: meta?.width || 420,
+      height: meta?.height || 340,
+      zIndex: widgets.length + 1,
+      minimized: false,
+      maximized: false,
+      data: normalizeWidgetData('note', {}),
+    };
+    widgets.push(noteWidget);
+  }
+  if (!Array.isArray(noteWidget.data?.tabs) || noteWidget.data.tabs.length === 0) {
+    noteWidget.data = normalizeWidgetData('note', noteWidget.data);
+  }
+  const used = new Set(noteWidget.data.tabs.map((x) => x.id));
+  const newTab = {
+    id: generateId(used),
+    title: resolvedTitle,
+    content: appendPlainTextToRichHtml('', cleanContent),
+    rich: true,
+  };
+  noteWidget.data.tabs.push(newTab);
+  noteWidget.data.activeTabId = newTab.id;
+  saveWidgets(fallbackSpaceId, widgets);
+  flushStorageSync().catch?.(() => {});
+  return { spaceId: fallbackSpaceId, widgetId: noteWidget.id, tabId: newTab.id };
+}
+
+export async function addPathToSpaceShelf({ path, name, spaceId, invoke } = {}) {
+  const cleanPath = String(path || '').trim();
+  if (!cleanPath) return { added: 0, duplicate: false };
+
+  const targetSpace = (spaceId && spaceId !== 'games')
+    ? spaceId
+    : (findSpaceWithWidget('shelf') || 'study');
+  const state = spaces.get(targetSpace);
+
+  if (state) {
+    let widget = state.widgets.find((w) => w.type === 'shelf');
+    if (!widget) {
+      widget = addWidget(state.spaceId, 'shelf');
+    }
+    if (!widget) return { added: 0, duplicate: false };
+    const res = await addPathsToShelfWidget(widget.id, [cleanPath], '');
+    flushStorageSync().catch?.(() => {});
+    if (res && typeof res.added === 'number') {
+      return { added: res.added, duplicate: res.added === 0 && res.duplicates > 0 };
+    }
+    return { added: 1, duplicate: false };
+  }
+
+  // Fallback when modular space is not mounted yet.
+  let widgets = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + targetSpace);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) widgets = parsed;
+  } catch {
+    widgets = [];
+  }
+  let shelfWidget = widgets.find((w) => w && w.type === 'shelf');
+  if (!shelfWidget) {
+    const meta = WIDGET_META.shelf;
+    const usedIds = new Set(widgets.map((w) => w?.id).filter(Boolean));
+    shelfWidget = {
+      id: generateId(usedIds),
+      type: 'shelf',
+      title: meta ? t(meta.titleKey) : 'Shelf',
+      x: 32,
+      y: 32,
+      width: meta?.width || 360,
+      height: meta?.height || 320,
+      zIndex: widgets.length + 1,
+      minimized: false,
+      maximized: false,
+      data: normalizeWidgetData('shelf', {}),
+    };
+    widgets.push(shelfWidget);
+  }
+  if (!Array.isArray(shelfWidget.data?.items)) {
+    shelfWidget.data = normalizeWidgetData('shelf', shelfWidget.data);
+  }
+  const lower = cleanPath.replace(/\//g, '\\').toLowerCase();
+  if (shelfWidget.data.items.some((it) => String(it?.path || '').replace(/\//g, '\\').toLowerCase() === lower)) {
+    return { added: 0, duplicate: true };
+  }
+  let info = null;
+  if (typeof invoke === 'function') {
+    try {
+      info = await invoke('inspect_shelf_path', { path: cleanPath });
+    } catch {
+      info = null;
+    }
+  }
+  const fileName = cleanPath.split(/[\\/]/).pop() || cleanPath;
+  const dot = fileName.lastIndexOf('.');
+  const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : '';
+  const isApp = ['exe', 'lnk', 'bat', 'cmd', 'appref-ms'].includes(ext);
+  const usedItemIds = new Set(shelfWidget.data.items.map((x) => x.id));
+  shelfWidget.data.items.push({
+    id: generateId(usedItemIds),
+    path: cleanPath,
+    name: String(info?.name || name || (isApp ? fileName.replace(/\.[^.]+$/, '') : fileName)).trim(),
+    customName: '',
+    kind: info?.kind || (isApp ? 'app' : 'file'),
+    categoryId: null,
+    icon: typeof info?.iconDataUrl === 'string' && info.iconDataUrl.startsWith('data:image/') ? info.iconDataUrl : null,
+    isDir: info?.kind === 'folder',
+    ext,
+  });
+  saveWidgets(targetSpace, widgets);
+  flushStorageSync().catch?.(() => {});
+  return { added: 1, duplicate: false };
+}

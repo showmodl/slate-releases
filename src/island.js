@@ -12,6 +12,9 @@ import {
   classifyIslandToastCategory,
   invalidateCustomSoundCache,
 } from './island-sounds.js';
+import { initDiagnosticsLogger } from './diagnostics-logger.js';
+
+initDiagnosticsLogger({ windowLabel: 'dynamic_island' });
 
 const AUTO_HIDE_MS = 3500;
 const HIDE_ANIM_MS = 240;
@@ -773,6 +776,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const isMicToast = kind === 'mic_muted' || kind === 'mic_unmuted';
     const isOcrToast = kind === 'ocr_ok' || kind === 'ocr_empty' || kind === 'ocr_note_saved';
     const isKeepAwakeToast = kind === 'keep_awake_done';
+    const isDiagMarkerToast = kind === 'diag_marker';
     const isPomodoroToast =
       kind === 'pomodoro_focus' ||
       kind === 'pomodoro_short' ||
@@ -813,6 +817,10 @@ document.addEventListener('DOMContentLoaded', () => {
       icon = '☕';
       title = t('keepAwake.finishedToast');
       subtitle = '';
+    } else if (isDiagMarkerToast) {
+      badge = t('diagnostics.toastBadge');
+      title = t('diagnostics.toastMarkedTitle');
+      subtitle = t('diagnostics.toastMarkedSub');
     } else if (isPomodoroToast) {
       capsule.classList.add('island-toast-pomodoro');
       badge = 'POMODORO';
@@ -895,6 +903,8 @@ document.addEventListener('DOMContentLoaded', () => {
         toastIconEl.replaceChildren(makeMicToastSvg(kind === 'mic_muted'));
       } else if (isOcrToast) {
         toastIconEl.textContent = kind === 'ocr_ok' || kind === 'ocr_note_saved' ? '✓' : '○';
+      } else if (isDiagMarkerToast) {
+        toastIconEl.textContent = '✓';
       } else if (isPomodoroToast) {
         toastIconEl.replaceChildren(makePomodoroToastSvg(kind === 'pomodoro_focus'));
       } else if (isDeadlineReminder || isDeadlineExpired) {
@@ -1025,7 +1035,9 @@ document.addEventListener('DOMContentLoaded', () => {
     renderActiveToastText(item);
     if (!item._soundPlayed) {
       item._soundPlayed = true;
-      playIslandSound(classifyIslandToastCategory(item, false));
+      if (item.sound !== 'none') {
+        playIslandSound(classifyIslandToastCategory(item, false));
+      }
     }
 
     const isInteractive = Boolean(
@@ -1473,6 +1485,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
       if (activeLayer === 'media' && !islandSleeping && isVisible) {
+        playIslandSound('mic');
         armAutoHideTimer();
         return;
       }
@@ -1487,6 +1500,7 @@ document.addEventListener('DOMContentLoaded', () => {
           showToastItem(item);
           return;
         }
+        playIslandSound('mic');
         return;
       }
       showToastItem(item);
@@ -2803,7 +2817,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (micBtn.disabled) return;
     clearAutoHideTimer();
     invoke('toggle_mic_mute', { showToast: false })
-      .then((status) => applyMicStatus(status))
+      .then((status) => {
+        applyMicStatus(status);
+        if (status?.available) playIslandSound('mic');
+      })
       .catch(() => {})
       .finally(() => {
         if (!islandSleeping && isVisible && activeLayer === 'media') {

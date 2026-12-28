@@ -293,7 +293,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
   const buildStep1 = (slide) => {
     const visual = el('div', 'slate-tour-visual is-guide');
     const row = el('div', 'tour-mini-chips');
-    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', currentVersion ? `v${currentVersion}` : 'v2.4.0'));
+    row.append(makeSlateMark(), makeKbd(hotkeys.toggleMain), el('span', 'tour-mini-chip', currentVersion ? `v${currentVersion}` : 'v2.7.0'));
     const shells = el('div', 'tour-mini-dock');
     SHELL_NAMES.forEach((name, idx) => {
       shells.appendChild(el('span', `tour-mini-pill${idx === 0 ? ' is-active' : ''}`, name));
@@ -382,7 +382,7 @@ export function openOnboarding({ isReplay = false, currentVersion = '' } = {}) {
     );
   };
 
-  // Step 3: New v2.2 Toolkit (Drop Studio, Image Converter, PDF Tools)
+  // Step 3: Offline Toolkit & Module Bridges (Drop Studio, Image Studio, PDF Tools)
   const buildStep3 = (slide) => {
     const grid = el('div', 'tour-v22-grid');
     const tools = [

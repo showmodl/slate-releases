@@ -1,3 +1,4 @@
+mod audio_diagnostics;
 mod backup;
 mod clipboard;
 mod diagnostics;
@@ -192,7 +193,9 @@ pub fn run() {
         .manage(pinned_notes::PinnedNotesState::default())
         .manage(drop_studio::DropServerState::default())
         .setup(|app| {
+            diagnostics::install_panic_hook();
             diagnostics::mark_process_started();
+            diagnostics::init_flight_recorder(app.handle());
             let initial_settings = settings::load_settings_from_disk(app.handle());
             if let Ok(mut guard) = app.state::<settings::SettingsState>().0.lock() {
                 *guard = initial_settings.clone();
@@ -238,6 +241,15 @@ pub fn run() {
                 let _ = app.emit("slate://main-wake", ());
             }
             media_audio::start_audio_poller();
+            audio_diagnostics::start_device_change_listener();
+            diagnostics::record_info(
+                "ui",
+                format!(
+                    "Slate v{} started (minimized={})",
+                    env!("CARGO_PKG_VERSION"),
+                    is_minimized || is_legacy_autostart
+                ),
+            );
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -286,6 +298,7 @@ pub fn run() {
             games::scan_games,
             games::launch_game,
             games::pick_custom_game_exe,
+            games::inspect_custom_game_path,
             games::pick_game_cover,
             games::load_game_cover,
             games::delete_game_cover,
@@ -331,6 +344,7 @@ pub fn run() {
             quick_capture::hide_quick_capture,
             quick_capture::submit_quick_capture,
             quick_capture::palette_navigate_item,
+            quick_capture::palette_dispatch_bridge,
             media_audio::get_media_state,
             media_audio::get_media_sessions,
             media_audio::get_main_sleep_state,
@@ -498,7 +512,12 @@ pub fn run() {
             storage::storage_pick_data_dir,
             storage::storage_inspect_dir,
             storage::storage_open_data_dir,
-            diagnostics::diagnostics_get_info
+            diagnostics::diagnostics_get_info,
+            diagnostics::diagnostics_get_compact_report,
+            diagnostics::diagnostics_save_full_log,
+            diagnostics::diagnostics_log_frontend_error,
+            diagnostics::diagnostics_clear_events,
+            diagnostics::mark_bug_moment
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -513,6 +532,8 @@ pub fn run() {
                     }
                 }
                 tauri::RunEvent::Exit => {
+                    diagnostics::record_info("ui", "Slate shutting down");
+                    audio_diagnostics::stop_device_change_listener();
                     keep_awake::shutdown_keep_awake(app_handle);
                     notifications::restore_windows_dnd_on_exit(app_handle);
                     clipboard::stop_clipboard_listener();

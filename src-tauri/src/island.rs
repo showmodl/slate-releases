@@ -792,6 +792,24 @@ pub fn push_keep_awake_finished_toast(app: &tauri::AppHandle) {
     let _ = push_notification_internal(app, payload);
 }
 
+pub fn push_diagnostics_marker_toast(app: &tauri::AppHandle) {
+    let payload = IslandNotificationPayload {
+        id: "diag-marker".to_string(),
+        kind: "diag_marker".to_string(),
+        title: String::new(),
+        subtitle: String::new(),
+        urgency: "calm".to_string(),
+        duration_ms: 2200,
+        sound: "none".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
+        accent_color: None,
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
 pub fn push_screen_tool_toast(
     app: &tauri::AppHandle,
     kind: &str,

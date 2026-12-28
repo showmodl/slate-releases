@@ -1402,7 +1402,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
       existingKeys.add(key);
       candidates.push(cleaned);
     }
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) return { added: 0, duplicates: rawPaths.length };
 
     const activeCat = getActiveCategoryId();
     const bindCategoryId = activeCat !== 'all' ? activeCat : null;
@@ -1449,6 +1449,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     helpers.save();
     renderTabs();
     renderList();
+    return { added: candidates.length, duplicates: rawPaths.length - candidates.length };
   };
 
   const addUrlItem = (url, customTitle = '') => {
@@ -1474,6 +1475,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     helpers.save();
     renderTabs();
     renderList();
+    return { added: candidates.length, duplicates: rawPaths.length - candidates.length };
   };
 
   pickFileBtn.addEventListener('click', async () => {
@@ -1562,7 +1564,7 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
     widget,
     cardEl,
     dropzoneEl,
-    addPaths: (paths) => addLocalPaths(paths),
+    addPaths: (paths, customTitle = '') => addLocalPaths(paths, customTitle),
     refreshLang
   });
   renderTabs();
@@ -2928,6 +2930,12 @@ export function registerExternalDropTarget(widgetId, entry) {
   if (!widgetId || !entry || !entry.dropzoneEl) return;
   bindGlobalShelfDragDrop();
   shelfRegistry.set(widgetId, entry);
+}
+
+export async function addPathsToShelfWidget(widgetId, paths, customTitle = '') {
+  const entry = shelfRegistry.get(widgetId);
+  if (!entry || typeof entry.addPaths !== 'function') return null;
+  return entry.addPaths(paths, customTitle);
 }
 
 export function unregisterExternalDropTarget(widgetId) {

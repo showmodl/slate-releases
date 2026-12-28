@@ -74,25 +74,34 @@ fn build_tray_menu(
     app: &tauri::AppHandle,
     lang: &str,
 ) -> Result<Menu<tauri::Wry>, tauri::Error> {
-    let (open_lbl, island_lbl, capture_lbl, quit_lbl) = match lang {
+    let (open_lbl, island_lbl, capture_lbl, mark_bug_lbl, quit_lbl) = match lang {
         "uk" => (
             "Відкрити Slate",
             "Динамічний острів",
             "Швидкий ввід",
+            "Зафіксувати момент бага",
             "Вихід зі Slate",
         ),
         "ru" => (
             "Открыть Slate",
             "Динамический остров",
             "Быстрый ввод",
+            "Зафиксировать момент бага",
             "Выход из Slate",
         ),
-        _ => ("Open Slate", "Dynamic Island", "Quick Capture", "Quit Slate"),
+        _ => (
+            "Open Slate",
+            "Dynamic Island",
+            "Quick Capture",
+            "Mark bug moment",
+            "Quit Slate",
+        ),
     };
 
     let open_item = MenuItem::with_id(app, "open", open_lbl, true, None::<&str>)?;
     let island_item = MenuItem::with_id(app, "island", island_lbl, true, None::<&str>)?;
     let capture_item = MenuItem::with_id(app, "capture", capture_lbl, true, None::<&str>)?;
+    let mark_bug_item = MenuItem::with_id(app, "mark_bug", mark_bug_lbl, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
 
@@ -102,6 +111,7 @@ fn build_tray_menu(
             &open_item,
             &island_item,
             &capture_item,
+            &mark_bug_item,
             &separator,
             &quit_item,
         ],
@@ -149,6 +159,12 @@ pub fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Erro
                     app,
                     tauri_plugin_global_shortcut::ShortcutState::Pressed,
                 );
+            }
+            "mark_bug" => {
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = crate::diagnostics::capture_bug_moment(&app_handle, Some("tray"), true);
+                });
             }
             "quit" => {
                 app.state::<AppTrayState>()

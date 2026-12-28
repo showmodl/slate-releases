@@ -522,7 +522,48 @@ const ICON_PATHS = {
     '<path d="M12 22a10 10 0 1 0-7.07-2.93"/>',
     '<path d="m9 12 2 2 4-4"/>',
   ],
+  more: [
+    '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+    '<circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+    '<circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+  ],
+  shelf: [
+    '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
+    '<rect x="6" y="4" width="4" height="4" rx="1"/>',
+    '<rect x="13" y="10" width="5" height="4" rx="1"/>',
+  ],
+  games: [
+    '<rect x="2" y="7" width="20" height="10" rx="5"/>',
+    '<path d="M7 12h4"/><path d="M9 10v4"/>',
+    '<circle cx="15.5" cy="11" r="0.8" fill="currentColor" stroke="none"/>',
+    '<circle cx="17.5" cy="13" r="0.8" fill="currentColor" stroke="none"/>',
+  ],
+  image: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<circle cx="9" cy="9.5" r="1.5"/>',
+    '<path d="m21 16-5-5-6 6"/>',
+  ],
+  share: [
+    '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/>',
+    '<path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+  ],
 };
+
+const GAME_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd']);
+const BRIDGE_IMAGE_EXTS = new Set([
+  'png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff', 'tif', 'tga', 'gif', 'ico', 'qoi', 'svg',
+]);
+
+function hasLocalFilePath(item) {
+  return Boolean(item && typeof item.path === 'string' && /^[a-zA-Z]:[\\/]/.test(item.path.trim()));
+}
+
+function getFileExtLower(filePath) {
+  const raw = String(filePath || '').trim();
+  const base = raw.split(/[\\/]/).pop() || '';
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+}
 
 function makeIcon(name, size = 15) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -1705,18 +1746,20 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
       const pinned = pinnedSet.has(item.id);
       const isFileItem = item.kind === 'file';
+      const isAppItem = item.kind === 'app';
+      const isLocalPathItem = (isFileItem || isAppItem) && hasLocalFilePath(item);
       const row = document.createElement('div');
       row.className = `pal-item palette-row${idx === selectedIdx ? ' is-selected' : ''}${item.id === 'power:cancel' ? ' is-danger' : ''}`;
       row.setAttribute('role', 'option');
       row.setAttribute('tabindex', '-1');
       row.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
       row.dataset.index = String(idx);
-      if (isFileItem) {
+      if (isLocalPathItem) {
         row.dataset.filePath = item.path;
         row.title = t('palette.dragFileTooltip');
       }
 
-      if (isFileItem) {
+      if (isLocalPathItem) {
         const grip = document.createElement('span');
         grip.className = 'pal-drag-grip';
         grip.setAttribute('aria-hidden', 'true');
@@ -1783,6 +1826,24 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         actionsWrap.appendChild(revealBtn);
       }
 
+      if (isLocalPathItem) {
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'palette-more-btn';
+        const moreLabel = t('palette.moreActionsTitle');
+        moreBtn.title = moreLabel;
+        moreBtn.setAttribute('aria-label', moreLabel);
+        moreBtn.appendChild(makeIcon('more', 13));
+        moreBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          selectedIdx = idx;
+          updateSelectionVisual();
+          openActionMenu(item, moreBtn);
+        });
+        actionsWrap.appendChild(moreBtn);
+      }
+
       if (!isSlateItem) {
         const pinBtn = document.createElement('button');
         pinBtn.type = 'button';
@@ -1801,7 +1862,16 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       }
 
       row.append(iconWrap, main, catEl, actionsWrap);
-      if (isFileItem) bindFileDrag(row, item);
+      if (isLocalPathItem) {
+        bindFileDrag(row, item);
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          selectedIdx = idx;
+          updateSelectionVisual();
+          openActionMenu(item, row);
+        });
+      }
       row.addEventListener('mouseenter', () => {
         if (selectedIdx !== idx) {
           selectedIdx = idx;
@@ -1990,7 +2060,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   };
 
   const executeRevealFile = async (item) => {
-    if (!item || item.kind !== 'file' || isExecuting) return;
+    if (!item || !hasLocalFilePath(item) || isExecuting) return;
     isExecuting = true;
     try {
       recordPaletteUsage(item.id);
@@ -2003,7 +2073,142 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     }
   };
 
+  let actionMenuState = null;
+
+  const closeActionMenu = () => {
+    if (!actionMenuState) return;
+    actionMenuState.menuEl.remove();
+    window.removeEventListener('pointerdown', actionMenuState.onOutside, true);
+    actionMenuState = null;
+  };
+
+  const buildQuickActions = (item) => {
+    if (!item || (item.kind !== 'file' && item.kind !== 'app') || !hasLocalFilePath(item)) return [];
+    const ext = getFileExtLower(item.path);
+    const isApp = item.kind === 'app';
+    const isDir = Boolean(item.isDir);
+    const actions = [
+      { id: 'add-to-shelf', icon: 'shelf', label: t('palette.actAddToShelf') },
+    ];
+    if (isApp || (!isDir && GAME_EXTS.has(ext))) {
+      actions.push({ id: 'add-to-games', icon: 'games', label: t('palette.actAddToGames') });
+    }
+    if (item.kind === 'file' && !isDir) {
+      if (BRIDGE_IMAGE_EXTS.has(ext)) {
+        actions.push({ id: 'to-image-studio', icon: 'image', label: t('palette.actToImageStudio') });
+      }
+      if (ext === 'pdf') {
+        actions.push({ id: 'to-pdf-tools', icon: 'file', label: t('palette.actToPdfTools') });
+      }
+      actions.push({ id: 'to-drop-studio', icon: 'share', label: t('palette.actToDropStudio') });
+    }
+    actions.push({ id: 'reveal', icon: 'revealFolder', label: t('palette.revealInExplorer') });
+    return actions;
+  };
+
+  const runQuickAction = async (actionId, item) => {
+    closeActionMenu();
+    if (!item || isExecuting) return;
+    if (actionId === 'reveal') {
+      await executeRevealFile(item);
+      return;
+    }
+    isExecuting = true;
+    try {
+      recordPaletteUsage(item.id);
+      if (actionId === 'add-to-shelf') {
+        await invoke('palette_dispatch_bridge', {
+          payload: { action: 'addToShelf', path: item.path, name: item.title },
+          showMain: false,
+        });
+      } else if (actionId === 'add-to-games') {
+        await invoke('palette_dispatch_bridge', {
+          payload: { action: 'addToGames', path: item.path, name: item.title },
+          showMain: false,
+        });
+      } else if (actionId === 'to-image-studio') {
+        await invoke('palette_dispatch_bridge', {
+          payload: { action: 'openWithFiles', target: 'image-converter', paths: [item.path] },
+          showMain: true,
+        });
+      } else if (actionId === 'to-pdf-tools') {
+        await invoke('palette_dispatch_bridge', {
+          payload: { action: 'openWithFiles', target: 'pdf-tools', paths: [item.path] },
+          showMain: true,
+        });
+      } else if (actionId === 'to-drop-studio') {
+        await invoke('palette_dispatch_bridge', {
+          payload: { action: 'openWithFiles', target: 'drop-studio', paths: [item.path] },
+          showMain: true,
+        });
+      }
+    } catch (err) {
+      console.error('Slate: palette quick action failed:', err);
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  const updateActionMenuSelection = () => {
+    if (!actionMenuState) return;
+    const btns = actionMenuState.menuEl.querySelectorAll('.pal-action-item');
+    btns.forEach((b, i) => b.classList.toggle('is-active', i === actionMenuState.idx));
+  };
+
+  const openActionMenu = (item, anchorEl) => {
+    closeActionMenu();
+    const actions = buildQuickActions(item);
+    if (actions.length === 0) return;
+
+    const menuEl = document.createElement('div');
+    menuEl.className = 'pal-action-menu';
+    menuEl.setAttribute('role', 'menu');
+    actions.forEach((act, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pal-action-item${i === 0 ? ' is-active' : ''}`;
+      btn.setAttribute('role', 'menuitem');
+      const lbl = document.createElement('span');
+      lbl.textContent = act.label;
+      btn.append(makeIcon(act.icon, 13), lbl);
+      btn.addEventListener('mouseenter', () => {
+        if (!actionMenuState) return;
+        actionMenuState.idx = i;
+        updateActionMenuSelection();
+      });
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        runQuickAction(act.id, item);
+      });
+      menuEl.appendChild(btn);
+    });
+
+    searchViewEl.style.position = 'relative';
+    searchViewEl.appendChild(menuEl);
+    const parentRect = searchViewEl.getBoundingClientRect();
+    const anchorRect = anchorEl.getBoundingClientRect();
+    const mw = menuEl.offsetWidth || 196;
+    const mh = menuEl.offsetHeight || 160;
+    const left = Math.max(8, Math.min(parentRect.width - mw - 8, anchorRect.right - parentRect.left - mw));
+    let top = anchorRect.bottom - parentRect.top + 4;
+    if (top + mh > parentRect.height - 8) {
+      top = Math.max(8, anchorRect.top - parentRect.top - mh - 4);
+    }
+    menuEl.style.left = `${Math.round(left)}px`;
+    menuEl.style.top = `${Math.round(top)}px`;
+
+    const onOutside = (e) => {
+      if (!menuEl.contains(e.target) && !e.target.closest?.('.palette-more-btn')) {
+        closeActionMenu();
+      }
+    };
+    actionMenuState = { menuEl, item, actions, idx: 0, onOutside };
+    window.addEventListener('pointerdown', onOutside, true);
+  };
+
   searchInput.addEventListener('input', () => {
+    closeActionMenu();
     selectedIdx = 0;
     scheduleQrLookup(searchInput.value);
     scheduleFileSearch(searchInput.value);
@@ -2012,6 +2217,34 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
   const handleKeyDown = (e) => {
     if (isSnippetsView) return;
+    if (actionMenuState) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        actionMenuState.idx = (actionMenuState.idx + 1) % actionMenuState.actions.length;
+        updateActionMenuSelection();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        actionMenuState.idx = (actionMenuState.idx - 1 + actionMenuState.actions.length) % actionMenuState.actions.length;
+        updateActionMenuSelection();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = actionMenuState.actions[actionMenuState.idx];
+        if (chosen) runQuickAction(chosen.id, actionMenuState.item);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        closeActionMenu();
+      }
+      return;
+    }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      const target = visibleItems[selectedIdx];
+      if (target && buildQuickActions(target).length > 0) {
+        e.preventDefault();
+        const rowEl = listEl.querySelector(`.pal-item[data-index="${selectedIdx}"]`);
+        if (rowEl) openActionMenu(target, rowEl);
+      }
+      return;
+    }
     if (e.key === 'ArrowDown') {
       if (visibleItems.length === 0) return;
       e.preventDefault();
@@ -2053,6 +2286,10 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   };
 
   const handleEscape = () => {
+    if (actionMenuState) {
+      closeActionMenu();
+      return true;
+    }
     if (isSnippetsView) {
       if (!snipForm.hidden) {
         closeSnippetForm();
@@ -2076,6 +2313,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   };
 
   const prepareOpen = () => {
+    closeActionMenu();
     if (isSnippetsView) {
       isSnippetsView = false;
       editingSnippetId = null;

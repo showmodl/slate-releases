@@ -7,7 +7,9 @@ import {
   getWidgetCardElement,
   selectNoteTab,
   createNoteFromText,
+  addPathToSpaceShelf,
 } from './workspace-grid.js';
+import { addCustomGamesFromPaths } from './games.js';
 
 const PENDING_TTL_MS = 15000;
 const MODULE_LABEL_KEYS = {
@@ -248,6 +250,33 @@ export function initModuleBridge(deps) {
         source: payload.source,
         spaceId: targetSpaceId,
         focusMain: Boolean(payload.focusMain),
+      });
+      return;
+    }
+    if (payload.action === 'addToShelf' && payload.path) {
+      const activeSpace = bridgeDeps?.getActiveSpaceId?.();
+      addPathToSpaceShelf({
+        path: payload.path,
+        name: payload.name,
+        spaceId: activeSpace,
+        invoke: bridgeDeps?.invoke,
+      }).then((res) => {
+        const label = String(payload.name || payload.path.split(/[\\/]/).pop() || payload.path);
+        if (res?.added > 0) {
+          bridgeDeps?.showInfoToast?.(t('bridge.addedToShelfToast', { name: label }));
+        } else if (res?.duplicate) {
+          bridgeDeps?.showInfoToast?.(t('bridge.alreadyOnShelfToast', { name: label }));
+        }
+      }).catch((err) => {
+        console.error('Slate: addToShelf failed:', err);
+      });
+      return;
+    }
+    if (payload.action === 'addToGames' && payload.path) {
+      addCustomGamesFromPaths([payload.path], {
+        showToast: bridgeDeps?.showInfoToast,
+      }).catch((err) => {
+        console.error('Slate: addToGames failed:', err);
       });
       return;
     }

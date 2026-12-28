@@ -3594,6 +3594,14 @@
 :root[data-surface="soft-paper"] .slate-diag-status.is-ok { color: #2f5440; }
 :root[data-surface="soft-paper"] .slate-diag-status.is-off { color: var(--paper-muted); }
 :root[data-surface="soft-paper"] .slate-diag-status.is-err { color: #8c2b32; }
+:root[data-surface="soft-paper"] .slate-diag-log-line.is-marker { color: #2f4e78; }
+:root[data-surface="soft-paper"] .slate-diag-log-line.is-err { color: #8c2b32; }
+:root[data-surface="soft-paper"] .slate-diag-log-line.is-warn { color: #8a5a19; }
+:root[data-surface="soft-paper"] .slate-diag-warn-pill {
+  color: #8c2b32;
+  background: rgba(140, 43, 50, 0.08);
+  border-color: rgba(140, 43, 50, 0.24);
+}
 
 /* --- 17. Unified Today Summary Window (all 4 shells) --------------------- */
 :root[data-surface="slate-noir"] .tdy-slot:not(.is-now) {
@@ -4414,5 +4422,55 @@
   background: var(--paper-elev);
   border-color: var(--paper-border);
   color: var(--paper-ink);
+}
+
+/* Batch 3: Palette quick menu, Games dropzone, Epic diagnostics (4 shells) */
+:root[data-surface="material-you"] .pal-action-menu {
+  background: var(--my-surface-high, #252b38);
+  border-color: var(--my-border, rgba(255, 255, 255, 0.12));
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .pal-action-item:hover,
+:root[data-surface="material-you"] .pal-action-item.is-active {
+  background: var(--my-primary-container, rgba(158, 197, 255, 0.24));
+  color: var(--my-on-primary-container, #e6f0ff);
+}
+
+:root[data-surface="native-fluent"] .pal-action-menu {
+  background: #2d2d30;
+  border-color: rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] .pal-action-menu {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  box-shadow: 0 10px 28px rgba(38, 35, 31, 0.18);
+}
+
+:root[data-surface="soft-paper"] .pal-action-item {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .pal-action-item:hover,
+:root[data-surface="soft-paper"] .pal-action-item.is-active {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .games-drop-overlay {
+  background: rgba(235, 229, 217, 0.76);
+  border-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .games-drop-overlay-inner {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-diag-epic-path {
+  color: var(--paper-muted);
 }
 

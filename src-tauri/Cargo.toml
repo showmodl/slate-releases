@@ -1,6 +1,6 @@
 [package]
 name = "slate"
-version = "2.6.0"
+version = "2.7.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -34,6 +34,7 @@ resvg = { version = "0.45", default-features = false, features = ["text", "syste
 lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-core = "0.58"
 windows = { version = "0.58", features = [
     "Foundation",
     "Foundation_Collections",

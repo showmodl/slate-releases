@@ -18,7 +18,8 @@ import {
   renderPomodoroBody,
   renderMonitorBody,
   renderDeadlinesBody,
-  cleanupWidgetResources
+  cleanupWidgetResources,
+  addPathsToShelfWidget,
 } from './widgets-extra.js';
 import {
   isLazyWidgetType,
@@ -5652,4 +5653,91 @@ export function createNoteFromText({ title, content, source, spaceId, focusMain 
   saveWidgets(fallbackSpaceId, widgets);
   flushStorageSync().catch?.(() => {});
   return { spaceId: fallbackSpaceId, widgetId: noteWidget.id, tabId: newTab.id };
+}
+
+export async function addPathToSpaceShelf({ path, name, spaceId, invoke } = {}) {
+  const cleanPath = String(path || '').trim();
+  if (!cleanPath) return { added: 0, duplicate: false };
+
+  const targetSpace = (spaceId && spaceId !== 'games')
+    ? spaceId
+    : (findSpaceWithWidget('shelf') || 'study');
+  const state = spaces.get(targetSpace);
+
+  if (state) {
+    let widget = state.widgets.find((w) => w.type === 'shelf');
+    if (!widget) {
+      widget = addWidget(state.spaceId, 'shelf');
+    }
+    if (!widget) return { added: 0, duplicate: false };
+    const res = await addPathsToShelfWidget(widget.id, [cleanPath], '');
+    flushStorageSync().catch?.(() => {});
+    if (res && typeof res.added === 'number') {
+      return { added: res.added, duplicate: res.added === 0 && res.duplicates > 0 };
+    }
+    return { added: 1, duplicate: false };
+  }
+
+  // Fallback when modular space is not mounted yet.
+  let widgets = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + targetSpace);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) widgets = parsed;
+  } catch {
+    widgets = [];
+  }
+  let shelfWidget = widgets.find((w) => w && w.type === 'shelf');
+  if (!shelfWidget) {
+    const meta = WIDGET_META.shelf;
+    const usedIds = new Set(widgets.map((w) => w?.id).filter(Boolean));
+    shelfWidget = {
+      id: generateId(usedIds),
+      type: 'shelf',
+      title: meta ? t(meta.titleKey) : 'Shelf',
+      x: 32,
+      y: 32,
+      width: meta?.width || 360,
+      height: meta?.height || 320,
+      zIndex: widgets.length + 1,
+      minimized: false,
+      maximized: false,
+      data: normalizeWidgetData('shelf', {}),
+    };
+    widgets.push(shelfWidget);
+  }
+  if (!Array.isArray(shelfWidget.data?.items)) {
+    shelfWidget.data = normalizeWidgetData('shelf', shelfWidget.data);
+  }
+  const lower = cleanPath.replace(/\//g, '\\').toLowerCase();
+  if (shelfWidget.data.items.some((it) => String(it?.path || '').replace(/\//g, '\\').toLowerCase() === lower)) {
+    return { added: 0, duplicate: true };
+  }
+  let info = null;
+  if (typeof invoke === 'function') {
+    try {
+      info = await invoke('inspect_shelf_path', { path: cleanPath });
+    } catch {
+      info = null;
+    }
+  }
+  const fileName = cleanPath.split(/[\\/]/).pop() || cleanPath;
+  const dot = fileName.lastIndexOf('.');
+  const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : '';
+  const isApp = ['exe', 'lnk', 'bat', 'cmd', 'appref-ms'].includes(ext);
+  const usedItemIds = new Set(shelfWidget.data.items.map((x) => x.id));
+  shelfWidget.data.items.push({
+    id: generateId(usedItemIds),
+    path: cleanPath,
+    name: String(info?.name || name || (isApp ? fileName.replace(/\.[^.]+$/, '') : fileName)).trim(),
+    customName: '',
+    kind: info?.kind || (isApp ? 'app' : 'file'),
+    categoryId: null,
+    icon: typeof info?.iconDataUrl === 'string' && info.iconDataUrl.startsWith('data:image/') ? info.iconDataUrl : null,
+    isDir: info?.kind === 'folder',
+    ext,
+  });
+  saveWidgets(targetSpace, widgets);
+  flushStorageSync().catch?.(() => {});
+  return { added: 1, duplicate: false };
 }

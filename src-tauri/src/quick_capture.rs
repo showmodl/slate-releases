@@ -429,3 +429,18 @@ pub fn palette_navigate_item(
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+#[tauri::command]
+pub fn palette_dispatch_bridge(
+    app: tauri::AppHandle,
+    payload: serde_json::Value,
+    show_main: bool,
+) -> Result<(), String> {
+    hide_internal(&app)?;
+    if show_main {
+        crate::system_app::show_main_window(&app);
+    }
+    app.emit_to("main", "slate:module-bridge", payload)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

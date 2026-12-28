@@ -103,8 +103,14 @@ mod win_mic {
     fn collect_capture_endpoints(
     ) -> Result<(Vec<(IMMDevice, IAudioEndpointVolume)>, usize), String> {
         let enumerator: IMMDeviceEnumerator =
-            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
-                .map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.map_err(|e| {
+                let msg = format!(
+                    "MMDeviceEnumerator failed: {}",
+                    crate::diagnostics::format_hresult_code(e.code().0)
+                );
+                crate::diagnostics::record_error("mic", &msg);
+                msg
+            })?;
 
         let mut seen_ids = HashSet::new();
         let mut endpoints = Vec::new();
@@ -117,9 +123,17 @@ mod win_mic {
                     return;
                 }
             }
-            if let Ok(volume) = unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }
-            {
-                out.push((device, volume));
+            match unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
+                Ok(volume) => out.push((device, volume)),
+                Err(e) => {
+                    crate::diagnostics::record_warn(
+                        "mic",
+                        format!(
+                            "IAudioEndpointVolume activate failed: {}",
+                            crate::diagnostics::format_hresult_code(e.code().0)
+                        ),
+                    );
+                }
             }
         };
 
@@ -158,8 +172,18 @@ mod win_mic {
     }
 
     fn sync_capture_sessions_mute(dev: &IMMDevice, muted: bool) {
-        let Ok(mgr) = (unsafe { dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }) else {
-            return;
+        let mgr = match unsafe { dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) } {
+            Ok(m) => m,
+            Err(e) => {
+                crate::diagnostics::record_warn(
+                    "mic",
+                    format!(
+                        "sync_capture_sessions_mute Activate failed: {}",
+                        crate::diagnostics::format_hresult_code(e.code().0)
+                    ),
+                );
+                return;
+            }
         };
         let Ok(sessions) = (unsafe { mgr.GetSessionEnumerator() }) else {
             return;
@@ -220,7 +244,15 @@ mod win_mic {
         let next_muted = compute_next_mic_mute(target, &current_states);
 
         for (dev, vol) in &endpoints {
-            let _ = unsafe { vol.SetMute(next_muted, &SLATE_MIC_EVENT_CTX) };
+            if let Err(e) = unsafe { vol.SetMute(next_muted, &SLATE_MIC_EVENT_CTX) } {
+                crate::diagnostics::record_error(
+                    "mic",
+                    format!(
+                        "Endpoint SetMute({next_muted}) failed: {}",
+                        crate::diagnostics::format_hresult_code(e.code().0)
+                    ),
+                );
+            }
             sync_capture_sessions_mute(dev, next_muted);
         }
 
@@ -268,12 +300,27 @@ pub fn apply_mic_mute_action(
     target: Option<bool>,
     show_toast: bool,
 ) -> Result<MicMuteStatus, String> {
-    let status = win_mic::set_or_toggle_mic_os(target)?;
+    let status = match win_mic::set_or_toggle_mic_os(target) {
+        Ok(st) => st,
+        Err(err) => {
+            crate::diagnostics::record_error("mic", format!("Mic toggle failed: {err}"));
+            return Err(err);
+        }
+    };
     if status.available {
         DESIRED_MIC_MUTED.store(status.muted, Ordering::SeqCst);
         DESIRED_MIC_INIT.store(true, Ordering::SeqCst);
         REENFORCE_GEN.fetch_add(1, Ordering::SeqCst);
     }
+    crate::diagnostics::record_info(
+        "mic",
+        format!(
+            "Mic action target={target:?} -> available={} muted={} device={}",
+            status.available,
+            status.muted,
+            status.device_name.as_deref().unwrap_or("none")
+        ),
+    );
     let _ = app.emit("slate://mic-mute-changed", &status);
     if show_toast && status.available {
         crate::island::push_mic_status_toast(app, status.muted, status.device_name.clone());
@@ -299,6 +346,7 @@ pub fn enforce_mic_mute_after_output_switch(app: &tauri::AppHandle) {
     if !DESIRED_MIC_MUTED.load(Ordering::SeqCst) {
         return;
     }
+    crate::diagnostics::record_info("mic", "Re-enforcing mic mute after output switch");
     if let Ok(st) = win_mic::set_or_toggle_mic_os(Some(true)) {
         let _ = app.emit("slate://mic-mute-changed", &st);
     }

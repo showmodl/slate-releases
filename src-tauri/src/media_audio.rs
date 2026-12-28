@@ -1176,8 +1176,14 @@ mod win_impl {
         let scalar = (clamped as f32) / 100.0;
         let sessions = enumerate_all_sessions();
         for s in sessions.into_iter().filter(|s| s.proc_stem == target) {
-            unsafe { s.volume.SetMasterVolume(scalar, std::ptr::null()) }
-                .map_err(|e| format!("SetMasterVolume failed: {e}"))?;
+            unsafe { s.volume.SetMasterVolume(scalar, std::ptr::null()) }.map_err(|e| {
+                let msg = format!(
+                    "SetMasterVolume failed: {}",
+                    crate::diagnostics::format_hresult_code(e.code().0)
+                );
+                crate::diagnostics::record_error("audio", &msg);
+                msg
+            })?;
             if clamped > 0 {
                 if let Ok(muted) = unsafe { s.volume.GetMute() }
                     && muted.as_bool()
@@ -1197,8 +1203,14 @@ mod win_impl {
         }
         let sessions = enumerate_all_sessions();
         for s in sessions.into_iter().filter(|s| s.proc_stem == target) {
-            unsafe { s.volume.SetMute(muted, std::ptr::null()) }
-                .map_err(|e| format!("SetMute failed: {e}"))?;
+            unsafe { s.volume.SetMute(muted, std::ptr::null()) }.map_err(|e| {
+                let msg = format!(
+                    "SetMute(app) failed: {}",
+                    crate::diagnostics::format_hresult_code(e.code().0)
+                );
+                crate::diagnostics::record_error("audio", &msg);
+                msg
+            })?;
         }
         Ok(())
     }
@@ -1206,8 +1218,14 @@ mod win_impl {
     pub fn apply_master_mute(muted: bool) -> Result<(), String> {
         let _com = ComGuard::init()?;
         let (_device, volume) = default_endpoint_volume()?;
-        unsafe { volume.SetMute(muted, std::ptr::null()) }
-            .map_err(|e| format!("SetMute failed: {e}"))?;
+        unsafe { volume.SetMute(muted, std::ptr::null()) }.map_err(|e| {
+            let msg = format!(
+                "SetMute(master) failed: {}",
+                crate::diagnostics::format_hresult_code(e.code().0)
+            );
+            crate::diagnostics::record_error("audio", &msg);
+            msg
+        })?;
         Ok(())
     }
 
@@ -1378,8 +1396,14 @@ mod win_impl {
         let clamped = level.min(100);
         let (_device, volume) = default_endpoint_volume()?;
         let scalar = (clamped as f32) / 100.0;
-        unsafe { volume.SetMasterVolumeLevelScalar(scalar, std::ptr::null()) }
-            .map_err(|e| format!("SetMasterVolumeLevelScalar failed: {e}"))?;
+        unsafe { volume.SetMasterVolumeLevelScalar(scalar, std::ptr::null()) }.map_err(|e| {
+            let msg = format!(
+                "SetMasterVolumeLevelScalar failed: {}",
+                crate::diagnostics::format_hresult_code(e.code().0)
+            );
+            crate::diagnostics::record_error("audio", &msg);
+            msg
+        })?;
         if clamped > 0 {
             if let Ok(muted) = unsafe { volume.GetMute() } {
                 if muted.as_bool() {
@@ -1466,7 +1490,12 @@ mod win_impl {
         for role in [eConsole.0, eMultimedia.0] {
             let hr = unsafe { ((*vtbl).set_default_endpoint)(guard.0, id_pcwstr, role) };
             if hr.is_err() {
-                return Err(format!("SetDefaultEndpoint({role}) failed: {hr:?}"));
+                let msg = format!(
+                    "SetDefaultEndpoint({role}) failed: {}",
+                    crate::diagnostics::format_hresult_code(hr.0)
+                );
+                crate::diagnostics::record_error("audio", &msg);
+                return Err(msg);
             }
         }
         let _ = unsafe { ((*vtbl).set_default_endpoint)(guard.0, id_pcwstr, eCommunications.0) };
@@ -1758,6 +1787,16 @@ pub async fn set_audio_output(app: tauri::AppHandle, device_id: String) -> Resul
     let res = tauri::async_runtime::spawn_blocking(move || {
         let preserve_mic = crate::mic_mute::should_preserve_mic_mute_before_output_switch();
         let switch_res = win_impl::switch_audio_output(&device_id);
+        match &switch_res {
+            Ok(()) => crate::diagnostics::record_info(
+                "audio",
+                format!("Switched audio output (preserve_mic={preserve_mic})"),
+            ),
+            Err(err) => crate::diagnostics::record_error(
+                "audio",
+                format!("Audio output switch failed: {err}"),
+            ),
+        }
         if preserve_mic {
             crate::mic_mute::enforce_mic_mute_after_output_switch(&app_for_switch);
         }

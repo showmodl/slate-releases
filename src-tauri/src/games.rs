@@ -670,6 +670,65 @@ fn load_epic_catalog_cache_from_data_dir(
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicScanDiagnostics {
+    pub checked_manifest_dirs: Vec<String>,
+    pub existing_manifest_dirs: Vec<String>,
+    pub checked_dat_paths: Vec<String>,
+    pub existing_dat_paths: Vec<String>,
+    pub item_files_found: usize,
+    pub dat_entries_found: usize,
+    pub games_found: usize,
+    pub skipped_reasons: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomGameInspect {
+    pub path: String,
+    pub args: String,
+    pub work_dir: String,
+    pub suggested_name: String,
+    pub icon_data_url: Option<String>,
+}
+
+static LAST_EPIC_DIAG: OnceLock<Mutex<Option<EpicScanDiagnostics>>> = OnceLock::new();
+
+fn epic_diag_slot() -> &'static Mutex<Option<EpicScanDiagnostics>> {
+    LAST_EPIC_DIAG.get_or_init(|| Mutex::new(None))
+}
+
+fn store_epic_scan_diagnostics(diag: EpicScanDiagnostics) {
+    if let Ok(mut guard) = epic_diag_slot().lock() {
+        *guard = Some(diag);
+    }
+}
+
+pub fn get_epic_scan_diagnostics() -> EpicScanDiagnostics {
+    if let Ok(guard) = epic_diag_slot().lock() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
+    let _ = scan_epic_games_with_dirs();
+    epic_diag_slot()
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn bump_skip_reason(map: &mut HashMap<&'static str, usize>, reason: &'static str) {
+    *map.entry(reason).or_insert(0) += 1;
+}
+
+fn format_skip_reasons(map: HashMap<&'static str, usize>) -> Vec<String> {
+    let mut entries: Vec<(&'static str, usize)> = map.into_iter().collect();
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    entries.into_iter().map(|(k, v)| format!("{k}: {v}")).collect()
+}
+
 fn collect_epic_registry_app_data_paths() -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -677,6 +736,7 @@ fn collect_epic_registry_app_data_paths() -> Vec<PathBuf> {
         (r"HKLM\SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", "AppDataPath"),
         (r"HKLM\SOFTWARE\Epic Games\EpicGamesLauncher", "AppDataPath"),
         (r"HKCU\Software\Epic Games\EpicGamesLauncher", "AppDataPath"),
+        (r"HKCU\SOFTWARE\Epic Games\EOS", "AppDataPath"),
     ] {
         if let Some(reg_val) = query_reg_sz(key, val_name) {
             let norm = normalize_path_key(&reg_val);
@@ -688,7 +748,7 @@ fn collect_epic_registry_app_data_paths() -> Vec<PathBuf> {
     out
 }
 
-fn collect_epic_manifest_dirs(app_data_paths: &[PathBuf]) -> Vec<PathBuf> {
+fn collect_epic_manifest_dirs_with_checked(app_data_paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
     let mut raw_candidates: Vec<PathBuf> = Vec::new();
 
     for base in app_data_paths {
@@ -744,17 +804,19 @@ fn collect_epic_manifest_dirs(app_data_paths: &[PathBuf]) -> Vec<PathBuf> {
     }
 
     let mut seen = HashSet::new();
+    let mut checked = Vec::new();
     let mut dirs = Vec::new();
     for cand in raw_candidates {
-        if !cand.is_dir() {
+        let key = normalize_path_key(&cand.to_string_lossy());
+        if key.is_empty() || !seen.insert(key) {
             continue;
         }
-        let key = normalize_path_key(&cand.to_string_lossy());
-        if seen.insert(key) {
+        checked.push(cand.to_string_lossy().into_owned());
+        if cand.is_dir() {
             dirs.push(cand);
         }
     }
-    dirs
+    (dirs, checked)
 }
 
 fn json_str<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -801,41 +863,53 @@ fn is_service_epic_name(name: &str) -> bool {
         || lower.starts_with("eos_")
         || lower.starts_with("eos-")
         || lower.starts_with("eosboot")
+        || lower.starts_with("epiconlineservices")
+        || lower.starts_with("epic online services")
 }
 
-fn build_epic_launch_uri(namespace: &str, item_id: &str, app_name: &str) -> String {
-    if !namespace.is_empty() && !item_id.is_empty() {
-        format!("com.epicgames.launcher://apps/{namespace}%3A{item_id}%3A{app_name}?action=launch&silent=true")
-    } else if !app_name.is_empty() {
-        format!("com.epicgames.launcher://apps/{app_name}?action=launch&silent=true")
-    } else {
-        "exe://direct".to_string()
+fn json_bool_true(value: &Value, key: &str) -> bool {
+    match value.get(key) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => s.trim().eq_ignore_ascii_case("true"),
+        _ => false,
     }
 }
 
-fn should_include_epic_manifest(value: &Value, check_disk: bool) -> bool {
-    if value.get("bIsIncompleteInstall").and_then(|v| v.as_bool()) == Some(true) {
-        return false;
+fn epic_app_id(value: &Value) -> &str {
+    let primary = json_str(value, "AppName");
+    if !primary.is_empty() {
+        primary
+    } else {
+        json_str(value, "ArtifactId")
+    }
+}
+
+fn classify_epic_manifest(value: &Value, check_disk: bool) -> Result<(), &'static str> {
+    if json_bool_true(value, "bIsIncompleteInstall") {
+        return Err("incomplete");
     }
 
     let install_loc = normalize_install_location(json_str(value, "InstallLocation"));
     if install_loc.is_empty() || (check_disk && !Path::new(&install_loc).is_dir()) {
-        return false;
+        return Err("missing_dir");
     }
 
-    let app_name = json_str(value, "AppName");
-    if app_name.is_empty() || is_service_epic_name(app_name) {
-        return false;
+    let app_name = epic_app_id(value);
+    if app_name.is_empty() {
+        return Err("missing_app_name");
+    }
+    if is_service_epic_name(app_name) {
+        return Err("engine/dlc");
     }
 
     let display_name = json_str(value, "DisplayName");
     if is_service_epic_name(display_name) {
-        return false;
+        return Err("engine/dlc");
     }
 
     let main_game = json_str(value, "MainGameAppName");
     if !main_game.is_empty() && !main_game.eq_ignore_ascii_case(app_name) {
-        return false;
+        return Err("engine/dlc");
     }
 
     if let Some(cats) = value.get("AppCategories").and_then(|v| v.as_array()) {
@@ -846,20 +920,27 @@ fn should_include_epic_manifest(value: &Value, check_disk: bool) -> bool {
             .filter(|s| !s.is_empty())
             .collect();
         if !lower.is_empty() {
-            let has_games = lower.iter().any(|c| c == "games");
+            let has_games = lower.iter().any(|c| c == "games" || c.starts_with("games/"));
             let is_non_game = lower.iter().any(|c| {
                 matches!(
                     c.as_str(),
                     "engines" | "plugins" | "samples" | "addons" | "mods" | "dlc"
-                )
+                ) || c.starts_with("engines/")
+                    || c.starts_with("plugins/")
+                    || c.starts_with("dlc/")
             });
             if is_non_game && !has_games {
-                return false;
+                return Err("engine/dlc");
             }
         }
     }
 
-    true
+    Ok(())
+}
+
+#[cfg(test)]
+fn should_include_epic_manifest(value: &Value, check_disk: bool) -> bool {
+    classify_epic_manifest(value, check_disk).is_ok()
 }
 
 fn parse_epic_manifest_value(
@@ -867,12 +948,12 @@ fn parse_epic_manifest_value(
     catalog: &HashMap<String, (String, String)>,
     check_disk: bool,
 ) -> Option<(GameInfo, String, String)> {
-    if !should_include_epic_manifest(value, check_disk) {
+    if classify_epic_manifest(value, check_disk).is_err() {
         return None;
     }
 
     let install_loc = normalize_install_location(json_str(value, "InstallLocation"));
-    let app_name = json_str(value, "AppName");
+    let app_name = epic_app_id(value);
     let namespace = json_str(value, "CatalogNamespace");
     let item_id = json_str(value, "CatalogItemId");
     let launch_exe = json_str(value, "LaunchExecutable");
@@ -961,42 +1042,70 @@ fn read_egstore_mancpn_meta(install_loc: &Path) -> Option<(String, String)> {
     None
 }
 
-fn parse_launcher_installed_value(
+fn build_epic_launch_uri(namespace: &str, item_id: &str, app_name: &str) -> String {
+    if !namespace.is_empty() && !item_id.is_empty() {
+        format!("com.epicgames.launcher://apps/{namespace}%3A{item_id}%3A{app_name}?action=launch&silent=true")
+    } else if !app_name.is_empty() {
+        format!("com.epicgames.launcher://apps/{app_name}?action=launch&silent=true")
+    } else {
+        "exe://direct".to_string()
+    }
+}
+
+fn parse_launcher_installed_value_with_stats(
     value: &Value,
     catalog: &HashMap<String, (String, String)>,
     seen_apps: &mut HashSet<String>,
     seen_paths: &mut HashSet<String>,
     check_disk: bool,
-) -> Vec<(GameInfo, String)> {
+    skips: Option<&mut HashMap<&'static str, usize>>,
+) -> (Vec<(GameInfo, String)>, usize) {
     let Some(list) = value.get("InstallationList").and_then(|v| v.as_array()) else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
+    let mut skips_mut = skips;
+    let total_entries = list.len();
     let mut out = Vec::new();
 
     for item in list {
-        let app_name_raw = json_str(item, "AppName");
-        let app_name = if !app_name_raw.is_empty() {
-            app_name_raw
-        } else {
-            json_str(item, "ArtifactId")
-        };
-        if app_name.is_empty() || is_service_epic_name(app_name) {
+        let app_name = epic_app_id(item);
+        if app_name.is_empty() {
+            if let Some(s) = skips_mut.as_deref_mut() {
+                bump_skip_reason(s, "missing_app_name");
+            }
+            continue;
+        }
+        if is_service_epic_name(app_name) {
+            if let Some(s) = skips_mut.as_deref_mut() {
+                bump_skip_reason(s, "engine/dlc");
+            }
             continue;
         }
 
         let install_loc = normalize_install_location(json_str(item, "InstallLocation"));
         if install_loc.is_empty() || (check_disk && !Path::new(&install_loc).is_dir()) {
+            if let Some(s) = skips_mut.as_deref_mut() {
+                bump_skip_reason(s, "missing_dir");
+            }
             continue;
         }
 
         let app_key = app_name.to_ascii_lowercase();
         let path_key = normalize_path_key(&install_loc);
         if seen_apps.contains(&app_key) || seen_paths.contains(&path_key) {
+            if let Some(s) = skips_mut.as_deref_mut() {
+                bump_skip_reason(s, "duplicate");
+            }
             continue;
         }
 
         let namespace = json_str(item, "NamespaceId");
-        let item_id = json_str(item, "ItemId");
+        let item_id_raw = json_str(item, "ItemId");
+        let item_id = if !item_id_raw.is_empty() {
+            item_id_raw
+        } else {
+            json_str(item, "CatalogItemId")
+        };
         let mancpn = check_disk
             .then(|| read_egstore_mancpn_meta(Path::new(&install_loc)))
             .flatten();
@@ -1030,6 +1139,9 @@ fn parse_launcher_installed_value(
                     .to_string()
             });
         if is_service_epic_name(&title) {
+            if let Some(s) = skips_mut.as_deref_mut() {
+                bump_skip_reason(s, "engine/dlc");
+            }
             continue;
         }
         let cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
@@ -1049,7 +1161,18 @@ fn parse_launcher_installed_value(
         ));
     }
 
-    out
+    (out, total_entries)
+}
+
+#[cfg(test)]
+fn parse_launcher_installed_value(
+    value: &Value,
+    catalog: &HashMap<String, (String, String)>,
+    seen_apps: &mut HashSet<String>,
+    seen_paths: &mut HashSet<String>,
+    check_disk: bool,
+) -> Vec<(GameInfo, String)> {
+    parse_launcher_installed_value_with_stats(value, catalog, seen_apps, seen_paths, check_disk, None).0
 }
 
 fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
@@ -1057,9 +1180,17 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
     let mut install_dirs = Vec::new();
     let mut seen_apps = HashSet::new();
     let mut seen_paths = HashSet::new();
+    let mut skip_map: HashMap<&'static str, usize> = HashMap::new();
+    let mut item_files_found = 0usize;
+    let mut dat_entries_found = 0usize;
 
     let app_data_paths = collect_epic_registry_app_data_paths();
-    let manifest_dirs = collect_epic_manifest_dirs(&app_data_paths);
+    let (manifest_dirs, checked_manifest_dirs) =
+        collect_epic_manifest_dirs_with_checked(&app_data_paths);
+    let existing_manifest_dirs: Vec<String> = manifest_dirs
+        .iter()
+        .map(|d| d.to_string_lossy().into_owned())
+        .collect();
     let mut catalog = HashMap::new();
     let program_data = program_data_dir();
     load_epic_catalog_cache_from_data_dir(
@@ -1087,15 +1218,23 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
             if !ext.eq_ignore_ascii_case("item") {
                 continue;
             }
+            item_files_found += 1;
 
             let Ok(raw_bytes) = fs::read(&path) else {
+                bump_skip_reason(&mut skip_map, "parse_error");
                 continue;
             };
             let text = String::from_utf8_lossy(&raw_bytes);
             let clean = text.trim_start_matches('\u{feff}');
             let Ok(value) = serde_json::from_str::<Value>(clean) else {
+                bump_skip_reason(&mut skip_map, "parse_error");
                 continue;
             };
+
+            if let Err(reason) = classify_epic_manifest(&value, true) {
+                bump_skip_reason(&mut skip_map, reason);
+                continue;
+            }
 
             if let Some((info, app_key, path_key)) =
                 parse_epic_manifest_value(&value, &catalog, true)
@@ -1109,6 +1248,8 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
                         install_dirs.push(install_loc);
                     }
                     games.push(info);
+                } else {
+                    bump_skip_reason(&mut skip_map, "duplicate");
                 }
             }
         }
@@ -1130,6 +1271,7 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
         );
     }
     for app_data in &app_data_paths {
+        launcher_candidates.push(app_data.join("LauncherInstalled.dat"));
         launcher_candidates.push(
             app_data
                 .join("..")
@@ -1146,30 +1288,49 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
     }
 
     let mut seen_dat_paths = HashSet::new();
+    let mut checked_dat_paths = Vec::new();
+    let mut existing_dat_paths = Vec::new();
     for launcher_installed in launcher_candidates {
         let key = normalize_path_key(&launcher_installed.to_string_lossy());
-        if !seen_dat_paths.insert(key) {
+        if key.is_empty() || !seen_dat_paths.insert(key) {
             continue;
         }
+        checked_dat_paths.push(launcher_installed.to_string_lossy().into_owned());
         let Ok(raw_bytes) = fs::read(&launcher_installed) else {
             continue;
         };
+        existing_dat_paths.push(launcher_installed.to_string_lossy().into_owned());
         let text = String::from_utf8_lossy(&raw_bytes);
         let clean = text.trim_start_matches('\u{feff}');
         let Ok(value) = serde_json::from_str::<Value>(clean) else {
+            bump_skip_reason(&mut skip_map, "parse_error");
             continue;
         };
-        for (info, install_loc) in parse_launcher_installed_value(
+        let (parsed, count) = parse_launcher_installed_value_with_stats(
             &value,
             &catalog,
             &mut seen_apps,
             &mut seen_paths,
             true,
-        ) {
+            Some(&mut skip_map),
+        );
+        dat_entries_found += count;
+        for (info, install_loc) in parsed {
             install_dirs.push(install_loc);
             games.push(info);
         }
     }
+
+    store_epic_scan_diagnostics(EpicScanDiagnostics {
+        checked_manifest_dirs,
+        existing_manifest_dirs,
+        checked_dat_paths,
+        existing_dat_paths,
+        item_files_found,
+        dat_entries_found,
+        games_found: games.len(),
+        skipped_reasons: format_skip_reasons(skip_map),
+    });
 
     (games, install_dirs)
 }
@@ -1443,6 +1604,166 @@ fn cover_file_to_data_url(path: &Path, mime: &str) -> Result<String, String> {
         "data:{mime};base64,{}",
         crate::system_app::encode_base64(&bytes)
     ))
+}
+
+fn should_keep_lnk_path(target_path: &str) -> bool {
+    let trimmed = target_path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return true;
+    }
+    let p = Path::new(trimmed);
+    let is_exe = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return true;
+    }
+    let fname = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        fname.as_str(),
+        "update.exe"
+            | "squirrel.exe"
+            | "steam.exe"
+            | "epicgameslauncher.exe"
+            | "galaxyclient.exe"
+            | "battle.net.exe"
+            | "battle.net launcher.exe"
+            | "eadesktop.exe"
+            | "eaapp.exe"
+            | "upc.exe"
+            | "ubisoftconnect.exe"
+            | "riotclientservices.exe"
+            | "explorer.exe"
+            | "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "wscript.exe"
+            | "cscript.exe"
+    )
+}
+
+#[cfg(windows)]
+fn utf16_buf_to_string(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end]).trim().to_string()
+}
+
+#[cfg(windows)]
+fn resolve_lnk_shortcut(lnk_path: &Path) -> Option<(String, String, String)> {
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    let wide_path: Vec<u16> = lnk_path
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let did_init = hr.0 == 0 || hr.0 == 1;
+        let result = (|| -> Option<(String, String, String)> {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let persist: IPersistFile = link.cast().ok()?;
+            persist.Load(PCWSTR(wide_path.as_ptr()), STGM_READ).ok()?;
+
+            let mut path_buf = vec![0u16; 1024];
+            let mut args_buf = vec![0u16; 2048];
+            let mut dir_buf = vec![0u16; 1024];
+            let _ = link.GetPath(&mut path_buf, std::ptr::null_mut(), 0);
+            let _ = link.GetArguments(&mut args_buf);
+            let _ = link.GetWorkingDirectory(&mut dir_buf);
+
+            Some((
+                utf16_buf_to_string(&path_buf),
+                utf16_buf_to_string(&args_buf),
+                utf16_buf_to_string(&dir_buf),
+            ))
+        })();
+        if did_init {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(windows))]
+fn resolve_lnk_shortcut(_lnk_path: &Path) -> Option<(String, String, String)> {
+    None
+}
+
+#[tauri::command]
+pub async fn inspect_custom_game_path(path: String) -> Result<CustomGameInspect, String> {
+    let trimmed = path.trim().trim_matches('"').trim().to_string();
+    if trimmed.is_empty() {
+        return Err("empty_path".to_string());
+    }
+    let path_buf = PathBuf::from(&trimmed);
+    if !path_buf.is_file() {
+        return Err("file_not_found".to_string());
+    }
+    let ext = path_buf
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "exe" | "lnk" | "bat" | "cmd") {
+        return Err("unsupported_game_extension".to_string());
+    }
+
+    crate::run_on_sta_thread(move || {
+        let suggested_name = suggest_game_title_from_path(&path_buf);
+        let orig_str = path_buf.to_string_lossy().into_owned();
+        let mut out_path = orig_str.clone();
+        let mut out_args = String::new();
+        let mut out_dir = path_buf
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        if ext == "lnk" {
+            if let Some((target, args, work_dir)) = resolve_lnk_shortcut(&path_buf) {
+                if !should_keep_lnk_path(&target) && Path::new(&target).is_file() {
+                    out_path = target;
+                    out_args = args;
+                    if !work_dir.is_empty() {
+                        out_dir = work_dir;
+                    } else if let Some(parent) = Path::new(&out_path).parent() {
+                        out_dir = parent.to_string_lossy().into_owned();
+                    }
+                } else if !work_dir.is_empty() {
+                    out_dir = work_dir;
+                }
+            }
+        }
+
+        let icon_data_url = crate::system_app::extract_path_icon_data_url(&orig_str).or_else(|| {
+            if out_path != orig_str {
+                crate::system_app::extract_path_icon_data_url(&out_path)
+            } else {
+                None
+            }
+        });
+
+        CustomGameInspect {
+            path: out_path,
+            args: out_args,
+            work_dir: out_dir,
+            suggested_name,
+            icon_data_url,
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1796,5 +2117,73 @@ mod tests {
             "opera",
             Some(r"C:\Users\me\AppData\Local\Programs\Opera\opera.exe")
         ));
+    }
+
+    #[test]
+    fn epic_manifest_bom_missing_optional_fields_and_new_categories() {
+        let bom_item = "\u{feff}{\"DisplayName\":\"Cyber Arena\",\"InstallLocation\":\"C:\\\\Games\\\\Cyber\",\"ArtifactId\":\"CyberArt\",\"AppCategories\":[\"games/edition/base\",\"addons\"]}";
+        let val: Value = serde_json::from_str(bom_item.trim_start_matches('\u{feff}')).unwrap();
+        let catalog = HashMap::new();
+        let (info, app_key, _) = parse_epic_manifest_value(&val, &catalog, false).expect("should parse");
+        assert_eq!(info.title, "Cyber Arena");
+        assert_eq!(app_key, "cyberart");
+        assert!(info.launch_uri.starts_with("com.epicgames.launcher://apps/CyberArt"));
+    }
+
+    #[test]
+    fn epic_filters_unreal_engine_and_incomplete_with_reasons() {
+        let ue: Value = serde_json::from_str(r#"{"InstallLocation":"C:\\UE","AppName":"UE_5.4"}"#).unwrap();
+        let eos: Value = serde_json::from_str(r#"{"DisplayName":"Epic Online Services","InstallLocation":"C:\\EOS","AppName":"eos_app"}"#).unwrap();
+        let inc: Value = serde_json::from_str(r#"{"DisplayName":"Big Game","InstallLocation":"C:\\Big","AppName":"big1","bIsIncompleteInstall":true}"#).unwrap();
+        let inc_str: Value = serde_json::from_str(r#"{"DisplayName":"Big Game 2","InstallLocation":"C:\\Big2","AppName":"big2","bIsIncompleteInstall":"true"}"#).unwrap();
+        let good: Value = serde_json::from_str(r#"{"DisplayName":"Good Game","InstallLocation":"C:\\Good","AppName":"good1"}"#).unwrap();
+
+        assert_eq!(super::classify_epic_manifest(&ue, false), Err("engine/dlc"));
+        assert_eq!(super::classify_epic_manifest(&eos, false), Err("engine/dlc"));
+        assert_eq!(super::classify_epic_manifest(&inc, false), Err("incomplete"));
+        assert_eq!(super::classify_epic_manifest(&inc_str, false), Err("incomplete"));
+        assert_eq!(super::classify_epic_manifest(&good, false), Ok(()));
+    }
+
+    #[test]
+    fn epic_dat_supports_catalog_item_id_and_artifact_id_fallback() {
+        let temp_dir = std::env::temp_dir().join("slate_epic_dat_v27_test");
+        let game_dir = temp_dir.join("NovaGame");
+        let _ = std::fs::create_dir_all(&game_dir);
+
+        let raw = format!(
+            "{{\"InstallationList\":[{{\"InstallLocation\":\"{}\",\"NamespaceId\":\"ns\",\"CatalogItemId\":\"cat123\",\"ArtifactId\":\"NovaArt\"}}]}}",
+            game_dir.to_string_lossy().replace('\\', "\\\\")
+        );
+        let val: Value = serde_json::from_str(&raw).unwrap();
+        let mut catalog = HashMap::new();
+        catalog.insert("cat123".to_string(), ("Nova".to_string(), String::new()));
+        let mut seen_apps = std::collections::HashSet::new();
+        let mut seen_paths = std::collections::HashSet::new();
+        let mut skips = HashMap::new();
+
+        let (parsed, count) = super::parse_launcher_installed_value_with_stats(
+            &val,
+            &catalog,
+            &mut seen_apps,
+            &mut seen_paths,
+            true,
+            Some(&mut skips),
+        );
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert_eq!(count, 1);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0.title, "Nova");
+        assert!(parsed[0].0.launch_uri.contains("ns%3Acat123%3ANovaArt"));
+    }
+
+    #[test]
+    fn custom_game_lnk_keep_policy_distinguishes_wrappers_from_direct_exe() {
+        assert!(super::should_keep_lnk_path(""));
+        assert!(super::should_keep_lnk_path(r"C:\Users\me\AppData\Local\Discord\Update.exe"));
+        assert!(super::should_keep_lnk_path(r"C:\Program Files (x86)\Steam\Steam.exe"));
+        assert!(super::should_keep_lnk_path(r"C:\Program Files\Epic Games\Launcher\Engine\Binaries\Win64\EpicGamesLauncher.exe"));
+        assert!(!super::should_keep_lnk_path(r"D:\Games\Hades\Hades.exe"));
     }
 }

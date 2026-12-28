@@ -55,6 +55,14 @@ fn start_menu_roots() -> Vec<PathBuf> {
             }
         }
     }
+    for var in ["USERPROFILE", "PUBLIC"] {
+        if let Some(base) = std::env::var_os(var) {
+            let desktop = PathBuf::from(base).join("Desktop");
+            if desktop.is_dir() {
+                roots.push(desktop);
+            }
+        }
+    }
     roots
 }
 

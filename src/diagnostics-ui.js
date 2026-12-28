@@ -48,6 +48,22 @@ function hotkeyActionName(id) {
   return map[id] ? t(map[id]) : id;
 }
 
+function formatEndpointSummary(ep) {
+  if (!ep) return { text: t('diagnostics.micUnavailable'), cls: 'is-off' };
+  const vol = typeof ep.volumePct === 'number' ? `${ep.volumePct}%` : '';
+  const state = ep.muted === true
+    ? t('diagnostics.micMutedShort')
+    : ep.muted === false
+      ? t('diagnostics.micLiveShort')
+      : ep.state || '';
+  const meta = [state, vol].filter(Boolean).join(' · ');
+  const cls = ep.error ? 'is-err' : ep.muted === true ? 'is-off' : 'is-ok';
+  return {
+    text: meta ? `${ep.name} (${meta})` : ep.name,
+    cls,
+  };
+}
+
 export function mountDiagnosticsSection({
   invoke,
   getActiveShellLabel,
@@ -59,9 +75,18 @@ export function mountDiagnosticsSection({
 
   const gridRow = el('div', 'settings-row is-stacked');
   gridRow.dataset.settingsItem = '1';
-  gridRow.dataset.searchTags = 'diagnostics webview2 startup database version shell modules';
+  gridRow.dataset.searchTags = 'diagnostics webview2 startup database version shell modules windows flight recorder';
   const gridEl = el('div', 'slate-diag-grid');
   gridRow.appendChild(gridEl);
+
+  const audioRowWrap = el('div', 'settings-row is-stacked');
+  audioRowWrap.dataset.settingsItem = '1';
+  audioRowWrap.dataset.searchTags = 'audio microphone mic mute comms console privacy bluetooth sessions wasapi diagnostics';
+  const audioHeading = el('div', 'slate-diag-subhead');
+  const audioGrid = el('div', 'slate-diag-grid');
+  const audioMismatchWarn = el('div', 'slate-diag-warn-pill');
+  audioMismatchWarn.hidden = true;
+  audioRowWrap.append(audioHeading, audioGrid, audioMismatchWarn);
 
   const hkRowWrap = el('div', 'settings-row is-stacked');
   hkRowWrap.dataset.settingsItem = '1';
@@ -70,9 +95,16 @@ export function mountDiagnosticsSection({
   const hkList = el('div', 'slate-diag-hk-list');
   hkRowWrap.append(hkHeading, hkList);
 
+  const epicRowWrap = el('div', 'settings-row is-stacked');
+  epicRowWrap.dataset.settingsItem = '1';
+  epicRowWrap.dataset.searchTags = 'epic games launcher manifests dat scanner diagnostics';
+  const epicHeading = el('div', 'slate-diag-subhead');
+  const epicBody = el('div', 'slate-diag-epic-list');
+  epicRowWrap.append(epicHeading, epicBody);
+
   const logRowWrap = el('div', 'settings-row is-stacked');
   logRowWrap.dataset.settingsItem = '1';
-  logRowWrap.dataset.searchTags = 'errors log crash report diagnostics';
+  logRowWrap.dataset.searchTags = 'errors log crash flight recorder marker report diagnostics';
   const logToggle = el('button', 'slate-storage-toggle');
   logToggle.type = 'button';
   const logToggleLbl = el('span');
@@ -83,28 +115,59 @@ export function mountDiagnosticsSection({
 
   const actionsRowWrap = el('div', 'settings-row');
   actionsRowWrap.dataset.settingsItem = '1';
-  actionsRowWrap.dataset.searchTags = 'copy report refresh clear diagnostics';
+  actionsRowWrap.dataset.searchTags = 'copy report save log mark bug refresh clear diagnostics';
   const actionsRow = el('div', 'slate-row slate-diag-actions');
-  const refreshBtn = el('button', 'slate-btn slate-btn-sm');
-  refreshBtn.type = 'button';
+
+  const markBugBtn = el('button', 'slate-btn slate-btn-sm slate-btn-primary');
+  markBugBtn.type = 'button';
   const copyBtn = el('button', 'slate-btn slate-btn-sm');
   copyBtn.type = 'button';
+  const saveFullBtn = el('button', 'slate-btn slate-btn-sm');
+  saveFullBtn.type = 'button';
+  const refreshBtn = el('button', 'slate-btn slate-btn-sm');
+  refreshBtn.type = 'button';
   const clearBtn = el('button', 'slate-btn slate-btn-sm');
   clearBtn.type = 'button';
-  actionsRow.append(refreshBtn, copyBtn, clearBtn);
+
+  actionsRow.append(markBugBtn, copyBtn, saveFullBtn, refreshBtn, clearBtn);
   actionsRowWrap.appendChild(actionsRow);
 
-  sectionEl.append(titleEl, gridRow, hkRowWrap, logRowWrap, actionsRowWrap);
+  sectionEl.append(titleEl, gridRow, audioRowWrap, hkRowWrap, epicRowWrap, logRowWrap, actionsRowWrap);
 
   let lastInfo = null;
   let logExpanded = false;
   let copyTimer = null;
   let copyDone = false;
+  let markTimer = null;
+  let markDone = false;
+  let saveTimer = null;
+  let saveDone = false;
 
-  const makeKv = (k, v) => {
+  const makeKv = (k, v, statusCls = null) => {
     const cell = el('div', 'slate-diag-kv');
-    cell.append(el('span', 'slate-diag-k', k), el('span', 'slate-diag-v', v));
+    const valEl = statusCls
+      ? el('span', `slate-diag-v slate-diag-status ${statusCls}`)
+      : el('span', 'slate-diag-v', v);
+    if (statusCls) {
+      valEl.append(el('span', 'slate-diag-dot'), el('span', '', v));
+    }
+    valEl.title = String(v || '');
+    cell.append(el('span', 'slate-diag-k', k), valEl);
     return cell;
+  };
+
+  const getFrontendMeta = () => {
+    const startup = getStartupMs();
+    const wv2 = getWebView2Version();
+    const shell = typeof getActiveShellLabel === 'function' ? getActiveShellLabel() : '—';
+    const mods = typeof getModulesCounts === 'function' ? getModulesCounts() : { active: 0, total: 0 };
+    const lazy = typeof getLoadedLazyStats === 'function' ? getLoadedLazyStats() : { loaded: [], total: 6 };
+    return {
+      webview2Version: wv2,
+      startupMs: startup != null ? Math.round(startup) : null,
+      activeShell: shell,
+      modulesSummary: `${mods.active}/${mods.total} (lazy: ${lazy.loaded.length}/${lazy.total} [${lazy.loaded.join(', ')}])`,
+    };
   };
 
   const renderGrid = () => {
@@ -126,6 +189,13 @@ export function mountDiagnosticsSection({
       loaded: lazy.loaded.length,
       total: lazy.total,
     })}`;
+    const flightStr = lastInfo
+      ? t('diagnostics.flightSummary', {
+          events: Number(lastInfo.flightEventCount) || 0,
+          markers: Number(lastInfo.flightMarkerCount) || 0,
+        })
+      : '—';
+    const flightCls = lastInfo && (Number(lastInfo.flightErrorCount) || 0) > 0 ? 'is-err' : 'is-ok';
 
     gridEl.replaceChildren(
       makeKv(t('diagnostics.keyVersion'), verStr),
@@ -134,7 +204,39 @@ export function mountDiagnosticsSection({
       makeKv(t('diagnostics.keyDatabase'), dbStr),
       makeKv(t('diagnostics.keyShell'), shell),
       makeKv(t('diagnostics.keyModules'), modsStr),
+      makeKv(t('diagnostics.flightRecorder'), flightStr, lastInfo ? flightCls : null),
     );
+  };
+
+  const renderAudio = () => {
+    const au = lastInfo?.audio;
+    if (!au || typeof au !== 'object') {
+      audioGrid.replaceChildren(makeKv(t('diagnostics.micConsole'), t('diagnostics.micUnavailable'), 'is-off'));
+      audioMismatchWarn.hidden = true;
+      return;
+    }
+    const con = formatEndpointSummary(au.defaultCaptureConsole);
+    const comms = formatEndpointSummary(au.defaultCaptureComms);
+    const activeApps = Array.isArray(au.captureSessions)
+      ? [...new Set(au.captureSessions.filter((s) => s.state === 'Active').map((s) => s.processName))]
+      : [];
+    const appsStr = activeApps.length > 0 ? activeApps.join(', ') : t('diagnostics.micNoActiveApps');
+    const priv = au.micPrivacy;
+    const privText = !priv
+      ? t('diagnostics.micPrivacyUnknown')
+      : priv.effectiveBlocked
+        ? t('diagnostics.micPrivacyDeny')
+        : t('diagnostics.micPrivacyAllow');
+    const privCls = !priv ? 'is-off' : priv.effectiveBlocked ? 'is-err' : 'is-ok';
+
+    audioGrid.replaceChildren(
+      makeKv(t('diagnostics.micConsole'), con.text, con.cls),
+      makeKv(t('diagnostics.micComms'), comms.text, au.captureRoleMismatch ? 'is-err' : comms.cls),
+      makeKv(t('diagnostics.micActiveApps'), appsStr),
+      makeKv(t('diagnostics.micPrivacy'), privText, privCls),
+    );
+    audioMismatchWarn.textContent = t('diagnostics.micMismatch');
+    audioMismatchWarn.hidden = !au.captureRoleMismatch;
   };
 
   const renderHotkeys = () => {
@@ -168,73 +270,136 @@ export function mountDiagnosticsSection({
     );
   };
 
-  const renderLog = () => {
-    const errs = getDiagnosticErrors();
-    logToggleLbl.textContent = t('diagnostics.errorsToggle', { count: errs.length });
-    logToggle.classList.toggle('is-open', logExpanded);
-    logBox.hidden = !logExpanded;
-    clearBtn.hidden = errs.length === 0;
-
-    if (!logExpanded) return;
-    if (errs.length === 0) {
-      logBox.replaceChildren(el('div', 'slate-storage-empty', t('diagnostics.errorsEmpty')));
+  const renderEpic = () => {
+    const ep = lastInfo?.epicScan;
+    if (!ep || typeof ep !== 'object') {
+      epicBody.replaceChildren(el('div', 'slate-storage-empty', t('diagnostics.epicNoPathsFound')));
       return;
     }
-    logBox.replaceChildren(
-      ...errs.map((entry) =>
-        el('div', 'slate-diag-log-line', `[${entry.ts}] ${entry.source}: ${entry.message}`),
+    const summaryGrid = el('div', 'slate-diag-grid');
+    summaryGrid.append(
+      makeKv(t('diagnostics.epicGamesFound'), String(ep.gamesFound ?? 0)),
+      makeKv(
+        t('diagnostics.epicSourcesFound'),
+        t('diagnostics.epicSourcesVal', {
+          items: Number(ep.itemFilesFound) || 0,
+          dat: Number(ep.datEntriesFound) || 0,
+        }),
+      ),
+      makeKv(
+        t('diagnostics.epicSkipped'),
+        Array.isArray(ep.skippedReasons) && ep.skippedReasons.length > 0
+          ? ep.skippedReasons.join(', ')
+          : t('diagnostics.epicNoneSkipped'),
       ),
     );
+    const paths = [
+      ...(Array.isArray(ep.existingManifestDirs) ? ep.existingManifestDirs : []),
+      ...(Array.isArray(ep.existingDatPaths) ? ep.existingDatPaths : []),
+    ];
+    const pathsEl = el('div', 'slate-diag-epic-paths');
+    const lbl = el('div', 'slate-diag-k', t('diagnostics.epicCheckedPaths'));
+    pathsEl.appendChild(lbl);
+    if (paths.length === 0) {
+      pathsEl.appendChild(el('div', 'slate-diag-epic-path', t('diagnostics.epicNoPathsFound')));
+    } else {
+      for (const p of paths) {
+        pathsEl.appendChild(el('div', 'slate-diag-epic-path', p));
+      }
+    }
+    epicBody.replaceChildren(summaryGrid, pathsEl);
   };
 
-  const buildReportText = () => {
-    const startup = getStartupMs();
-    const wv2 = getWebView2Version();
-    const shell = typeof getActiveShellLabel === 'function' ? getActiveShellLabel() : '—';
-    const mods = typeof getModulesCounts === 'function' ? getModulesCounts() : { active: 0, total: 0 };
-    const lazy = typeof getLoadedLazyStats === 'function' ? getLoadedLazyStats() : { loaded: [], total: 6 };
-    const errs = getDiagnosticErrors();
+  const renderLog = () => {
+    const flight = Array.isArray(lastInfo?.recentFlightEvents) ? lastInfo.recentFlightEvents : [];
+    const jsErrs = getDiagnosticErrors();
+    const totalCount = flight.length + (flight.length === 0 ? jsErrs.length : 0);
+    logToggleLbl.textContent = t('diagnostics.flightLogToggle', { count: totalCount });
+    logToggle.classList.toggle('is-open', logExpanded);
+    logBox.hidden = !logExpanded;
+    clearBtn.hidden = flight.length === 0 && jsErrs.length === 0;
 
-    const lines = [
-      'Slate Diagnostics Report',
+    if (!logExpanded) return;
+    if (flight.length === 0 && jsErrs.length === 0) {
+      logBox.replaceChildren(el('div', 'slate-storage-empty', t('diagnostics.flightLogEmpty')));
+      return;
+    }
+    const rows = [];
+    if (flight.length > 0) {
+      for (const ev of flight) {
+        const cls =
+          ev.level === 'MARKER'
+            ? 'is-marker'
+            : ev.level === 'ERROR'
+              ? 'is-err'
+              : ev.level === 'WARN'
+                ? 'is-warn'
+                : '';
+        const shortTs = String(ev.tsUtc || '').slice(11, 19) || ev.tsUtc || '';
+        rows.push(
+          el(
+            'div',
+            `slate-diag-log-line${cls ? ` ${cls}` : ''}`,
+            `[${shortTs}] [${ev.level}] [${ev.category}] ${ev.message}`,
+          ),
+        );
+      }
+    } else {
+      for (const entry of jsErrs) {
+        rows.push(el('div', 'slate-diag-log-line is-err', `[${entry.ts}] ${entry.source}: ${entry.message}`));
+      }
+    }
+    logBox.replaceChildren(...rows);
+  };
+
+  const buildFallbackReportText = () => {
+    const fe = getFrontendMeta();
+    const errs = getDiagnosticErrors();
+    return [
+      'Slate Diagnostics Report (Fallback)',
       `Version: ${lastInfo ? `${lastInfo.appVersion} (${lastInfo.os}/${lastInfo.arch})` : 'unknown'}`,
-      `WebView2: ${wv2}`,
-      `Startup: ${startup != null ? `${startup} ms` : 'n/a'}`,
-      `Uptime: ${lastInfo ? `${lastInfo.uptimeSecs} s` : 'n/a'}`,
-      `Shell: ${shell}`,
-      `Modules: ${mods.active}/${mods.total} (lazy loaded: ${lazy.loaded.length}/${lazy.total} [${lazy.loaded.join(', ')}])`,
-      `Storage: ${
-        lastInfo?.storage
-          ? `${lastInfo.storage.is_custom_dir ? 'sync' : 'default'}, ${lastInfo.storage.file_size_bytes} B, backups=${lastInfo.storage.backup_count}, last=${lastInfo.storage.last_backup_date || 'none'}`
-          : 'n/a'
-      }`,
-      '',
-      'Hotkeys:',
-      ...(Array.isArray(lastInfo?.hotkeys) && lastInfo.hotkeys.length > 0
-        ? lastInfo.hotkeys.map((h) => `  - ${h.id}: ${h.shortcut || '(disabled)'} [${h.status}${h.error ? `:${h.error}` : ''}]`)
-        : ['  (none)']),
-      '',
+      `WebView2: ${fe.webview2Version}`,
+      `Startup: ${fe.startupMs != null ? `${fe.startupMs} ms` : 'n/a'}`,
+      `Shell: ${fe.activeShell}`,
+      `Modules: ${fe.modulesSummary}`,
       `Session errors (${errs.length}):`,
-      ...(errs.length > 0
-        ? errs.map((e) => `  [${e.ts}] ${e.source}: ${e.message}`)
-        : ['  (none)']),
-    ];
-    return lines.join('\n');
+      ...(errs.length > 0 ? errs.map((e) => `  [${e.ts}] ${e.source}: ${e.message}`) : ['  (none)']),
+    ].join('\n');
   };
 
   const refreshTexts = () => {
     titleEl.textContent = t('diagnostics.sectionTitle');
+    audioHeading.textContent = t('diagnostics.audioHeading');
     hkHeading.textContent = t('diagnostics.hotkeysHeading');
-    refreshBtn.textContent = t('diagnostics.refreshBtn');
+    epicHeading.textContent = t('diagnostics.epicHeading');
+
+    markBugBtn.replaceChildren();
+    if (markDone) {
+      markBugBtn.append(createChromeIconSvg('check', 12), document.createTextNode(` ${t('diagnostics.markedFeedback')}`));
+    } else {
+      markBugBtn.append(createChromeIconSvg('shield', 12), document.createTextNode(` ${t('diagnostics.markBugBtn')}`));
+    }
+
     copyBtn.replaceChildren();
     if (copyDone) {
       copyBtn.append(createChromeIconSvg('check', 12), document.createTextNode(` ${t('common.copied')}`));
     } else {
       copyBtn.textContent = t('diagnostics.copyReportBtn');
     }
+
+    saveFullBtn.replaceChildren();
+    if (saveDone) {
+      saveFullBtn.append(createChromeIconSvg('check', 12), document.createTextNode(` ${t('diagnostics.savedFeedback')}`));
+    } else {
+      saveFullBtn.textContent = t('diagnostics.saveFullLogBtn');
+    }
+
+    refreshBtn.textContent = t('diagnostics.refreshBtn');
     clearBtn.textContent = t('diagnostics.clearLogBtn');
     renderGrid();
+    renderAudio();
     renderHotkeys();
+    renderEpic();
     renderLog();
   };
 
@@ -246,7 +411,9 @@ export function mountDiagnosticsSection({
       // keep previous snapshot
     }
     renderGrid();
+    renderAudio();
     renderHotkeys();
+    renderEpic();
     renderLog();
   };
 
@@ -254,12 +421,36 @@ export function mountDiagnosticsSection({
     logExpanded = !logExpanded;
     renderLog();
   });
+
+  markBugBtn.addEventListener('click', async () => {
+    markBugBtn.disabled = true;
+    try {
+      await invoke('mark_bug_moment', { note: 'settings', showToast: false });
+      markDone = true;
+      await refreshData();
+      refreshTexts();
+      if (markTimer) clearTimeout(markTimer);
+      markTimer = setTimeout(() => {
+        markDone = false;
+        refreshTexts();
+      }, 2000);
+    } catch {
+      // ignore invoke error
+    } finally {
+      markBugBtn.disabled = false;
+    }
+  });
+
   refreshBtn.addEventListener('click', () => {
     refreshData();
   });
+
   copyBtn.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(buildReportText());
+      const report = await invoke('diagnostics_get_compact_report', {
+        frontend: getFrontendMeta(),
+      }).catch(() => buildFallbackReportText());
+      await navigator.clipboard.writeText(report);
       copyDone = true;
       refreshTexts();
       if (copyTimer) clearTimeout(copyTimer);
@@ -271,9 +462,37 @@ export function mountDiagnosticsSection({
       // ignore clipboard errors
     }
   });
-  clearBtn.addEventListener('click', () => {
+
+  saveFullBtn.addEventListener('click', async () => {
+    saveFullBtn.disabled = true;
+    try {
+      const saved = await invoke('diagnostics_save_full_log', {
+        frontend: getFrontendMeta(),
+      });
+      if (saved) {
+        saveDone = true;
+        refreshTexts();
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+          saveDone = false;
+          refreshTexts();
+        }, 2000);
+      }
+    } catch {
+      // ignore dialog errors
+    } finally {
+      saveFullBtn.disabled = false;
+    }
+  });
+
+  clearBtn.addEventListener('click', async () => {
     clearDiagnosticErrors();
-    renderLog();
+    try {
+      await invoke('diagnostics_clear_events');
+    } catch {
+      // ignore
+    }
+    await refreshData();
   });
 
   refreshTexts();

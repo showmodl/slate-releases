@@ -1,6 +1,9 @@
 import { initI18n, t, onLanguageChange } from './i18n.js';
 import { initSurface } from './surface.js';
 import { createRichEditor, legacyMarkdownToRichHtml } from './rich-editor.js';
+import { initDiagnosticsLogger } from './diagnostics-logger.js';
+
+initDiagnosticsLogger({ windowLabel: 'pinned_note' });
 
 const STORAGE_PREFIX = 'slate_workspace_';
 const LAST_WORKSPACE_KEY = 'slate_last_workspace';

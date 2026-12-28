@@ -9,6 +9,8 @@ export const RELEASE_HISTORY = [
       { id: 'v270-search', keyPrefix: 'changelog.v270_s1' },
       { id: 'v270-bridge', keyPrefix: 'changelog.v270_s2' },
       { id: 'v270-pinned', keyPrefix: 'changelog.v270_s3' },
+      { id: 'v270-palette-apps', keyPrefix: 'changelog.v270_s4' },
+      { id: 'v270-epic-diag', keyPrefix: 'changelog.v270_s5' },
     ],
   },
   {
@@ -213,6 +215,24 @@ function buildVisual(cardId) {
       el('span', 'tour-mini-chip', 'Always on Top'),
       el('span', 'tour-mini-chip', 'Opacity'),
       el('span', 'tour-mini-chip', 'Live Sync'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-palette-apps') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('folder'),
+      el('span', 'tour-mini-chip', 'Drag .lnk / .exe'),
+      el('span', 'tour-mini-chip', 'Tab / RMB'),
+      el('span', 'tour-mini-chip', 'Shelf · Games'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v270-epic-diag') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Epic .item'),
+      el('span', 'tour-mini-chip', 'LauncherInstalled'),
+      el('span', 'tour-mini-chip', 'Diagnostics'),
     );
     box.append(chips);
   } else if (cardId === 'v260-studio') {

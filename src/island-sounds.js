@@ -10,7 +10,7 @@ export const BUILTIN_ISLAND_SOUNDS = [
   { id: 'tick', labelKey: 'islandSounds.soundTick' },
 ];
 
-export const ISLAND_SOUND_CATEGORIES = ['pomodoro', 'reminders', 'drop', 'system'];
+export const ISLAND_SOUND_CATEGORIES = ['pomodoro', 'reminders', 'drop', 'system', 'mic'];
 
 const BUILTIN_IDS = new Set(BUILTIN_ISLAND_SOUNDS.map((s) => s.id));
 const DEBOUNCE_MS = 250;
@@ -24,6 +24,7 @@ export const DEFAULT_ISLAND_SOUNDS_CONFIG = {
     reminders: 'inherit',
     drop: 'inherit',
     system: 'inherit',
+    mic: 'inherit',
   },
 };
 
@@ -139,6 +140,13 @@ export function classifyIslandToastCategory(payload, isSystemNotification = fals
     id.startsWith('media-tools-')
   ) {
     return 'drop';
+  }
+  if (
+    kind === 'mic_muted' ||
+    kind === 'mic_unmuted' ||
+    id === 'mic-status'
+  ) {
+    return 'mic';
   }
   return 'system';
 }

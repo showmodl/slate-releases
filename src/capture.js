@@ -8,6 +8,9 @@ import {
 import { createClipboardTabView } from './clipboard-history.js';
 import { createCommandPaletteView } from './command-palette.js';
 import { initSurface } from './surface.js';
+import { initDiagnosticsLogger } from './diagnostics-logger.js';
+
+initDiagnosticsLogger({ windowLabel: 'quick_capture' });
 
 const DEFAULT_TAB_ORDER = ['palette', 'note', 'clipboard'];
 const TAB_ORDER_KEY = 'slate_capture_tab_order';

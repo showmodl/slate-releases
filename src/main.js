@@ -15,6 +15,7 @@ import {
 import { getLazyModulesStats } from './lazy-modules.js';
 import { mountDiagnosticsSection } from './diagnostics-ui.js';
 import { mountIslandSoundsSettings } from './island-sounds-ui.js';
+import { playIslandSound } from './island-sounds.js';
 import {
   createSettingsShell,
   createSettingsGroup,
@@ -5967,7 +5968,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     ev.stopPropagation();
     if (topMicBtn.disabled) return;
     tauriInvoke('toggle_mic_mute', { showToast: false })
-      .then((status) => applyTopMicStatus(status))
+      .then((status) => {
+        applyTopMicStatus(status);
+        if (status?.available) playIslandSound('mic');
+      })
       .catch(() => {});
   });
 

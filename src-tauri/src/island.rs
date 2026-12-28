@@ -1087,11 +1087,13 @@ pub fn island_notification_action(
             if let Some(text) = maybe_text.filter(|s| !s.trim().is_empty()) {
                 let _ = app.emit_to(
                     "main",
-                    "slate:quick-capture",
+                    "slate:module-bridge",
                     serde_json::json!({
-                        "text": text,
-                        "targetType": "note",
-                        "spaceId": serde_json::Value::Null
+                        "target": "note",
+                        "action": "createNoteFromText",
+                        "source": "ocr",
+                        "content": text,
+                        "focusMain": false
                     }),
                 );
             }

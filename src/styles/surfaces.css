@@ -4288,3 +4288,40 @@
   border-radius: 6px;
 }
 
+/* Unified Module Bridge & Shelf "Send to..." 4-shell polish */
+:root[data-surface="soft-paper"] .shelf-context-sep {
+  background: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .shelf-context-label {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .shelf-context-item.has-icon {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .shelf-context-item.has-icon:hover {
+  background: var(--paper-hover);
+}
+
+:root[data-surface="material-you"] .shelf-context-label {
+  color: var(--my-on-surface-variant, rgba(226, 232, 240, 0.56));
+}
+
+:root[data-surface="material-you"] .is-bridge-highlight {
+  border-radius: 12px;
+  outline: 2px solid rgba(var(--my-primary-rgb, 158, 197, 255), 0.68);
+  outline-offset: -1px;
+}
+
+:root[data-surface="native-fluent"] .is-bridge-highlight {
+  border-radius: 6px;
+}
+
+:root[data-surface="soft-paper"] .is-bridge-highlight {
+  outline: 2px solid var(--paper-accent);
+  outline-offset: -1px;
+  background-color: rgba(78, 110, 93, 0.12);
+}
+

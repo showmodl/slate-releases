@@ -1,5 +1,14 @@
 import { t, onLanguageChange } from './i18n.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
+import {
+  registerModuleHandler,
+  unregisterModuleHandler,
+  sendFilesToModule,
+} from './module-bridge.js';
+
+export function openWithFiles(paths, opts = {}) {
+  return sendFilesToModule('drop-studio', paths, opts);
+}
 
 const controllers = new Map();
 const MAX_QR_BYTES = 2048;
@@ -561,6 +570,9 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
       sharePaths(paths);
     },
   });
+  registerModuleHandler('drop-studio', widget.id, {
+    openWithFiles: (paths) => sharePaths(paths),
+  });
 
   tabSendBtn.addEventListener('click', () => setActiveTab('send'));
   tabRxBtn.addEventListener('click', () => setActiveTab('receive'));
@@ -700,6 +712,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
       stopCountdown();
       if (statusTimer !== null) clearTimeout(statusTimer);
       unregisterExternalDropTarget(widget.id);
+      unregisterModuleHandler(widget.id);
       offLang?.();
       for (const fn of unlisteners) {
         try {

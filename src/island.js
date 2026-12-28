@@ -937,7 +937,25 @@ document.addEventListener('DOMContentLoaded', () => {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `island-toast-btn${act.primary ? ' is-primary' : ''}`;
-          btn.textContent = resolveToastActionLabel(act, kind);
+          if (act.id === 'ocr_to_note') {
+            const ns = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(ns, 'svg');
+            svg.setAttribute('width', '12');
+            svg.setAttribute('height', '12');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '1.9');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            svg.setAttribute('aria-hidden', 'true');
+            svg.innerHTML = '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>';
+            const lbl = document.createElement('span');
+            lbl.textContent = resolveToastActionLabel(act, kind);
+            btn.append(svg, lbl);
+          } else {
+            btn.textContent = resolveToastActionLabel(act, kind);
+          }
           btn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             handleToastAction(act.id, item);

@@ -46,6 +46,7 @@ import {
   HIDE_AFTER_LAYOUT_KEY,
 } from './window-layouts.js';
 import { initPowerTimerTopbar } from './power-timer.js';
+import { initModuleBridge } from './module-bridge.js';
 import {
   initSurface,
   mountSurfaceSettingsSection,
@@ -6074,6 +6075,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (actionType === 'open-settings') {
       openSettingsModal();
     }
+  });
+
+  initModuleBridge({
+    getActiveSpaceId: () => activeSpaceId,
+    switchWorkspace: (id) => switchWorkspace(id),
+    wakeMain: () => {
+      if (isMainSleeping) setMainSleeping(false);
+    },
+    invoke: tauriInvoke,
+    getDisabledModules,
+    showInfoToast: (title, subtitle = '') => {
+      tauriInvoke('push_island_notification', {
+        payload: {
+          id: `bridge-info-${Date.now()}`,
+          kind: 'info',
+          title,
+          subtitle,
+          urgency: 'calm',
+          durationMs: 2800,
+          sound: 'none',
+          interactive: false,
+          actions: [],
+        },
+      }).catch(() => {});
+    },
   });
 
   document.addEventListener('visibilitychange', () => {

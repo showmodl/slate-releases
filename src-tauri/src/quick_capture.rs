@@ -417,3 +417,15 @@ pub fn submit_quick_capture(
 
     hide_internal(&app)
 }
+
+#[tauri::command]
+pub fn palette_navigate_item(
+    app: tauri::AppHandle,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    hide_internal(&app)?;
+    crate::system_app::show_main_window(&app);
+    app.emit_to("main", "slate:navigate-item", payload)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

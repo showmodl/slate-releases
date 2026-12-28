@@ -9,6 +9,8 @@ const pinImg = document.getElementById('pin-img');
 const toolbar = document.getElementById('pin-toolbar');
 const badge = document.getElementById('pin-badge');
 const btnCopy = document.getElementById('btn-copy');
+const btnToImageStudio = document.getElementById('btn-to-image-studio');
+const btnToDropStudio = document.getElementById('btn-to-drop-studio');
 const btnReset = document.getElementById('btn-reset');
 const btnOpacity = document.getElementById('btn-opacity');
 const btnClose = document.getElementById('btn-close');
@@ -22,6 +24,7 @@ let lastDownX = 0;
 let lastDownY = 0;
 let resizeBusy = false;
 let pendingScale = null;
+let bridgeBusy = false;
 
 function toArrayBuffer(res) {
   if (res instanceof ArrayBuffer) return res;
@@ -48,6 +51,19 @@ function closePin() {
 function copyPin() {
   if (!pinId) return;
   invoke('copy_pin_to_clipboard', { pinId }).catch(() => {});
+}
+
+async function sendPinToModule(target) {
+  if (!pinId || bridgeBusy) return;
+  bridgeBusy = true;
+  try {
+    await invoke('send_pin_to_module', { pinId, target });
+    flashBadge(t('bridge.pinSentBadge'));
+  } catch {
+    // Ignore transient export error
+  } finally {
+    bridgeBusy = false;
+  }
 }
 
 function setOpacity(next) {
@@ -91,6 +107,14 @@ toolbar.addEventListener('dblclick', (ev) => ev.stopPropagation());
 btnCopy.addEventListener('click', (ev) => {
   ev.stopPropagation();
   copyPin();
+});
+btnToImageStudio?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  sendPinToModule('image-converter');
+});
+btnToDropStudio?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  sendPinToModule('drop-studio');
 });
 btnReset.addEventListener('click', (ev) => {
   ev.stopPropagation();
@@ -158,6 +182,14 @@ async function boot() {
     // Fallback dictionary
   }
   btnCopy.title = t('screenTools.pinCopy');
+  if (btnToImageStudio) {
+    btnToImageStudio.title = t('screenTools.pinOpenImageStudio');
+    btnToImageStudio.setAttribute('aria-label', t('screenTools.pinOpenImageStudio'));
+  }
+  if (btnToDropStudio) {
+    btnToDropStudio.title = t('screenTools.pinSendDropStudio');
+    btnToDropStudio.setAttribute('aria-label', t('screenTools.pinSendDropStudio'));
+  }
   btnReset.title = t('screenTools.pinResetZoom');
   btnOpacity.title = t('screenTools.pinToggleOpacity');
   btnClose.title = t('screenTools.pinClose');

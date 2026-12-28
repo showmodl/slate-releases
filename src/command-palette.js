@@ -7,6 +7,10 @@ import {
   deleteSnippet,
   expandSnippetContent,
 } from './palette-snippets.js';
+import {
+  collectSlateSearchIndex,
+  searchSlateItems,
+} from './global-search.js';
 
 export const PALETTE_USAGE_KEY = 'slate_palette_usage';
 export const PALETTE_PINNED_KEY = 'slate_palette_pinned';
@@ -495,6 +499,29 @@ const ICON_PATHS = {
     '<circle cx="9" cy="18" r="1" fill="currentColor" stroke="none"/>',
     '<circle cx="15" cy="18" r="1" fill="currentColor" stroke="none"/>',
   ],
+  note: [
+    '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>',
+    '<polyline points="14 2 14 8 20 8"/>',
+    '<line x1="8" y1="13" x2="16" y2="13"/>',
+    '<line x1="8" y1="17" x2="13" y2="17"/>',
+  ],
+  link: [
+    '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>',
+    '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  ],
+  deadline: [
+    '<circle cx="12" cy="13" r="8"/>',
+    '<path d="M12 9v4l2.5 2"/>',
+    '<path d="M9 2h6"/>',
+  ],
+  checklist: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<path d="m8 12 2.5 2.5L16 9"/>',
+  ],
+  habit: [
+    '<path d="M12 22a10 10 0 1 0-7.07-2.93"/>',
+    '<path d="m9 12 2 2 4-4"/>',
+  ],
 };
 
 function makeIcon(name, size = 15) {
@@ -565,6 +592,11 @@ function categoryLabel(cat) {
     case 'layout': return t('palette.catLayout');
     case 'power': return t('palette.catPower');
     case 'slate': return t('palette.catSlate');
+    case 'slate-note': return t('palette.catNote');
+    case 'slate-link': return t('palette.catLink');
+    case 'slate-deadline': return t('palette.catDeadline');
+    case 'slate-checklist': return t('palette.catChecklist');
+    case 'slate-habit': return t('palette.catHabit');
     default: return t('palette.catApp');
   }
 }
@@ -1464,6 +1496,23 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     });
   };
 
+  const toSlatePaletteItem = (hit) => ({
+    id: hit.id,
+    kind: 'slate-item',
+    entityType: hit.entityType,
+    category: `slate-${hit.entityType}`,
+    icon: hit.entityType,
+    title: hit.title,
+    subtitle: hit.subtitle || '',
+    payload: hit,
+  });
+
+  let slateSearchIndex = collectSlateSearchIndex(localStorage);
+  const refreshSlateSearchIndex = () => {
+    slateSearchIndex = collectSlateSearchIndex(localStorage);
+  };
+  window.addEventListener('storage', refreshSlateSearchIndex);
+
   const renderList = (preferredId = null) => {
     const usage = loadPaletteUsage();
     const pinnedIds = getPinnedCommandIds();
@@ -1471,15 +1520,35 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     const rawQuery = searchInput.value;
     const intent = parseFileSearchIntent(rawQuery);
     const fileItems = activeFileResults.map(toFilePaletteItem);
+    const trimmedQuery = String(rawQuery || '').trim();
 
     let matched;
     if (intent.isFileOnly) {
       matched = fileItems;
     } else {
       const cmdMatched = searchCommands(allItems, rawQuery, usage, pinnedIds);
-      if (intent.fileQuery.length >= 2 && fileItems.length > 0) {
-        const seenIds = new Set(cmdMatched.map((it) => it.id));
-        const extraFiles = fileItems.filter((it) => !seenIds.has(it.id));
+      const slateHits = trimmedQuery.length >= 2
+        ? searchSlateItems(rawQuery, slateSearchIndex, {
+            limit: 7,
+            altQueries: getFlippedVariants(rawQuery),
+            labels: {
+              done: t('palette.statusDone'),
+              active: t('palette.statusActive'),
+            },
+          }).map(toSlatePaletteItem)
+        : [];
+      const extraFiles = intent.fileQuery.length >= 2 && fileItems.length > 0
+        ? (() => {
+            const seenIds = new Set(cmdMatched.map((it) => it.id));
+            return fileItems.filter((it) => !seenIds.has(it.id));
+          })()
+        : [];
+
+      if (slateHits.length > 0) {
+        const leadingCmds = cmdMatched.slice(0, 4);
+        const trailingCmds = cmdMatched.slice(4);
+        matched = [...leadingCmds, ...slateHits, ...trailingCmds, ...extraFiles].slice(0, SEARCH_MAX_ITEMS);
+      } else if (extraFiles.length > 0) {
         matched = [...cmdMatched, ...extraFiles].slice(0, SEARCH_MAX_ITEMS);
       } else {
         matched = cmdMatched;
@@ -1679,6 +1748,25 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       const actionsWrap = document.createElement('span');
       actionsWrap.className = 'pal-item-actions';
 
+      const isSlateItem = item.kind === 'slate-item';
+      const isLinkItem = isSlateItem && item.entityType === 'link';
+
+      if (isLinkItem) {
+        const copyLinkBtn = document.createElement('button');
+        copyLinkBtn.type = 'button';
+        copyLinkBtn.className = 'palette-copy-link-btn';
+        const copyLabel = t('palette.copyLinkBtn');
+        copyLinkBtn.title = copyLabel;
+        copyLinkBtn.setAttribute('aria-label', copyLabel);
+        copyLinkBtn.appendChild(makeIcon('copy', 13));
+        copyLinkBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          executeCopyLink(item);
+        });
+        actionsWrap.appendChild(copyLinkBtn);
+      }
+
       if (isFileItem) {
         const revealBtn = document.createElement('button');
         revealBtn.type = 'button';
@@ -1695,20 +1783,22 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         actionsWrap.appendChild(revealBtn);
       }
 
-      const pinBtn = document.createElement('button');
-      pinBtn.type = 'button';
-      pinBtn.className = `palette-pin-btn${pinned ? ' is-pinned' : ''}`;
-      const pinLabel = pinned ? t('palette.unpinCommand') : t('palette.pinCommand');
-      pinBtn.title = pinLabel;
-      pinBtn.setAttribute('aria-label', pinLabel);
-      pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
-      pinBtn.appendChild(makeIcon(pinned ? 'pinFilled' : 'pin', 13));
-      pinBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleItemPin(item);
-      });
-      actionsWrap.appendChild(pinBtn);
+      if (!isSlateItem) {
+        const pinBtn = document.createElement('button');
+        pinBtn.type = 'button';
+        pinBtn.className = `palette-pin-btn${pinned ? ' is-pinned' : ''}`;
+        const pinLabel = pinned ? t('palette.unpinCommand') : t('palette.pinCommand');
+        pinBtn.title = pinLabel;
+        pinBtn.setAttribute('aria-label', pinLabel);
+        pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+        pinBtn.appendChild(makeIcon(pinned ? 'pinFilled' : 'pin', 13));
+        pinBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleItemPin(item);
+        });
+        actionsWrap.appendChild(pinBtn);
+      }
 
       row.append(iconWrap, main, catEl, actionsWrap);
       if (isFileItem) bindFileDrag(row, item);
@@ -1865,6 +1955,13 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       } else if (item.kind === 'routine') {
         await onClose(false);
         await emit('slate://palette-action', { type: 'run-routine', id: item.spaceId });
+      } else if (item.kind === 'slate-item') {
+        if (item.entityType === 'link' && item.payload?.url) {
+          await onClose(false);
+          await invoke('open_local_path', { path: item.payload.url });
+        } else {
+          await invoke('palette_navigate_item', { payload: item.payload });
+        }
       } else if (item.kind === 'main-action') {
         await onClose(false);
         await invoke('focus_main_from_toast');
@@ -1872,6 +1969,21 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       }
     } catch {
       // ignore transient action error
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  const executeCopyLink = async (item) => {
+    if (!item || item.kind !== 'slate-item' || item.entityType !== 'link' || !item.payload?.url || isExecuting) return;
+    isExecuting = true;
+    try {
+      await copyTextToClipboard(item.payload.url);
+      setStatus(t('palette.linkCopied'), 1200);
+      await new Promise((r) => setTimeout(r, 140));
+      await onClose(true);
+    } catch {
+      // ignore transient error
     } finally {
       isExecuting = false;
     }
@@ -1923,6 +2035,15 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       if (!target || target.kind !== 'file') return;
       e.preventDefault();
       executeRevealFile(target);
+    } else if (e.key === 'Enter' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const target = visibleItems[selectedIdx];
+      if (!target) return;
+      e.preventDefault();
+      if (target.kind === 'slate-item' && target.entityType === 'link') {
+        executeCopyLink(target);
+      } else {
+        executePaletteItem(target);
+      }
     } else if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
       const target = visibleItems[selectedIdx];
       if (!target) return;
@@ -1974,6 +2095,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     searchInput.value = '';
     selectedIdx = 0;
     setStatus('');
+    refreshSlateSearchIndex();
     applyTranslationsLocal();
     buildItems();
     renderList();

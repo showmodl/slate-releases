@@ -5873,3 +5873,58 @@ body.slate-sleeping *::after {
   flex-shrink: 0;
   opacity: 0.85;
 }
+
+/* Unified Module Bridge & Shelf "Send to..." context section */
+.shelf-context-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.shelf-context-label {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.44);
+  user-select: none;
+}
+
+.shelf-context-item.has-icon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shelf-context-item.has-icon svg {
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+
+@keyframes slate-bridge-highlight {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--accent-rgb, 99, 102, 241), 0.72);
+    background-color: rgba(var(--accent-rgb, 99, 102, 241), 0.16);
+  }
+  25% {
+    box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 99, 102, 241), 0.65);
+    background-color: rgba(var(--accent-rgb, 99, 102, 241), 0.18);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(var(--accent-rgb, 99, 102, 241), 0);
+    background-color: transparent;
+  }
+}
+
+.is-bridge-highlight {
+  border-radius: 8px;
+  animation: slate-bridge-highlight 1.5s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-bridge-highlight {
+    animation: none;
+    outline: 2px solid rgba(var(--accent-rgb, 99, 102, 241), 0.65);
+    outline-offset: 1px;
+  }
+}

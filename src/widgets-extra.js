@@ -1,5 +1,6 @@
 import { getLang, t, onLanguageChange, getAllTranslations } from './i18n.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
+import { sendFilesToModule } from './module-bridge.js';
 
 const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
 
@@ -26,6 +27,9 @@ const EXE_EXTS = new Set(['exe', 'lnk', 'msi', 'url', 'bat', 'cmd', 'appref-ms']
 const APP_SHORTCUT_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd', 'appref-ms']);
 const STRIP_DISPLAY_EXTS = new Set(['lnk', 'url', 'exe']);
 const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
+const BRIDGE_IMAGE_EXTS = new Set([
+  'png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff', 'tif', 'tga', 'gif', 'ico', 'qoi', 'svg'
+]);
 
 const POMO_MODES = [
   { id: 'focus', labelKey: 'pomodoro.modeFocus', key: 'focusMin', min: 1, max: 180, def: 25, presets: [15, 25, 45, 60] },
@@ -958,6 +962,62 @@ export function renderShelfBody(bodyEl, widget, _state, helpers) {
           console.warn('Slate: не удалось показать путь:', err);
         });
       });
+    }
+
+    const isLocalFile =
+      !isHttpUrl(item.path) &&
+      item.kind !== 'url' &&
+      item.kind !== 'link' &&
+      item.kind !== 'folder' &&
+      !item.isDir;
+    if (isLocalFile) {
+      const ext = String(item.ext || inferPathMeta(item.path).ext || '').toLowerCase();
+      const destinations = [];
+      if (BRIDGE_IMAGE_EXTS.has(ext)) {
+        destinations.push({
+          target: 'image-converter',
+          icon: 'image-converter',
+          label: t('bridge.targetImageStudio'),
+        });
+      }
+      if (ext === 'pdf') {
+        destinations.push({
+          target: 'pdf-tools',
+          icon: 'pdf-tools',
+          label: t('bridge.targetPdfTools'),
+        });
+      }
+      destinations.push({
+        target: 'drop-studio',
+        icon: 'drop-studio',
+        label: t('bridge.targetDropStudio'),
+      });
+
+      const sep = document.createElement('div');
+      sep.className = 'shelf-context-sep';
+      const labelEl = document.createElement('div');
+      labelEl.className = 'shelf-context-label';
+      labelEl.textContent = t('bridge.sendToSection');
+      menu.append(sep, labelEl);
+
+      for (const dest of destinations) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shelf-context-item has-icon';
+        const textEl = document.createElement('span');
+        textEl.textContent = dest.label;
+        btn.append(createWidgetIconSvg(dest.icon, 13), textEl);
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          closeShelfFloatingUi();
+          sendFilesToModule(dest.target, [item.path], { spaceId: helpers.spaceId });
+        });
+        menu.appendChild(btn);
+      }
+
+      const sepEnd = document.createElement('div');
+      sepEnd.className = 'shelf-context-sep';
+      menu.appendChild(sepEnd);
     }
 
     addMenuItem(
@@ -2601,6 +2661,7 @@ export function renderDeadlinesBody(bodyEl, widget, state, helpers) {
       const eff = resolveEffectiveDeadlineNotify(item, defaults);
       const row = document.createElement('div');
       row.className = `deadline-item is-${getDeadlineUrgency(item, now)}`;
+      row.dataset.deadlineId = item.id;
 
       const doneCheck = document.createElement('input');
       doneCheck.type = 'checkbox';

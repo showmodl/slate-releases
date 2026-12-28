@@ -27,6 +27,11 @@ import {
   normalizeHabitsData,
 } from './model.js';
 import { renderHabitsStatsView } from './stats-view.js';
+import {
+  registerModuleHandler,
+  unregisterModuleHandler,
+  highlightBridgeElement,
+} from '../module-bridge.js';
 
 const controllers = new Map();
 
@@ -644,6 +649,7 @@ export function renderHabitsBody(bodyEl, widget, _state, helpers) {
       `hab-card${done && !relapsed ? ' is-done' : ''}${isRest ? ' is-rest' : ''}${skipped ? ' is-skipped' : ''}${relapsed ? ' is-relapsed' : ''}${habit.type === 'counter' ? ' is-counter' : ''}${habit.type === 'quit' ? ' is-quit' : ''}`,
     );
     card.dataset.color = habit.color;
+    card.dataset.habitId = habit.id;
 
     // 1. Left zone (strictly 1 control/indicator)
     if (habit.type === 'quit') {
@@ -1193,10 +1199,27 @@ export function renderHabitsBody(bodyEl, widget, _state, helpers) {
       document.removeEventListener('keydown', onDocKeyDown, true);
       window.removeEventListener('resize', onWinResize);
       window.removeEventListener('slate:habits-updated', onExternal);
+      unregisterModuleHandler(widget.id);
       if (typeof offLang === 'function') offLang();
     },
   });
 
   render();
+
+  registerModuleHandler('habits', widget.id, {
+    highlightItem: (habitId) => {
+      if (disposed || !habitId) return;
+      if (data.mode !== 'today') {
+        data.mode = 'today';
+        helpers?.save?.();
+        render();
+      }
+      const safeId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(habitId) : habitId;
+      requestAnimationFrame(() => {
+        const target = root.querySelector(`[data-habit-id="${safeId}"]`);
+        if (target) highlightBridgeElement(target);
+      });
+    },
+  });
 }
 

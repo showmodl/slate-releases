@@ -11,6 +11,7 @@ mod hotkeys;
 mod island;
 mod keep_awake;
 mod launcher;
+mod local_games;
 mod media_audio;
 mod media_tools;
 mod mic_mute;
@@ -307,6 +308,11 @@ pub fn run() {
             games::delete_game_cover,
             games::launch_custom_game,
             games::set_registered_games_filter,
+            local_games::scan_local_game_folders,
+            local_games::match_local_game_cover,
+            local_games::pick_local_game_folder,
+            local_games::pick_local_game_cover_file,
+            local_games::load_local_game_covers,
             settings::get_app_settings,
             settings::update_app_settings,
             settings::mark_onboarding_completed,

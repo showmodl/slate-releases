@@ -4986,3 +4986,82 @@
   border-color: var(--paper-border);
 }
 
+/* --- 22. Local Games Discovery & Cover Controls (all 4 shells) --- */
+:root[data-surface="slate-noir"] :is(.games-folder-row, .games-found-row):not(.is-checked) {
+  background: #14141b;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="material-you"] #btn-local-game-folders {
+  border-radius: 999px;
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] :is(.games-folder-row, .games-found-row):not(.is-checked) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 12px;
+}
+
+:root[data-surface="material-you"] .games-discovery-banner {
+  background: var(--my-primary-container, #2d4368);
+  border-color: transparent;
+  color: var(--my-on-primary-container, #dce8ff);
+  border-radius: 14px;
+}
+
+:root[data-surface="native-fluent"] :is(.games-folder-row, .games-found-row):not(.is-checked) {
+  background: #2f2f33;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+:root[data-surface="soft-paper"] #btn-local-game-folders {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] #btn-local-game-folders:hover {
+  background: var(--paper-hover);
+  border-color: var(--paper-accent);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .games-discovery-banner {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: rgba(78, 110, 93, 0.42);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .games-discovery-dismiss {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .games-discovery-dismiss:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.games-folder-row, .games-found-row):not(.is-checked) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .games-found-row.is-checked {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .games-found-icon {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .games-found-path {
+  color: var(--paper-muted);
+}
+

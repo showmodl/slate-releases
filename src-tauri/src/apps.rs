@@ -89,6 +89,15 @@ struct RawShortcutCandidate {
     args: String,
 }
 
+pub(crate) fn app_icons_cache_dir_pub(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app_icons_cache_dir(app)
+}
+
+pub(crate) fn ensure_cached_icon_in_dir(cache_dir: &Path, path: &str) -> Option<String> {
+    let _com = win_apps::StaComGuard::init();
+    win_apps::ensure_cached_app_icon(cache_dir, path, None)
+}
+
 fn app_icons_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()

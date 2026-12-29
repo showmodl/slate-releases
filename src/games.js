@@ -11,8 +11,13 @@ const GAME_DROP_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd']);
 let gamesInitialized = false;
 let gamesHostEl = null;
 let liveRenderCustomGames = null;
+let liveScheduleAutoCovers = null;
 let liveScannedGamesRef = [];
 let activeGameCtxCleanup = null;
+
+function normalizeTitleForMiss(title) {
+  return String(title || '').trim().toLowerCase();
+}
 
 function flushGamesStorage() {
   try {
@@ -75,7 +80,7 @@ function normalizeCustomGameEntry(g) {
       ? rawMode
       : coverPath || hasCustomCover
         ? 'custom'
-        : 'icon';
+        : 'auto';
   return {
     id,
     title,
@@ -85,6 +90,8 @@ function normalizeCustomGameEntry(g) {
     hasCustomCover,
     coverPath,
     coverMode,
+    coverMissFor: typeof g.coverMissFor === 'string' ? normalizeTitleForMiss(g.coverMissFor) : '',
+    coverMissAt: Number.isFinite(Number(g.coverMissAt)) ? Number(g.coverMissAt) : 0,
     iconPath,
     iconDataUrl:
       typeof g.iconDataUrl === 'string' && g.iconDataUrl.startsWith('data:image/')
@@ -181,8 +188,14 @@ export async function addCustomGamesFromPaths(rawPaths, { showToast } = {}) {
       id: `custom_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       title,
       path: targetPath,
+      folderPath: '',
       args: String(info?.args || ''),
       hasCustomCover: false,
+      coverPath: '',
+      coverMode: 'auto',
+      coverMissFor: '',
+      coverMissAt: 0,
+      iconPath: '',
       iconDataUrl:
         typeof info?.iconDataUrl === 'string' && info.iconDataUrl.startsWith('data:image/')
           ? info.iconDataUrl
@@ -208,7 +221,9 @@ export async function addCustomGamesFromPaths(rawPaths, { showToast } = {}) {
       }
     }
     invoke('set_registered_games_filter', { exeNames, installDirs }).catch(() => {});
+    flushGamesStorage();
     liveRenderCustomGames?.();
+    liveScheduleAutoCovers?.(added);
     if (added.length === 1) {
       notify(t('games.toastAdded', { name: added[0].title }));
     } else {
@@ -229,6 +244,7 @@ function buildGamesHost() {
 
   const customCoverCache = new Map();
   const customIconCache = new Map();
+  const inFlightCoverMatchIds = new Set();
   let scannedGames = [];
   let pendingLocalCandidates = [];
   let localScanInFlight = false;
@@ -467,6 +483,8 @@ function buildGamesHost() {
       ...list[idx],
       coverPath: match.coverPath,
       coverMode: 'auto',
+      coverMissFor: '',
+      coverMissAt: 0,
       hasCustomCover: false,
     };
     saveCustomGames(list);
@@ -480,14 +498,40 @@ function buildGamesHost() {
     return true;
   };
 
-  const runBackgroundCoverMatcher = async (entries) => {
-    const queue = (Array.isArray(entries) ? entries : []).filter((e) => e?.id && e?.title);
+  const recordCoverMiss = (gameId, titleNorm) => {
+    const list = loadCustomGames();
+    const idx = list.findIndex((g) => g.id === gameId);
+    if (idx < 0) return;
+    if (normalizeTitleForMiss(list[idx].title) !== titleNorm) return;
+    if (list[idx].coverPath || list[idx].coverMode === 'custom' || list[idx].coverMode === 'icon') {
+      return;
+    }
+    list[idx] = {
+      ...list[idx],
+      coverMissFor: titleNorm,
+      coverMissAt: Date.now(),
+    };
+    saveCustomGames(list);
+  };
+
+  const scheduleAutoCoverMatches = async (entries) => {
+    const queue = (Array.isArray(entries) ? entries : []).filter((g) => {
+      if (!g?.id || !g?.title) return false;
+      if (g.coverPath || g.hasCustomCover) return false;
+      if (g.coverMode === 'icon' || g.coverMode === 'custom') return false;
+      if (g.coverMissFor === normalizeTitleForMiss(g.title)) return false;
+      if (inFlightCoverMatchIds.has(g.id)) return false;
+      return true;
+    });
     if (queue.length === 0) return;
+    for (const entry of queue) inFlightCoverMatchIds.add(entry.id);
+
     let cursor = 0;
     const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
       while (cursor < queue.length) {
         const entry = queue[cursor];
         cursor += 1;
+        const titleNorm = normalizeTitleForMiss(entry.title);
         try {
           const match = await invoke('match_local_game_cover', {
             title: entry.title,
@@ -495,13 +539,21 @@ function buildGamesHost() {
           });
           if (match?.coverPath && match?.dataUrl) {
             applyAutoMatchResult(entry.id, match, false);
+          } else {
+            recordCoverMiss(entry.id, titleNorm);
           }
         } catch {
-          // keep .exe icon fallback on miss/offline
+          // Keep .exe icon fallback silently on network error
+        } finally {
+          inFlightCoverMatchIds.delete(entry.id);
         }
       }
     });
     await Promise.all(workers);
+  };
+
+  liveScheduleAutoCovers = (entries) => {
+    scheduleAutoCoverMatches(entries);
   };
 
   const buildUnifiedGames = () => {
@@ -815,7 +867,9 @@ function buildGamesHost() {
           args: '',
           hasCustomCover: false,
           coverPath: '',
-          coverMode: 'icon',
+          coverMode: 'auto',
+          coverMissFor: '',
+          coverMissAt: 0,
           iconPath: rowItem.cand.iconPath || '',
           iconDataUrl: rowItem.cand.iconPath ? iconMap[rowItem.cand.iconPath] || null : null,
         };
@@ -828,7 +882,7 @@ function buildGamesHost() {
         saveCustomGames(list);
         emitGamesToast(t('games.toastAddedCount', { count: addedEntries.length }));
         renderAllGames();
-        runBackgroundCoverMatcher(addedEntries);
+        scheduleAutoCoverMatches(addedEntries);
       }
       pendingLocalCandidates = [];
       syncDiscoveryBanner();
@@ -1081,6 +1135,7 @@ function buildGamesHost() {
       console.error('Slate: scan_games failed:', error);
     }
     renderAllGames();
+    scheduleAutoCoverMatches(customList);
     if (loadStringListKey(LOCAL_GAME_FOLDERS_KEY).length > 0) {
       scanLocalFolders({ openImmediately: false });
     }
@@ -1095,7 +1150,7 @@ function buildGamesHost() {
     let pickedPath = existing?.path || '';
     let pickedIconDataUrl = existing?.iconDataUrl || null;
     let pickedCoverPath = existing?.coverPath || '';
-    let pickedCoverMode = existing?.coverMode || 'icon';
+    let pickedCoverMode = existing?.coverMode || 'auto';
     let hasCoverFile = pickedCoverMode !== 'icon' && Boolean(existing?.hasCustomCover || pickedCoverPath);
     let coverPreviewUrl = hasCoverFile ? customCoverCache.get(gameId) || null : null;
     let uploadedNewCoverInModal = false;
@@ -1181,15 +1236,11 @@ function buildGamesHost() {
     coverPickBtn.type = 'button';
     coverPickBtn.className = 'slate-btn';
     coverPickBtn.textContent = t('games.pickCoverBtn');
-    const coverAutoBtn = document.createElement('button');
-    coverAutoBtn.type = 'button';
-    coverAutoBtn.className = 'slate-btn slate-btn-sm';
-    coverAutoBtn.textContent = t('games.autoCoverBtn');
     const coverClearBtn = document.createElement('button');
     coverClearBtn.type = 'button';
     coverClearBtn.className = 'slate-btn slate-btn-sm';
     coverClearBtn.textContent = t('games.resetCoverBtn');
-    coverBtns.append(coverAutoBtn, coverPickBtn, coverClearBtn);
+    coverBtns.append(coverPickBtn, coverClearBtn);
     coverRow.append(previewBox, coverBtns);
     coverSec.append(coverLbl, coverRow);
 
@@ -1284,38 +1335,6 @@ function buildGamesHost() {
       }
     });
 
-    coverAutoBtn.addEventListener('click', async () => {
-      const qTitle = titleInput.value.trim();
-      if (!qTitle) {
-        statusEl.textContent = t('games.errNeedTitle');
-        titleInput.focus();
-        return;
-      }
-      if (coverAutoBtn.disabled) return;
-      coverAutoBtn.disabled = true;
-      coverAutoBtn.textContent = t('games.autoCoverSearching');
-      statusEl.textContent = '';
-      try {
-        const match = await invoke('match_local_game_cover', { title: qTitle, force: true });
-        if (match?.coverPath && match?.dataUrl) {
-          pickedCoverPath = match.coverPath;
-          pickedCoverMode = 'auto';
-          hasCoverFile = true;
-          removeCoverOnSave = false;
-          coverPreviewUrl = match.dataUrl;
-          customCoverCache.set(gameId, match.dataUrl);
-          renderPreview();
-        } else {
-          statusEl.textContent = t('games.coverMatchNotFound', { name: qTitle });
-        }
-      } catch (err) {
-        statusEl.textContent = t('games.errPickCover', { error: err });
-      } finally {
-        coverAutoBtn.disabled = false;
-        coverAutoBtn.textContent = t('games.autoCoverBtn');
-      }
-    });
-
     coverPickBtn.addEventListener('click', async () => {
       if (coverPickBtn.disabled) return;
       coverPickBtn.disabled = true;
@@ -1374,6 +1393,18 @@ function buildGamesHost() {
         await invoke('delete_game_cover', { gameId }).catch(() => {});
       }
 
+      const renamed = isEdit && normalizeTitleForMiss(finalTitle) !== normalizeTitleForMiss(existing.title);
+      const nextMode = hasCoverFile
+        ? pickedCoverMode
+        : pickedCoverMode === 'icon'
+          ? 'icon'
+          : 'auto';
+      const shouldRematch =
+        nextMode === 'auto' && (!hasCoverFile || renamed);
+      if (renamed && nextMode === 'auto') {
+        customCoverCache.delete(gameId);
+      }
+
       const list = loadCustomGames();
       const entry = {
         id: gameId,
@@ -1381,9 +1412,11 @@ function buildGamesHost() {
         path: finalPath,
         folderPath: existing?.folderPath || '',
         args: finalArgs,
-        hasCustomCover: pickedCoverMode === 'custom' && hasCoverFile && !pickedCoverPath,
-        coverPath: pickedCoverMode === 'icon' ? '' : pickedCoverPath,
-        coverMode: hasCoverFile ? pickedCoverMode : 'icon',
+        hasCustomCover: nextMode === 'custom' && hasCoverFile && !pickedCoverPath,
+        coverPath: nextMode === 'icon' || (renamed && nextMode === 'auto') ? '' : pickedCoverPath,
+        coverMode: nextMode,
+        coverMissFor: renamed && nextMode === 'auto' ? '' : existing?.coverMissFor || '',
+        coverMissAt: renamed && nextMode === 'auto' ? 0 : existing?.coverMissAt || 0,
         iconPath: existing?.iconPath || '',
         iconDataUrl: pickedIconDataUrl,
       };
@@ -1396,6 +1429,9 @@ function buildGamesHost() {
       saveCustomGames(list);
       renderAllGames();
       closeModal(true);
+      if (shouldRematch) {
+        scheduleAutoCoverMatches([entry]);
+      }
     });
 
     document.body.appendChild(overlay);
@@ -1408,7 +1444,6 @@ function buildGamesHost() {
       titleInput.placeholder = t('games.titlePlaceholder');
       argsInput.placeholder = t('games.argsPlaceholder');
       coverLbl.textContent = t('games.coverSection');
-      coverAutoBtn.textContent = t('games.autoCoverBtn');
       coverPickBtn.textContent = t('games.pickCoverBtn');
       coverClearBtn.textContent = t('games.resetCoverBtn');
       cancelBtn.textContent = t('common.cancel');
@@ -1526,23 +1561,6 @@ function buildGamesHost() {
     });
     menu.appendChild(Object.assign(document.createElement('div'), { className: 'space-context-sep' }));
     addItem({
-      iconKind: 'search',
-      label: t('games.ctxAutoCover'),
-      onClick: async () => {
-        try {
-          const match = await invoke('match_local_game_cover', { title: target.title, force: true });
-          if (match?.coverPath && match?.dataUrl) {
-            applyAutoMatchResult(target.id, match, true);
-            emitGamesToast(t('games.coverMatchedToast', { name: target.title }));
-          } else {
-            emitGamesToast(t('games.coverMatchNotFound', { name: target.title }));
-          }
-        } catch {
-          emitGamesToast(t('games.coverMatchNotFound', { name: target.title }));
-        }
-      },
-    });
-    addItem({
       iconKind: 'image',
       label: t('games.ctxCustomCover'),
       onClick: async () => {
@@ -1556,6 +1574,8 @@ function buildGamesHost() {
             ...nextList[idx],
             coverPath: picked.coverPath,
             coverMode: 'custom',
+            coverMissFor: '',
+            coverMissAt: 0,
             hasCustomCover: false,
           };
           saveCustomGames(nextList);
@@ -1583,6 +1603,8 @@ function buildGamesHost() {
           ...nextList[idx],
           coverPath: '',
           coverMode: 'icon',
+          coverMissFor: '',
+          coverMissAt: 0,
           hasCustomCover: false,
         };
         saveCustomGames(nextList);
@@ -1595,6 +1617,25 @@ function buildGamesHost() {
           nextList[idx].title,
         );
         emitGamesToast(t('games.coverResetToast'));
+      },
+    });
+    addItem({
+      iconKind: 'search',
+      label: t('games.ctxRefreshCover'),
+      onClick: async () => {
+        const titleNorm = normalizeTitleForMiss(target.title);
+        try {
+          const match = await invoke('match_local_game_cover', { title: target.title, force: true });
+          if (match?.coverPath && match?.dataUrl) {
+            applyAutoMatchResult(target.id, match, true);
+            emitGamesToast(t('games.coverMatchedToast', { name: target.title }));
+          } else {
+            recordCoverMiss(target.id, titleNorm);
+            emitGamesToast(t('games.coverMatchNotFound', { name: target.title }));
+          }
+        } catch {
+          emitGamesToast(t('games.coverMatchNotFound', { name: target.title }));
+        }
       },
     });
     menu.appendChild(Object.assign(document.createElement('div'), { className: 'space-context-sep' }));

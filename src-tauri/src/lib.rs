@@ -394,6 +394,7 @@ pub fn run() {
             notifications::activate_notification,
             notifications::open_windows_notification_settings,
             notifications::get_windows_dnd_active,
+            notifications::get_foreground_window_info,
             notify_sound::play_notification_sound,
             sounds::sounds_pick_and_import,
             sounds::sounds_list_custom,

@@ -756,8 +756,8 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
     const dragItem = items[fromIdx];
     const dragW = dragItem.width;
     const shiftDist = dragW + gap;
-    const minDx = items[0].left - 8 - dragItem.left;
-    const maxDx = items[items.length - 1].right + 8 - dragW - dragItem.left;
+    const minDx = items[0].left - dragItem.left;
+    const maxDx = items[items.length - 1].right - dragW - dragItem.left;
     return { items, fromIdx, startScrollLeft, dragW, gap, shiftDist, minDx, maxDx };
   };
 
@@ -804,7 +804,7 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
     const state = dragState;
     const rawDx = clientX - state.startX + (dockNav.scrollLeft - state.startScrollLeft);
     const clampedDx = Math.max(state.minDx, Math.min(state.maxDx, rawDx));
-    state.btn.style.transform = `translate3d(${clampedDx}px, 0, 0) scale(1.04)`;
+    state.btn.style.transform = `translate3d(${clampedDx}px, 0, 0)`;
 
     const res = evaluateDockTabDrag({
       items: state.items,
@@ -825,7 +825,7 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
     autoScrollRaf = null;
     if (!dragState || !dragState.active) return;
     const maxScroll = Math.max(0, dockNav.scrollWidth - dockNav.clientWidth);
-    if (maxScroll <= 0) return;
+    if (maxScroll <= 2) return;
     const navRect = dockNav.getBoundingClientRect();
     let delta = 0;
     if (lastClientX < navRect.left + 32) delta = -7;
@@ -854,7 +854,7 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
 
     updateDragPosition(e.clientX);
     const maxScroll = Math.max(0, dockNav.scrollWidth - dockNav.clientWidth);
-    if (maxScroll > 0) {
+    if (maxScroll > 2) {
       const navRect = dockNav.getBoundingClientRect();
       const nearEdge = e.clientX < navRect.left + 32 || e.clientX > navRect.right - 32;
       if (nearEdge && autoScrollRaf === null && typeof requestAnimationFrame === 'function') {

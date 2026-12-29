@@ -402,6 +402,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     return `${r}, ${g}, ${b}`;
   }
 
+  let lastEmittedIslandAccent = '';
+
   async function applySpaceTheme(spaceId) {
     const theme = getSpaceTheme(spaceId);
     const rgb = hexToRgbTuple(theme.accent);
@@ -411,6 +413,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     rootStyle.setProperty('--accent-soft', `rgba(${rgb}, 0.22)`);
     rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
     syncSurfaceForSpace(theme.surfaceShell);
+    if (theme.accent && theme.accent.toLowerCase() !== lastEmittedIslandAccent) {
+      lastEmittedIslandAccent = theme.accent.toLowerCase();
+      window.__TAURI__?.event
+        ?.emit?.('slate://theme-accent-changed', { spaceId, accent: theme.accent })
+        ?.catch?.(() => {});
+    }
 
     if (wpLayers.length === 0 || !wallpaperDimEl) return;
 
@@ -515,6 +523,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const syncDockOverflowState = () => {
     if (!dockNav || !spacesTrack) return;
+    if (
+      dockNav.classList.contains('is-tab-dragging') ||
+      spacesTrack.classList.contains('is-tab-dragging')
+    ) {
+      return;
+    }
     const maxScroll = Math.max(0, spacesTrack.scrollWidth - spacesTrack.clientWidth);
     const overflowing = maxScroll > 2;
     dockNav.classList.toggle('is-overflowing', overflowing);
@@ -969,7 +983,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentSpaces = saveSpaces(moveSpaceToIndex(currentSpaces, fromIdx, toIdx));
       renderDockTabs();
     },
-    onSyncPill: (immediate) => syncDockPill(immediate),
+    onSyncPill: (immediate) => {
+      syncDockPill(immediate);
+      syncDockOverflowState();
+    },
   });
 
   topRoutineRunBtn?.addEventListener('click', () => {

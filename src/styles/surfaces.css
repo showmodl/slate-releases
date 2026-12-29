@@ -137,8 +137,6 @@
 :root[data-surface="slate-noir"] .update-banner-toast,
 :root[data-surface="slate-noir"] .capture-shell,
 :root[data-surface="slate-noir"] .island-capsule,
-:root[data-surface="slate-noir"] .island-mixer-panel,
-:root[data-surface="slate-noir"] .island-devices-panel,
 :root[data-surface="slate-noir"] .re-popover {
   background: #0e0e12;
   border-color: rgba(255, 255, 255, 0.08);
@@ -155,7 +153,51 @@
 }
 
 :root[data-surface="slate-noir"] .island-capsule {
+  background: rgba(14, 14, 18, 0.98);
   border-color: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-surface="slate-noir"] .island-capsule.is-sys-notif:hover {
+  background: rgba(22, 22, 28, 0.98);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+:root[data-surface="slate-noir"] .island-mixer-panel,
+:root[data-surface="slate-noir"] .island-devices-panel {
+  background: transparent;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 0 0;
+}
+
+:root[data-surface="slate-noir"] .island-btn {
+  background: transparent;
+  color: #d1d5db;
+}
+
+:root[data-surface="slate-noir"] .island-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+:root[data-surface="slate-noir"] .island-btn.is-close:hover {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fca5a5;
+}
+
+:root[data-surface="slate-noir"] .island-vol-target.is-system,
+:root[data-surface="slate-noir"] .island-device-btn {
+  background: #16161c;
+  border-color: rgba(255, 255, 255, 0.09);
+  color: #d1d5db;
+}
+
+:root[data-surface="slate-noir"] :is(.island-vol-target.is-system, .island-device-btn):hover {
+  background: #1e1e26;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
 }
 
 :root[data-surface="slate-noir"] .widgets-drawer-header,
@@ -223,9 +265,6 @@
 :root[data-surface="material-you"] .routine-modal,
 :root[data-surface="material-you"] .update-banner-toast,
 :root[data-surface="material-you"] .capture-shell,
-:root[data-surface="material-you"] .island-capsule,
-:root[data-surface="material-you"] .island-mixer-panel,
-:root[data-surface="material-you"] .island-devices-panel,
 :root[data-surface="material-you"] .re-popover {
   background: var(--my-surface, #1d2028);
   border: 1px solid transparent;
@@ -234,7 +273,140 @@
 }
 
 :root[data-surface="material-you"] .island-capsule {
-  border-color: var(--my-outline-variant, rgba(235, 238, 245, 0.16));
+  background: var(--my-surface-high, #252933);
+  border: 1px solid var(--my-outline-variant, rgba(235, 238, 245, 0.14));
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .island-capsule.is-sys-notif:hover {
+  background: var(--my-surface-highest, #303645);
+  border-color: var(--my-outline-variant, rgba(235, 238, 245, 0.22));
+}
+
+:root[data-surface="material-you"] .island-bottom {
+  border-top-color: var(--my-outline-variant, rgba(235, 238, 245, 0.12));
+}
+
+:root[data-surface="material-you"] .island-mixer-panel,
+:root[data-surface="material-you"] .island-devices-panel {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--my-outline-variant, rgba(235, 238, 245, 0.12));
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 0 0;
+}
+
+:root[data-surface="material-you"] :is(.island-title, .island-sys-title, .island-toast-title, .island-mixer-pick, .island-device-name) {
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] :is(.island-artist, .island-mixer-title, .island-sys-source, .island-sys-body, .island-toast-subtitle, .island-mixer-pct, .island-mixer-empty, .island-hidden-toggle, .island-hidden-name) {
+  color: var(--my-text-muted, #a7adb9);
+}
+
+:root[data-surface="material-you"] .island-btn {
+  background: transparent;
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .island-btn:hover {
+  background: var(--my-surface-highest, #303645);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .island-btn.is-close:hover {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fca5a5;
+}
+
+:root[data-surface="material-you"] .island-vol-target.is-system,
+:root[data-surface="material-you"] .island-device-btn {
+  background: var(--my-secondary-container, #2d3340);
+  border-color: transparent;
+  color: var(--my-on-secondary-container, #dce2ef);
+}
+
+:root[data-surface="material-you"] :is(.island-vol-target.is-system, .island-device-btn):hover {
+  background: var(--my-surface-highest, #303645);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .island-vol-target:not(.is-system),
+:root[data-surface="material-you"] .island-vol-target.is-expanded,
+:root[data-surface="material-you"] .island-device-btn.is-expanded {
+  background: var(--my-primary-container, #2d4368);
+  border-color: transparent;
+  color: var(--my-on-primary-container, #dce8ff);
+  box-shadow: none;
+}
+
+:root[data-surface="material-you"] .island-mic-btn:not(.is-muted),
+:root[data-surface="material-you"] .island-awake-btn:not(.is-active) {
+  background: transparent;
+  border-color: var(--my-outline-variant, rgba(235, 238, 245, 0.14));
+  color: var(--my-text-muted, #a7adb9);
+}
+
+:root[data-surface="material-you"] :is(.island-mixer-row, .island-device-row):not(.is-active):not(.is-target) {
+  background: var(--my-surface, #1d2028);
+  border-color: transparent;
+  border-radius: 12px;
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] :is(.island-mixer-row, .island-device-row):not(.is-active):not(.is-target):hover {
+  background: var(--my-surface-highest, #303645);
+}
+
+:root[data-surface="material-you"] .island-device-row.is-active,
+:root[data-surface="material-you"] .island-mixer-row.is-target {
+  background: var(--my-primary-container, #2d4368);
+  border-color: transparent;
+  border-radius: 12px;
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .island-device-row.is-active .island-device-row-icon,
+:root[data-surface="material-you"] .island-device-check,
+:root[data-surface="material-you"] .island-toast-badge {
+  color: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] .island-eq.is-playing span,
+:root[data-surface="material-you"] .island-toast-progress-bar {
+  background: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] .island-hidden-section {
+  border-top-color: var(--my-outline-variant, rgba(235, 238, 245, 0.12));
+}
+
+:root[data-surface="material-you"] .island-hidden-row {
+  background: var(--my-surface, #1d2028);
+  border-color: transparent;
+  border-radius: 10px;
+}
+
+:root[data-surface="material-you"] .island-hidden-unhide-btn {
+  background: var(--my-primary-container, #2d4368);
+  border-color: transparent;
+  color: var(--my-on-primary-container, #dce8ff);
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .island-sys-icon-btn {
+  background: var(--my-surface, #1d2028);
+  color: var(--my-text-muted, #a7adb9);
+}
+
+:root[data-surface="material-you"] .island-capsule:hover .island-sys-icon-btn {
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .island-sys-icon-btn:hover {
+  background: var(--my-surface-highest, #303645);
+  color: var(--my-text, #eceef4);
 }
 
 :root[data-surface="material-you"] .widget-card,
@@ -272,9 +444,7 @@
 :root[data-surface="material-you"] .routine-target-list,
 :root[data-surface="material-you"] .widgets-add-tile,
 :root[data-surface="material-you"] .widgets-open-item,
-:root[data-surface="material-you"] .audio-mixer-row,
-:root[data-surface="material-you"] .island-mixer-row,
-:root[data-surface="material-you"] .island-device-row {
+:root[data-surface="material-you"] .audio-mixer-row {
   background: var(--my-surface-high, #252933);
   border-color: transparent;
 }
@@ -469,20 +639,179 @@
 :root[data-surface="native-fluent"] .checklist-drawer,
 :root[data-surface="native-fluent"] .update-banner-toast,
 :root[data-surface="native-fluent"] .capture-shell,
-:root[data-surface="native-fluent"] .re-popover,
-:root[data-surface="native-fluent"] .island-mixer-panel,
-:root[data-surface="native-fluent"] .island-devices-panel {
+:root[data-surface="native-fluent"] .re-popover {
   background: #2b2b2d;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
 }
 
-:root[data-surface="native-fluent"] .dock-nav,
-:root[data-surface="native-fluent"] .island-capsule {
+:root[data-surface="native-fluent"] .dock-nav {
   background: rgba(43, 43, 45, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
+}
+
+:root[data-surface="native-fluent"][data-surface-window="island"],
+:root[data-surface="native-fluent"][data-surface-window="island"] body {
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+:root[data-surface="native-fluent"] .music-bar,
+:root[data-surface="native-fluent"] .topbar-tools-pill {
+  background: #2b2b2d;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-surface="native-fluent"] .music-bar:hover {
+  background: #323236;
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+:root[data-surface="native-fluent"] .music-bar {
+  border-radius: 10px;
+}
+
+:root[data-surface="native-fluent"] .topbar-tools-pill {
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] #btn-mute,
+:root[data-surface="native-fluent"] :is(
+  .track-controls button,
+  .audio-device-btn,
+  .top-mic-btn,
+  .keep-awake-btn,
+  .island-btn,
+  .island-vol-target,
+  .island-device-btn,
+  .island-mic-btn,
+  .island-awake-btn,
+  .island-mixer-auto-btn
+) {
+  border-radius: 6px;
+}
+
+:root[data-surface="native-fluent"] .island-capsule {
+  background: rgba(43, 43, 45, 0.97);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+:root[data-surface="native-fluent"] .island-capsule.is-sys-notif:hover {
+  background: rgba(52, 52, 56, 0.98);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+:root[data-surface="native-fluent"] :is(
+  .island-capsule.is-sys-notif,
+  .island-capsule.notif-compact,
+  .island-capsule.notif-expanded,
+  .island-capsule:has(.island-accordion.is-open),
+  .island-capsule:has(.island-toast:not([hidden]))
+) {
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+:root[data-surface="native-fluent"] .island-bottom {
+  border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-surface="native-fluent"] .island-btn {
+  background: transparent;
+  color: #d1d5db;
+}
+
+:root[data-surface="native-fluent"] .island-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+:root[data-surface="native-fluent"] .island-btn.is-close:hover {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fca5a5;
+}
+
+:root[data-surface="native-fluent"] .island-vol-target.is-system,
+:root[data-surface="native-fluent"] .island-device-btn {
+  background: #343438;
+  border-color: rgba(255, 255, 255, 0.09);
+  color: #e5e7eb;
+}
+
+:root[data-surface="native-fluent"] :is(.island-vol-target.is-system, .island-device-btn):hover {
+  background: #3d3d42;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+:root[data-surface="native-fluent"] .island-vol-target:not(.is-system),
+:root[data-surface="native-fluent"] .island-vol-target.is-expanded,
+:root[data-surface="native-fluent"] .island-device-btn.is-expanded {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.22);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.56);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+:root[data-surface="native-fluent"] .island-mixer-panel,
+:root[data-surface="native-fluent"] .island-devices-panel {
+  background: transparent;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 0 0;
+}
+
+:root[data-surface="native-fluent"] .island-device-row:not(.is-active),
+:root[data-surface="native-fluent"] .island-mixer-row:not(.is-target):not(.is-master),
+:root[data-surface="native-fluent"] .island-hidden-row {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .island-mixer-row.is-master:not(.is-target) {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: transparent;
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .island-device-row:not(.is-active):hover,
+:root[data-surface="native-fluent"] .island-mixer-row:not(.is-target):hover {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: transparent;
+}
+
+:root[data-surface="native-fluent"] .island-hidden-row:hover {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: transparent;
+}
+
+:root[data-surface="native-fluent"] .island-device-row.is-active,
+:root[data-surface="native-fluent"] .island-mixer-row.is-target {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.18);
+  border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.55);
+  border-radius: 8px;
+  color: #ffffff;
+}
+
+:root[data-surface="native-fluent"] .island-hidden-section {
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  margin-top: 2px;
+  padding-top: 6px;
+}
+
+:root[data-surface="native-fluent"] .island-hidden-toggle {
+  padding: 4px 6px;
 }
 
 :root[data-surface="native-fluent"] .dock-active-pill {
@@ -583,6 +912,15 @@
   background: rgba(38, 35, 31, 0.38);
 }
 
+:root[data-surface="soft-paper"] body {
+  color-scheme: light;
+  --accent: #4e6e5d;
+  --accent-rgb: 78, 110, 93;
+  --accent-soft: rgba(78, 110, 93, 0.2);
+  --accent-glow: rgba(78, 110, 93, 0.24);
+  color: var(--paper-ink);
+}
+
 :root[data-surface="soft-paper"][data-surface-window="main"],
 :root[data-surface="soft-paper"][data-surface-window="main"] body,
 :root[data-surface="soft-paper"] .app-shell {
@@ -652,7 +990,17 @@
   color: var(--paper-muted);
 }
 
-:root[data-surface="soft-paper"] .music-bar,
+:root[data-surface="soft-paper"] .music-bar {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] .music-bar:hover {
+  background: #d3ccbe;
+  border-color: rgba(38, 35, 31, 0.22);
+}
+
 :root[data-surface="soft-paper"] .topbar-tools-pill,
 :root[data-surface="soft-paper"] .dock-nav {
   background: var(--paper-elev);
@@ -733,10 +1081,10 @@
 }
 
 :root[data-surface="soft-paper"] .island-capsule {
-  background: #d5cebf;
+  background: rgba(220, 214, 201, 0.98);
   color: var(--paper-ink);
   border-color: rgba(38, 35, 31, 0.16);
-  box-shadow: 0 6px 18px rgba(38, 35, 31, 0.12) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
 }
 
 :root[data-surface="soft-paper"] .dock-btn:not(.active):hover,
@@ -3130,8 +3478,8 @@
   color: var(--paper-muted);
 }
 
-:root[data-surface="soft-paper"] .island-sys-body {
-  scrollbar-color: rgba(38, 35, 31, 0.24) transparent;
+:root[data-surface="soft-paper"] .island-sys-body::-webkit-scrollbar-thumb {
+  background: rgba(38, 35, 31, 0.24);
 }
 
 :root[data-surface="soft-paper"] .island-bottom {
@@ -3147,7 +3495,7 @@
 }
 
 :root[data-surface="soft-paper"] .island-btn {
-  background: rgba(38, 35, 31, 0.06);
+  background: transparent;
   color: var(--paper-ink);
 }
 
@@ -3301,8 +3649,49 @@
   color: var(--paper-ink);
 }
 
+:root[data-surface="soft-paper"] .island-mixer-panel,
+:root[data-surface="soft-paper"] .island-devices-panel {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--paper-border);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 0 0;
+}
+
+:root[data-surface="soft-paper"] .island-hidden-section {
+  border-top-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .island-hidden-toggle {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .island-hidden-toggle:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-hidden-row {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .island-hidden-unhide-btn {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: rgba(78, 110, 93, 0.36);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .island-hidden-unhide-btn:hover {
+  background: var(--paper-accent);
+  border-color: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
 :root[data-surface="soft-paper"] .island-capsule.is-sys-notif:hover {
-  background: #cfc8ba;
+  background: rgba(211, 204, 190, 0.98);
   border-color: rgba(38, 35, 31, 0.24);
 }
 
@@ -3341,10 +3730,6 @@
 :root[data-surface="soft-paper"] .island-sys-icon-btn:is(.is-close, .is-block):hover {
   background: rgba(168, 56, 63, 0.16);
   color: #8c2b32;
-}
-
-:root[data-surface="soft-paper"] .island-sys-scroll-fade {
-  background: linear-gradient(180deg, rgba(213, 206, 191, 0) 0%, rgba(213, 206, 191, 0.96) 100%);
 }
 
 :root[data-surface="soft-paper"] .island-sys-media-wrap {
@@ -4592,9 +4977,17 @@
 }
 
 :root[data-surface="slate-noir"] :is(.dock-btn.is-dragging, .dock-btn.is-settling) {
-  background: #1c1c26 !important;
-  color: #f8fafc;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(var(--accent-rgb), 0.5);
+  background: #1c1c24 !important;
+  color: #f4f4f5 !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), 0.65), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-surface="slate-noir"] :is(.dock-btn.active.is-dragging, .dock-btn.active.is-settling) {
+  background: rgba(var(--accent-rgb), 0.34) !important;
+  color: #ffffff !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), 0.78), 0 2px 6px rgba(0, 0, 0, 0.32);
 }
 
 :root[data-surface="material-you"] .space-context-menu {
@@ -4649,9 +5042,17 @@
 }
 
 :root[data-surface="material-you"] :is(.dock-btn.is-dragging, .dock-btn.is-settling) {
-  background: var(--my-surface-highest, #2f3644) !important;
-  color: #f8fafc;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48), 0 0 0 1px var(--my-primary, var(--accent));
+  background: var(--my-surface-highest, #303645) !important;
+  color: var(--my-text, #eceef4) !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px var(--my-primary, #9ec5ff), 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-surface="material-you"] :is(.dock-btn.active.is-dragging, .dock-btn.active.is-settling) {
+  background: var(--my-primary-container, #2d4368) !important;
+  color: var(--my-on-primary-container, #dce8ff) !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px var(--my-primary, #9ec5ff), 0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
 :root[data-surface="native-fluent"] .space-context-menu {
@@ -4680,8 +5081,16 @@
 
 :root[data-surface="native-fluent"] :is(.dock-btn.is-dragging, .dock-btn.is-settling) {
   background: #38383d !important;
-  color: #f8fafc;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(var(--accent-rgb), 0.52);
+  color: #ffffff !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), 0.62), 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-surface="native-fluent"] :is(.dock-btn.active.is-dragging, .dock-btn.active.is-settling) {
+  background: rgba(var(--accent-rgb), 0.38) !important;
+  color: #ffffff !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), 0.78), 0 2px 6px rgba(0, 0, 0, 0.26);
 }
 
 :root[data-surface="soft-paper"] .space-context-menu {
@@ -4790,12 +5199,16 @@
 
 :root[data-surface="soft-paper"] :is(.dock-btn.is-dragging, .dock-btn.is-settling) {
   background: var(--paper-card) !important;
-  color: var(--paper-ink);
-  box-shadow: 0 8px 20px rgba(38, 35, 31, 0.22), 0 0 0 1.5px var(--paper-accent);
+  color: var(--paper-ink) !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px var(--paper-accent), 0 2px 6px rgba(38, 35, 31, 0.16);
 }
 
-:root[data-surface="soft-paper"] .dock-divider {
-  background: var(--paper-border);
+:root[data-surface="soft-paper"] :is(.dock-btn.active.is-dragging, .dock-btn.active.is-settling) {
+  background: var(--paper-accent) !important;
+  color: var(--paper-on-accent) !important;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.35), 0 2px 6px rgba(38, 35, 31, 0.18);
 }
 
 /* --- 21. App Launcher Widget (all 4 shells) --- */
@@ -5063,5 +5476,627 @@
 
 :root[data-surface="soft-paper"] .games-found-path {
   color: var(--paper-muted);
+}
+
+/* --- 23. Unified Shell Button System (Games, Apps, Spaces, Widgets & Modals) --- */
+/* Slate Noir */
+:root[data-surface="slate-noir"] #btn-local-game-folders,
+:root[data-surface="slate-noir"] #btn-refresh-games {
+  border-radius: 10px;
+  background: #16161c;
+  border-color: rgba(255, 255, 255, 0.09);
+  color: #e5e7eb;
+  box-shadow: none;
+}
+
+:root[data-surface="slate-noir"] #btn-local-game-folders:hover,
+:root[data-surface="slate-noir"] #btn-refresh-games:hover {
+  background: #1f1f28;
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+:root[data-surface="slate-noir"] #btn-add-custom-game {
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent, #6366f1) 0%, rgba(var(--accent-rgb, 99, 102, 241), 0.84) 100%);
+  border: 1px solid rgba(var(--accent-rgb, 99, 102, 241), 0.6);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+:root[data-surface="slate-noir"] #btn-add-custom-game:hover {
+  background: linear-gradient(135deg, var(--accent, #6366f1) 0%, rgba(var(--accent-rgb, 99, 102, 241), 0.84) 100%);
+  border-color: var(--accent, #6366f1);
+  color: #ffffff;
+  filter: brightness(1.08);
+}
+
+:root[data-surface="slate-noir"] .apps-add-btn {
+  border-radius: 8px;
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.52);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+:root[data-surface="slate-noir"] .apps-add-btn:hover {
+  background: rgba(var(--accent-rgb), 0.34);
+  border-color: var(--accent);
+}
+
+:root[data-surface="slate-noir"] .slate-btn:not(.slate-btn-primary) {
+  background: #16161c;
+  border-color: rgba(255, 255, 255, 0.09);
+  color: #e5e7eb;
+}
+
+:root[data-surface="slate-noir"] .slate-btn:not(.slate-btn-primary):hover {
+  background: #20202a;
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+:root[data-surface="slate-noir"] .game-play-btn {
+  border-radius: 10px;
+  background: rgba(var(--accent-rgb), 0.22);
+  color: #f3f4f6;
+}
+
+/* Native Fluent (crisp Win11 6px radius across every button row) */
+:root[data-surface="native-fluent"] #btn-add-custom-game,
+:root[data-surface="native-fluent"] #btn-local-game-folders,
+:root[data-surface="native-fluent"] #btn-refresh-games,
+:root[data-surface="native-fluent"] :is(
+  .slate-btn,
+  .slate-btn-sm,
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .top-ai-btn,
+  .top-update-btn,
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .routine-done-btn,
+  .routine-modal .shelf-link-submit,
+  .routine-modal .shelf-action-btn,
+  .island-toast-btn,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn,
+  .ds-qr-toggle-btn,
+  .ds-mini-btn,
+  .pomo-btn,
+  .pomo-val-btn,
+  .mt-primary-btn,
+  .mt-mini-btn,
+  .ic-btn-primary,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .hab-mini-btn,
+  .sch-mini-btn,
+  .lnk-mini-btn,
+  .deadlines-add-btn,
+  .deadlines-save-btn,
+  .deadlines-spoiler-btn,
+  .web-sector-btn,
+  .grid-routine-run-btn,
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action,
+  .capture-save-btn,
+  .island-sounds-icon-btn,
+  .ai-clear-btn,
+  .ai-reload-btn,
+  .ai-send-btn,
+  .apps-view-switch
+) {
+  border-radius: 6px;
+}
+
+:root[data-surface="native-fluent"] .apps-view-switch {
+  background: #242426;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-surface="native-fluent"] .apps-view-btn {
+  border-radius: 4px;
+}
+
+:root[data-surface="native-fluent"] .apps-view-btn.is-active {
+  background: #3a3a40;
+  color: #ffffff;
+}
+
+:root[data-surface="native-fluent"] #btn-local-game-folders,
+:root[data-surface="native-fluent"] #btn-refresh-games,
+:root[data-surface="native-fluent"] :is(
+  .slate-btn:not(.slate-btn-primary),
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .island-toast-btn:not(.is-primary),
+  .pomo-btn:not(.pomo-btn-primary),
+  .pomo-val-btn,
+  .ds-qr-toggle-btn:not(.is-active),
+  .ds-mini-btn:not(.ds-mini-accent),
+  .hab-mini-btn:not(.is-primary),
+  .sch-mini-btn:not(.is-primary),
+  .lnk-mini-btn:not(.is-primary),
+  .mt-mini-btn,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .deadlines-spoiler-btn:not(.is-custom),
+  .web-sector-btn:not(.is-primary),
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action:not(.slate-pill-action--primary),
+  .island-sounds-icon-btn,
+  .top-ai-btn:not(.is-active),
+  .ai-clear-btn,
+  .ai-reload-btn
+) {
+  background: #343438;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #f3f4f6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+:root[data-surface="native-fluent"] #btn-local-game-folders:hover,
+:root[data-surface="native-fluent"] #btn-refresh-games:hover,
+:root[data-surface="native-fluent"] :is(
+  .slate-btn:not(.slate-btn-primary),
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .island-toast-btn:not(.is-primary),
+  .pomo-btn:not(.pomo-btn-primary),
+  .pomo-val-btn,
+  .ds-qr-toggle-btn:not(.is-active),
+  .ds-mini-btn:not(.ds-mini-accent),
+  .hab-mini-btn:not(.is-primary),
+  .sch-mini-btn:not(.is-primary),
+  .lnk-mini-btn:not(.is-primary),
+  .mt-mini-btn,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .deadlines-spoiler-btn:not(.is-custom),
+  .web-sector-btn:not(.is-primary),
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action:not(.slate-pill-action--primary),
+  .island-sounds-icon-btn,
+  .top-ai-btn:not(.is-active),
+  .ai-clear-btn,
+  .ai-reload-btn
+):hover {
+  background: #3d3d42;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+:root[data-surface="native-fluent"] #btn-add-custom-game,
+:root[data-surface="native-fluent"] :is(
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .routine-done-btn,
+  .routine-modal .shelf-link-submit,
+  .island-toast-btn.is-primary,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn:not(.is-running),
+  .pomo-btn-primary,
+  .mt-primary-btn,
+  .ic-btn-primary,
+  .deadlines-add-btn.is-primary,
+  .deadlines-save-btn,
+  .web-sector-btn.is-primary,
+  .hab-mini-btn.is-primary,
+  .sch-mini-btn.is-primary,
+  .lnk-mini-btn.is-primary,
+  .capture-save-btn,
+  .slate-pill-action--primary,
+  .grid-routine-run-btn:not(.is-launched),
+  .top-update-btn,
+  .ai-send-btn
+) {
+  background: var(--accent, #4c8bf5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+:root[data-surface="native-fluent"] #btn-add-custom-game:hover,
+:root[data-surface="native-fluent"] :is(
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .routine-done-btn,
+  .routine-modal .shelf-link-submit,
+  .island-toast-btn.is-primary,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn:not(.is-running),
+  .pomo-btn-primary,
+  .mt-primary-btn,
+  .ic-btn-primary,
+  .deadlines-add-btn.is-primary,
+  .deadlines-save-btn,
+  .web-sector-btn.is-primary,
+  .hab-mini-btn.is-primary,
+  .sch-mini-btn.is-primary,
+  .lnk-mini-btn.is-primary,
+  .capture-save-btn,
+  .slate-pill-action--primary,
+  .grid-routine-run-btn:not(.is-launched),
+  .top-update-btn,
+  .ai-send-btn
+):hover {
+  background: var(--accent, #4c8bf5);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  filter: brightness(1.08);
+}
+
+/* Material You (Material 3 tonal pills & solid primary capsules) */
+:root[data-surface="material-you"] #btn-add-custom-game,
+:root[data-surface="material-you"] #btn-local-game-folders,
+:root[data-surface="material-you"] #btn-refresh-games,
+:root[data-surface="material-you"] :is(
+  .slate-btn,
+  .slate-btn-sm,
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .top-ai-btn,
+  .top-update-btn,
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .island-toast-btn,
+  .pomo-btn,
+  .pomo-val-btn,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn,
+  .ds-qr-toggle-btn,
+  .ds-mini-btn,
+  .hab-mini-btn,
+  .sch-mini-btn,
+  .lnk-mini-btn,
+  .mt-primary-btn,
+  .mt-mini-btn,
+  .ic-btn-primary,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .deadlines-add-btn,
+  .deadlines-save-btn,
+  .deadlines-spoiler-btn,
+  .web-sector-btn,
+  .grid-routine-run-btn,
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action,
+  .island-sounds-icon-btn,
+  .ai-clear-btn,
+  .ai-reload-btn,
+  .ai-send-btn
+) {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] #btn-local-game-folders,
+:root[data-surface="material-you"] #btn-refresh-games,
+:root[data-surface="material-you"] :is(
+  .slate-btn:not(.slate-btn-primary),
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .island-toast-btn:not(.is-primary),
+  .pomo-btn:not(.pomo-btn-primary),
+  .ds-qr-toggle-btn:not(.is-active),
+  .ds-mini-btn:not(.ds-mini-accent),
+  .hab-mini-btn:not(.is-primary),
+  .sch-mini-btn:not(.is-primary),
+  .lnk-mini-btn:not(.is-primary),
+  .mt-mini-btn,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .deadlines-spoiler-btn:not(.is-custom),
+  .web-sector-btn:not(.is-primary),
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action:not(.slate-pill-action--primary),
+  .island-sounds-icon-btn,
+  .top-ai-btn:not(.is-active),
+  .ai-clear-btn,
+  .ai-reload-btn
+) {
+  background: var(--my-secondary-container, #2d3340);
+  border-color: transparent;
+  color: var(--my-on-secondary-container, #dce2ef);
+  box-shadow: none;
+}
+
+:root[data-surface="material-you"] #btn-local-game-folders:hover,
+:root[data-surface="material-you"] #btn-refresh-games:hover,
+:root[data-surface="material-you"] :is(
+  .slate-btn:not(.slate-btn-primary),
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .island-toast-btn:not(.is-primary),
+  .pomo-btn:not(.pomo-btn-primary),
+  .ds-qr-toggle-btn:not(.is-active),
+  .ds-mini-btn:not(.ds-mini-accent),
+  .hab-mini-btn:not(.is-primary),
+  .sch-mini-btn:not(.is-primary),
+  .lnk-mini-btn:not(.is-primary),
+  .mt-mini-btn,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .deadlines-spoiler-btn:not(.is-custom),
+  .web-sector-btn:not(.is-primary),
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action:not(.slate-pill-action--primary),
+  .island-sounds-icon-btn,
+  .top-ai-btn:not(.is-active),
+  .ai-clear-btn,
+  .ai-reload-btn
+):hover {
+  background: var(--my-surface-highest, #303645);
+  border-color: transparent;
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] #btn-add-custom-game,
+:root[data-surface="material-you"] :is(
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .routine-done-btn,
+  .routine-modal .shelf-link-submit,
+  .island-toast-btn.is-primary,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn:not(.is-running),
+  .pomo-btn-primary,
+  .mt-primary-btn,
+  .ic-btn-primary,
+  .deadlines-add-btn.is-primary,
+  .deadlines-save-btn,
+  .web-sector-btn.is-primary,
+  .hab-mini-btn.is-primary,
+  .sch-mini-btn.is-primary,
+  .lnk-mini-btn.is-primary,
+  .capture-save-btn,
+  .slate-pill-action--primary,
+  .grid-routine-run-btn:not(.is-launched),
+  .top-update-btn,
+  .ai-send-btn
+) {
+  background: var(--my-primary, #9ec5ff);
+  border-color: transparent;
+  color: var(--my-on-primary, #10203a);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+:root[data-surface="material-you"] #btn-add-custom-game:hover,
+:root[data-surface="material-you"] :is(
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .routine-done-btn,
+  .routine-modal .shelf-link-submit,
+  .island-toast-btn.is-primary,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn:not(.is-running),
+  .pomo-btn-primary,
+  .mt-primary-btn,
+  .ic-btn-primary,
+  .deadlines-add-btn.is-primary,
+  .deadlines-save-btn,
+  .web-sector-btn.is-primary,
+  .hab-mini-btn.is-primary,
+  .sch-mini-btn.is-primary,
+  .lnk-mini-btn.is-primary,
+  .capture-save-btn,
+  .slate-pill-action--primary,
+  .grid-routine-run-btn:not(.is-launched),
+  .top-update-btn,
+  .ai-send-btn
+):hover,
+:root[data-surface="material-you"] .game-card:hover .game-play-btn {
+  background: var(--my-primary, #9ec5ff);
+  border-color: transparent;
+  color: var(--my-on-primary, #10203a);
+  filter: brightness(1.06);
+}
+
+:root[data-surface="material-you"] .apps-view-btn.is-active {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+/* Soft Paper (warm parchment high-contrast buttons, zero white-on-light text) */
+:root[data-surface="soft-paper"] #games-count {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] #btn-local-game-folders,
+:root[data-surface="soft-paper"] #btn-refresh-games,
+:root[data-surface="soft-paper"] :is(
+  .slate-btn:not(.slate-btn-primary),
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .island-toast-btn:not(.is-primary),
+  .pomo-btn:not(.pomo-btn-primary),
+  .pomo-val-btn,
+  .ds-qr-toggle-btn:not(.is-active),
+  .ds-mini-btn:not(.ds-mini-accent),
+  .hab-mini-btn:not(.is-primary),
+  .sch-mini-btn:not(.is-primary),
+  .lnk-mini-btn:not(.is-primary),
+  .mt-mini-btn,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .deadlines-spoiler-btn:not(.is-custom),
+  .web-sector-btn:not(.is-primary),
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action:not(.slate-pill-action--primary),
+  .island-sounds-icon-btn,
+  .top-ai-btn:not(.is-active),
+  .ai-clear-btn,
+  .ai-reload-btn,
+  .webclip-dark-btn,
+  .webclip-lock-btn,
+  .webclip-tool-btn,
+  .webclip-zoom-btn,
+  .webclip-extra-btn,
+  .web-drawer-btn
+) {
+  background: var(--paper-elev);
+  border: 1px solid var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] #btn-local-game-folders:hover,
+:root[data-surface="soft-paper"] #btn-refresh-games:hover,
+:root[data-surface="soft-paper"] :is(
+  .slate-btn:not(.slate-btn-primary),
+  .grid-add-btn,
+  .widgets-footer-btn,
+  .island-toast-btn:not(.is-primary),
+  .pomo-btn:not(.pomo-btn-primary),
+  .pomo-val-btn,
+  .ds-qr-toggle-btn:not(.is-active),
+  .ds-mini-btn:not(.ds-mini-accent),
+  .hab-mini-btn:not(.is-primary),
+  .sch-mini-btn:not(.is-primary),
+  .lnk-mini-btn:not(.is-primary),
+  .mt-mini-btn,
+  .ic-btn-secondary,
+  .ic-btn-mini,
+  .deadlines-spoiler-btn:not(.is-custom),
+  .web-sector-btn:not(.is-primary),
+  .grid-routine-cfg-btn,
+  .wlayout-tpl-btn,
+  .slate-pill-action:not(.slate-pill-action--primary),
+  .island-sounds-icon-btn,
+  .top-ai-btn:not(.is-active),
+  .ai-clear-btn,
+  .ai-reload-btn,
+  .webclip-dark-btn,
+  .webclip-lock-btn,
+  .webclip-tool-btn,
+  .webclip-zoom-btn,
+  .webclip-extra-btn,
+  .web-drawer-btn
+):hover {
+  background: var(--paper-hover);
+  border-color: rgba(38, 35, 31, 0.24);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] #btn-add-custom-game {
+  border-radius: 10px;
+}
+
+:root[data-surface="soft-paper"] #btn-add-custom-game,
+:root[data-surface="soft-paper"] :is(
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .routine-done-btn,
+  .routine-modal .shelf-link-submit,
+  .island-toast-btn.is-primary,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn:not(.is-running),
+  .pomo-btn-primary,
+  .mt-primary-btn,
+  .ic-btn-primary,
+  .deadlines-add-btn.is-primary,
+  .deadlines-save-btn,
+  .web-sector-btn.is-primary,
+  .hab-mini-btn.is-primary,
+  .sch-mini-btn.is-primary,
+  .lnk-mini-btn.is-primary,
+  .capture-save-btn,
+  .slate-pill-action--primary,
+  .grid-routine-run-btn:not(.is-launched),
+  .top-update-btn,
+  .ai-send-btn
+) {
+  background: var(--paper-accent);
+  border: 1px solid transparent;
+  color: var(--paper-on-accent);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] #btn-add-custom-game:hover,
+:root[data-surface="soft-paper"] :is(
+  .slate-btn-primary,
+  .apps-add-btn,
+  .game-play-btn,
+  .routine-done-btn,
+  .routine-modal .shelf-link-submit,
+  .island-toast-btn.is-primary,
+  .hab-add-btn,
+  .sch-add-btn,
+  .lnk-add-btn,
+  .todo-add-btn,
+  .ds-primary-btn:not(.is-running),
+  .pomo-btn-primary,
+  .mt-primary-btn,
+  .ic-btn-primary,
+  .deadlines-add-btn.is-primary,
+  .deadlines-save-btn,
+  .web-sector-btn.is-primary,
+  .hab-mini-btn.is-primary,
+  .sch-mini-btn.is-primary,
+  .lnk-mini-btn.is-primary,
+  .capture-save-btn,
+  .slate-pill-action--primary,
+  .grid-routine-run-btn:not(.is-launched),
+  .top-update-btn,
+  .ai-send-btn
+):hover,
+:root[data-surface="soft-paper"] .game-card:hover .game-play-btn {
+  background: #425e4f;
+  border-color: transparent;
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .slate-btn-danger:hover {
+  background: rgba(185, 28, 28, 0.14);
+  border-color: rgba(185, 28, 28, 0.42);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .top-ai-btn.is-active {
+  background: var(--paper-accent);
+  border-color: transparent;
+  color: var(--paper-on-accent);
+  box-shadow: none;
+}
+
+:root[data-surface="soft-paper"] .top-ai-btn.is-active .top-ai-spark {
+  color: var(--paper-on-accent);
 }
 

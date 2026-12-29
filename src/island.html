@@ -16,8 +16,6 @@
       box-sizing: border-box;
       margin: 0;
       padding: 0;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     }
     *::-webkit-scrollbar { width: 6px; height: 6px; }
     *::-webkit-scrollbar-track { background: transparent; }
@@ -53,6 +51,7 @@
       max-width: 452px;
       padding: 12px 15px;
       border-radius: 24px;
+      overflow: hidden;
       background: rgba(16, 18, 24, 0.96);
       backdrop-filter: blur(18px);
       border: 1px solid rgba(255, 255, 255, 0.14);
@@ -121,7 +120,7 @@
       transition: background 0.2s ease, height 0.2s ease;
     }
     .island-eq.is-playing span {
-      background: linear-gradient(180deg, #818cf8, #6366f1);
+      background: linear-gradient(180deg, rgba(var(--accent-rgb, 99, 102, 241), 0.78), var(--accent, #6366f1));
       animation: eqBar 950ms ease-in-out infinite;
     }
     .island-eq.is-playing span:nth-child(2) {
@@ -182,7 +181,7 @@
         box-shadow 220ms ease;
     }
     .island-btn:hover {
-      background: rgba(99, 102, 241, 0.32);
+      background: rgba(255, 255, 255, 0.1);
       color: #ffffff;
     }
     .island-btn.is-close:hover {
@@ -377,13 +376,13 @@
     .island-vol-target {
       max-width: 126px;
       flex-shrink: 0;
-      border: 1px solid rgba(99, 102, 241, 0.35);
-      background: rgba(99, 102, 241, 0.14);
+      border: 1px solid rgba(var(--accent-rgb, 99, 102, 241), 0.35);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.14);
       color: #e0e7ff;
     }
     .island-vol-target:hover {
-      background: rgba(99, 102, 241, 0.28);
-      border-color: rgba(99, 102, 241, 0.65);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.28);
+      border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.65);
       color: #ffffff;
     }
     .island-vol-target.is-system {
@@ -405,10 +404,10 @@
     }
     .island-vol-target.is-expanded,
     .island-device-btn.is-expanded {
-      border-color: rgba(99, 102, 241, 0.8);
-      background: rgba(99, 102, 241, 0.26);
+      border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.8);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.26);
       color: #ffffff;
-      box-shadow: 0 0 12px rgba(99, 102, 241, 0.22);
+      box-shadow: 0 0 12px rgba(var(--accent-rgb, 99, 102, 241), 0.22);
     }
     .island-vol-target:active,
     .island-device-btn:active {
@@ -507,6 +506,8 @@
     }
     .island-mixer-list::-webkit-scrollbar,
     .island-devices-list::-webkit-scrollbar { width: 4px; }
+    .island-mixer-list::-webkit-scrollbar-button,
+    .island-devices-list::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
     .island-mixer-list::-webkit-scrollbar-thumb,
     .island-devices-list::-webkit-scrollbar-thumb {
       background: rgba(255, 255, 255, 0.16);
@@ -554,8 +555,8 @@
       transform: scale(0.985);
     }
     .island-device-row.is-active {
-      border-color: rgba(99, 102, 241, 0.65);
-      background: rgba(99, 102, 241, 0.16);
+      border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.65);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.16);
       color: #ffffff;
     }
     .island-device-row-icon {
@@ -563,7 +564,7 @@
       opacity: 0.72;
     }
     .island-device-row.is-active .island-device-row-icon {
-      color: #a5b4fc;
+      color: var(--accent, #a5b4fc);
       opacity: 1;
     }
     .island-device-name {
@@ -577,7 +578,7 @@
       flex-shrink: 0;
       font-size: 11px;
       font-weight: 700;
-      color: #818cf8;
+      color: var(--accent, #818cf8);
       opacity: 0;
       transform: scale(0.6);
       transition: opacity 160ms ease, transform 180ms var(--ease-spring);
@@ -587,12 +588,12 @@
       transform: scale(1);
     }
     .island-mixer-row.is-master {
-      background: rgba(99, 102, 241, 0.08);
-      border-color: rgba(99, 102, 241, 0.22);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.08);
+      border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.22);
     }
     .island-mixer-row.is-target {
-      border-color: rgba(99, 102, 241, 0.6);
-      background: rgba(99, 102, 241, 0.16);
+      border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.6);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.16);
     }
     .island-mixer-row.is-quiet {
       opacity: 0.65;
@@ -671,7 +672,7 @@
       display: none;
     }
     .island-mixer-media-btn:hover {
-      background: rgba(99, 102, 241, 0.28);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.28);
       color: #ffffff;
     }
     .island-mixer-media-btn.is-playing {
@@ -784,17 +785,17 @@
     }
     .island-hidden-unhide-btn {
       flex-shrink: 0;
-      border: 1px solid rgba(99, 102, 241, 0.35);
+      border: 1px solid rgba(var(--accent-rgb, 99, 102, 241), 0.35);
       border-radius: 5px;
-      background: rgba(99, 102, 241, 0.16);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.16);
       color: #e5e7eb;
       font-size: 10.5px;
       padding: 1.5px 7px;
       cursor: pointer;
     }
     .island-hidden-unhide-btn:hover {
-      background: rgba(99, 102, 241, 0.32);
-      border-color: rgba(99, 102, 241, 0.7);
+      background: rgba(var(--accent-rgb, 99, 102, 241), 0.32);
+      border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.7);
       color: #ffffff;
     }
     .island-btn:active {
@@ -807,6 +808,7 @@
     .island-sys-media-wrap[hidden],
     .island-sys-media-badge[hidden],
     .island-sys-queue-badge[hidden],
+    .island-sys-icon-btn[hidden],
     .island-sys-video-play[hidden],
     .island-toast-actions[hidden],
     .island-toast-close[hidden],
@@ -947,8 +949,6 @@
       white-space: pre-wrap;
       word-break: break-word;
       user-select: text;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
     }
     .island-sys-body::-webkit-scrollbar {
       width: 4px;
@@ -980,18 +980,11 @@
       overflow: visible !important;
     }
     .island-sys-scroll-fade {
-      position: absolute;
-      left: 0;
-      right: 4px;
-      bottom: 0;
-      height: 18px;
-      pointer-events: none;
-      background: linear-gradient(180deg, rgba(16, 18, 24, 0) 0%, rgba(16, 18, 24, 0.94) 100%);
-      opacity: 0;
-      transition: opacity 160ms ease;
+      display: none !important;
     }
-    .island-sys-body-wrap.has-scroll-fade .island-sys-scroll-fade {
-      opacity: 1;
+    .island-sys-body-wrap.has-scroll-fade .island-sys-body {
+      -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
     }
     .island-sys-media-wrap {
       position: relative;
@@ -1193,7 +1186,7 @@
       font-weight: 700;
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #a5b4fc;
+      color: var(--accent, #a5b4fc);
       flex: 1;
       min-width: 0;
       overflow: hidden;
@@ -1282,8 +1275,8 @@
       color: #ffffff;
     }
     .island-toast-btn.is-primary {
-      background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
-      border-color: rgba(129, 140, 248, 0.55);
+      background: linear-gradient(135deg, var(--accent, #6366f1) 0%, rgba(var(--accent-rgb, 99, 102, 241), 0.82) 100%);
+      border-color: rgba(var(--accent-rgb, 99, 102, 241), 0.58);
       color: #ffffff;
       font-weight: 600;
     }
@@ -1307,7 +1300,7 @@
       border-radius: 999px;
       transform-origin: left center;
       transform: scaleX(1);
-      background: linear-gradient(90deg, #818cf8, #6366f1);
+      background: linear-gradient(90deg, rgba(var(--accent-rgb, 99, 102, 241), 0.78), var(--accent, #6366f1));
       will-change: transform;
     }
     .island-capsule.toast-urgency-warn .island-toast-progress-bar {
@@ -1513,6 +1506,12 @@
           <span class="island-sys-media-badge" id="island-sys-media-badge" hidden></span>
           <span class="island-sys-queue-badge" id="island-sys-queue-badge" hidden></span>
           <span class="island-sys-head-spacer"></span>
+          <button type="button" class="island-sys-icon-btn is-skip" id="island-sys-skip" hidden aria-label="Skip similar notifications">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="5 4 15 12 5 20 5 4" />
+              <line x1="19" y1="5" x2="19" y2="19" />
+            </svg>
+          </button>
           <button type="button" class="island-sys-icon-btn is-block" id="island-sys-block" title="Block notifications from this app" data-i18n-title="island.blockSourceTooltip" aria-label="Block notifications from this app">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M13.73 21a2 2 0 0 1-3.46 0" />

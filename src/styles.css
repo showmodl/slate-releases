@@ -1168,6 +1168,8 @@ body, html {
   gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
+  padding: 3px 0;
+  margin: -3px 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -1192,22 +1194,10 @@ body, html {
   mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
 }
 
-.dock-divider {
-  display: none;
-  width: 1px;
-  height: 20px;
-  flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.dock-nav.is-overflowing .dock-divider {
-  display: block;
-}
-
 .dock-active-pill {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 3px;
+  bottom: 3px;
   left: 0;
   border-radius: 11px;
   background: rgba(var(--accent-rgb), 0.34);
@@ -1378,7 +1368,7 @@ body, html {
   cursor: grabbing !important;
   background: #232736 !important;
   color: #ffffff;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(var(--accent-rgb), 0.5);
+  box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), 0.58), 0 2px 6px rgba(0, 0, 0, 0.34);
   transition: none !important;
   will-change: transform;
 }
@@ -1388,7 +1378,7 @@ body, html {
   z-index: 20;
   background: #232736 !important;
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(var(--accent-rgb), 0.35);
+  box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), 0.42), 0 1px 4px rgba(0, 0, 0, 0.24);
   transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 150ms ease !important;
   will-change: transform;
 }
@@ -2009,7 +1999,7 @@ body, html {
 
 #btn-add-custom-game {
   padding: 7px 15px;
-  border-radius: 999px;
+  border-radius: 10px;
   border: 1px solid rgba(var(--accent-rgb), 0.52);
   background: rgba(var(--accent-rgb), 0.22);
   box-shadow: var(--specular-top);

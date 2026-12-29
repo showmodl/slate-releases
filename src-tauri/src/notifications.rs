@@ -8,7 +8,7 @@ use crate::settings::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
@@ -22,6 +22,8 @@ const MAX_STORED_TARGETS: usize = 30;
 const MAX_TOAST_IMAGE_BYTES: u64 = 600 * 1024;
 const MAX_ICON_IMAGE_BYTES: u64 = 300 * 1024;
 const DND_RESTORE_FILE_NAME: &str = "slate_dnd_restore.json";
+const MAX_TRACKED_LIVE_TOASTS: usize = 64;
+const TRACKED_TOAST_TTL: Duration = Duration::from_secs(180);
 
 static CAPTURE_ENABLED: AtomicBool = AtomicBool::new(true);
 static SYS_NOTIF_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -32,6 +34,7 @@ static DND_LOCK: Mutex<()> = Mutex::new(());
 #[serde(rename_all = "camelCase")]
 pub struct SystemNotificationPayload {
     pub id: String,
+    pub system_id: Option<i64>,
     pub source: String,
     pub source_key: String,
     pub title: String,
@@ -1032,8 +1035,164 @@ fn build_test_media_preview() -> Option<String> {
     encode_bgr24_bmp_data_url(w, h, &bgr)
 }
 
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForegroundWindowInfo {
+    pub process_name: String,
+    pub window_title: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedNotificationsPayload {
+    pub ids: Vec<String>,
+    pub system_ids: Vec<i64>,
+    pub clear_all: bool,
+}
+
+fn extract_exe_basename(path: &str) -> String {
+    let trimmed = path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_string()
+}
+
+#[cfg(any(windows, test))]
+fn prune_tracked_live_toasts(tracked: &mut HashMap<i64, (String, Instant)>, now: Instant) {
+    tracked.retain(|_, (_, seen_at)| now.saturating_duration_since(*seen_at) <= TRACKED_TOAST_TTL);
+    while tracked.len() > MAX_TRACKED_LIVE_TOASTS {
+        let oldest_key = tracked
+            .iter()
+            .min_by_key(|(_, (_, seen_at))| *seen_at)
+            .map(|(k, _)| *k);
+        if let Some(k) = oldest_key {
+            tracked.remove(&k);
+        } else {
+            break;
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn diff_removed_notifications(
+    tracked: &mut HashMap<i64, (String, Instant)>,
+    present_ids: &HashSet<i64>,
+) -> Option<RemovedNotificationsPayload> {
+    if tracked.is_empty() {
+        return None;
+    }
+    let mut removed_keys = Vec::new();
+    let mut ids = Vec::new();
+    let mut system_ids = Vec::new();
+    for (&wpn_id, (slate_id, _)) in tracked.iter() {
+        if !present_ids.contains(&wpn_id) {
+            removed_keys.push(wpn_id);
+            ids.push(slate_id.clone());
+            system_ids.push(wpn_id);
+        }
+    }
+    if removed_keys.is_empty() {
+        return None;
+    }
+    for key in removed_keys {
+        tracked.remove(&key);
+    }
+    system_ids.sort_unstable();
+    ids.sort();
+    Some(RemovedNotificationsPayload {
+        ids,
+        system_ids,
+        clear_all: present_ids.is_empty(),
+    })
+}
+
+#[cfg(windows)]
+fn query_foreground_window_info() -> ForegroundWindowInfo {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    };
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return ForegroundWindowInfo::default();
+        }
+
+        let title_len = GetWindowTextLengthW(hwnd);
+        let window_title = if title_len > 0 {
+            let cap = (title_len as usize).saturating_add(1).min(1024);
+            let mut title_buf = vec![0u16; cap];
+            let read = GetWindowTextW(hwnd, &mut title_buf);
+            if read > 0 {
+                let n = (read as usize).min(title_buf.len());
+                String::from_utf16_lossy(&title_buf[..n]).trim().to_string()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut process_name = String::new();
+        if pid != 0 {
+            if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                if !handle.is_invalid() {
+                    let mut path_buf = [0u16; 1024];
+                    let mut path_len = path_buf.len() as u32;
+                    if QueryFullProcessImageNameW(
+                        handle,
+                        PROCESS_NAME_WIN32,
+                        PWSTR(path_buf.as_mut_ptr()),
+                        &mut path_len,
+                    )
+                    .is_ok()
+                        && path_len > 0
+                    {
+                        let n = (path_len as usize).min(path_buf.len());
+                        let full = String::from_utf16_lossy(&path_buf[..n]);
+                        process_name = extract_exe_basename(&full);
+                    }
+                    let _ = CloseHandle(handle);
+                }
+            }
+        }
+
+        ForegroundWindowInfo {
+            process_name,
+            window_title,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_foreground_window_info() -> ForegroundWindowInfo {
+    #[cfg(windows)]
+    {
+        query_foreground_window_info()
+    }
+    #[cfg(not(windows))]
+    {
+        ForegroundWindowInfo::default()
+    }
+}
+
 #[cfg(windows)]
 mod winsqlite {
+    use std::collections::HashSet;
     use std::ffi::{c_char, c_void, CString};
     use std::path::Path;
     use std::sync::OnceLock;
@@ -1317,25 +1476,55 @@ mod winsqlite {
             Err(_) => Vec::new(),
         }
     }
+
+    fn query_present_toast_ids_once(db_path: &Path) -> Result<HashSet<i64>, i32> {
+        let conn = DbConn::open_readonly(db_path)?;
+        let stmt = conn.prepare("SELECT Id FROM Notification WHERE Type = 'toast'")?;
+        let mut ids = HashSet::new();
+        loop {
+            let rc = stmt.step();
+            if rc == SQLITE_ROW {
+                ids.insert(stmt.col_i64(0));
+            } else if rc == SQLITE_BUSY || rc == SQLITE_LOCKED {
+                return Err(rc);
+            } else {
+                break;
+            }
+        }
+        Ok(ids)
+    }
+
+    pub fn query_present_toast_ids(db_path: &Path) -> Option<HashSet<i64>> {
+        match query_present_toast_ids_once(db_path) {
+            Ok(ids) => Some(ids),
+            Err(SQLITE_BUSY | SQLITE_LOCKED) => {
+                std::thread::sleep(Duration::from_millis(50));
+                query_present_toast_ids_once(db_path).ok()
+            }
+            Err(_) => None,
+        }
+    }
 }
 
 #[cfg(windows)]
 mod win_watcher {
     use super::{
-        detect_media_kind, is_notification_source_blocked, is_self_slate_handler,
-        load_local_image_data_url, now_epoch_ms, parse_toast_xml, resolve_source_display_name,
-        winsqlite, wnf_dnd, wpn_database_path, wpn_notifications_dir, NotificationHistoryState,
+        detect_media_kind, diff_removed_notifications, is_notification_source_blocked,
+        is_self_slate_handler, load_local_image_data_url, now_epoch_ms, parse_toast_xml,
+        prune_tracked_live_toasts, resolve_source_display_name, winsqlite, wnf_dnd,
+        wpn_database_path, wpn_notifications_dir, NotificationHistoryState,
         StoredNotificationTarget, SystemNotificationPayload, CAPTURE_ENABLED, LAST_SEEN_TOAST_ID,
         MAX_ICON_IMAGE_BYTES, MAX_TOAST_IMAGE_BYTES, SYS_NOTIF_SEQ,
     };
     use crate::settings::{normalize_notification_source_key, SettingsState};
+    use std::collections::HashMap;
     use std::ffi::c_void;
     use std::io::Read;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::Ordering;
     use std::sync::{Condvar, Mutex, OnceLock};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tauri::{Emitter, Manager};
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::CloseHandle;
@@ -1478,7 +1667,11 @@ mod win_watcher {
         false
     }
 
-    fn handle_new_rows(app: &tauri::AppHandle, db_path: &std::path::Path) {
+    fn handle_new_rows(
+        app: &tauri::AppHandle,
+        db_path: &std::path::Path,
+        tracked_live_toasts: &mut HashMap<i64, (String, Instant)>,
+    ) {
         let prev_id = LAST_SEEN_TOAST_ID.load(Ordering::SeqCst);
         let rows = winsqlite::query_toasts_since(db_path, prev_id);
         if rows.is_empty() {
@@ -1562,7 +1755,8 @@ mod win_watcher {
             }
 
             let payload = SystemNotificationPayload {
-                id,
+                id: id.clone(),
+                system_id: Some(row.id),
                 source,
                 source_key,
                 title: parsed.title,
@@ -1572,7 +1766,28 @@ mod win_watcher {
                 media_kind,
                 timestamp_ms: now_epoch_ms(),
             };
+            tracked_live_toasts.insert(row.id, (id, Instant::now()));
+            prune_tracked_live_toasts(tracked_live_toasts, Instant::now());
             crate::island::push_system_notification(app, payload);
+        }
+    }
+
+    fn sync_removed_rows(
+        app: &tauri::AppHandle,
+        db_path: &Path,
+        tracked_live_toasts: &mut HashMap<i64, (String, Instant)>,
+    ) {
+        prune_tracked_live_toasts(tracked_live_toasts, Instant::now());
+        if tracked_live_toasts.is_empty() {
+            return;
+        }
+        let Some(present_ids) = winsqlite::query_present_toast_ids(db_path) else {
+            return;
+        };
+        if let Some(removed_payload) =
+            diff_removed_notifications(tracked_live_toasts, &present_ids)
+        {
+            let _ = app.emit("island-notifications-removed", &removed_payload);
         }
     }
 
@@ -1606,6 +1821,7 @@ mod win_watcher {
                 spawn_dir_watcher(dir);
 
                 let mut last_fp = read_db_fingerprint(&db_path);
+                let mut tracked_live_toasts: HashMap<i64, (String, Instant)> = HashMap::new();
                 loop {
                     let woken_by_event = {
                         let (lock, cvar) = wake_signal();
@@ -1635,13 +1851,15 @@ mod win_watcher {
                         // Brief debounce so Windows finishes flushing the WAL commit before our read-only open.
                         std::thread::sleep(Duration::from_millis(45));
                         last_fp = read_db_fingerprint(&db_path);
-                        handle_new_rows(&app_handle, &db_path);
+                        handle_new_rows(&app_handle, &db_path, &mut tracked_live_toasts);
+                        sync_removed_rows(&app_handle, &db_path, &mut tracked_live_toasts);
                     } else {
                         let cur_fp = read_db_fingerprint(&db_path);
                         if cur_fp != last_fp {
                             last_fp = cur_fp;
                             std::thread::sleep(Duration::from_millis(25));
-                            handle_new_rows(&app_handle, &db_path);
+                            handle_new_rows(&app_handle, &db_path, &mut tracked_live_toasts);
+                            sync_removed_rows(&app_handle, &db_path, &mut tracked_live_toasts);
                         }
                     }
                 }
@@ -2776,6 +2994,7 @@ pub fn push_test_island_notification(
 
     let payload = SystemNotificationPayload {
         id,
+        system_id: None,
         source: source.to_string(),
         source_key: normalize_notification_source_key(source)
             .unwrap_or_else(|| "windows".to_string()),
@@ -3127,5 +3346,69 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn extracts_exe_basename_safely() {
+        assert_eq!(
+            super::extract_exe_basename(r"C:\Users\Alex\AppData\Roaming\Telegram Desktop\Telegram.exe"),
+            "Telegram.exe"
+        );
+        assert_eq!(
+            super::extract_exe_basename(r#""C:/Program Files/Discord/Discord.exe""#),
+            "Discord.exe"
+        );
+        assert_eq!(super::extract_exe_basename("  "), "");
+    }
+
+    #[test]
+    fn diffs_removed_live_toast_ids_accurately() {
+        use std::collections::{HashMap, HashSet};
+        let now = Instant::now();
+        let mut tracked: HashMap<i64, (String, Instant)> = HashMap::new();
+        tracked.insert(101, ("sys-1".to_string(), now));
+        tracked.insert(102, ("sys-2".to_string(), now));
+        tracked.insert(103, ("sys-3".to_string(), now));
+
+        let all_present: HashSet<i64> = [101, 102, 103, 999].into_iter().collect();
+        assert_eq!(super::diff_removed_notifications(&mut tracked, &all_present), None);
+
+        let partial: HashSet<i64> = [102].into_iter().collect();
+        let removed = super::diff_removed_notifications(&mut tracked, &partial).expect("removed");
+        assert!(!removed.clear_all);
+        assert_eq!(removed.ids, vec!["sys-1".to_string(), "sys-3".to_string()]);
+        assert_eq!(removed.system_ids, vec![101, 103]);
+        assert_eq!(tracked.len(), 1);
+
+        let empty: HashSet<i64> = HashSet::new();
+        let cleared = super::diff_removed_notifications(&mut tracked, &empty).expect("cleared");
+        assert!(cleared.clear_all);
+        assert_eq!(cleared.ids, vec!["sys-2".to_string()]);
+        assert_eq!(cleared.system_ids, vec![102]);
+        assert!(tracked.is_empty());
+    }
+
+    #[test]
+    fn prunes_expired_and_overflow_tracked_toasts() {
+        use std::collections::HashMap;
+        let now = Instant::now();
+        let mut tracked: HashMap<i64, (String, Instant)> = HashMap::new();
+        let expired_time = now
+            .checked_sub(super::TRACKED_TOAST_TTL + Duration::from_secs(5))
+            .unwrap_or(now);
+        if expired_time < now {
+            tracked.insert(1, ("sys-old".to_string(), expired_time));
+        }
+        for i in 0..(super::MAX_TRACKED_LIVE_TOASTS + 5) {
+            let ts = now
+                .checked_sub(Duration::from_millis((100 - i) as u64))
+                .unwrap_or(now);
+            tracked.insert(10 + i as i64, (format!("sys-{i}"), ts));
+        }
+        super::prune_tracked_live_toasts(&mut tracked, now);
+        assert_eq!(tracked.len(), super::MAX_TRACKED_LIVE_TOASTS);
+        assert!(!tracked.contains_key(&1));
+        assert!(!tracked.contains_key(&10));
+        assert!(tracked.contains_key(&(10 + (super::MAX_TRACKED_LIVE_TOASTS + 4) as i64)));
     }
 }

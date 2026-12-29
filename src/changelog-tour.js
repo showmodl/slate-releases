@@ -4,6 +4,16 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.8.0',
+    slides: [
+      { id: 'v280-spaces', keyPrefix: 'changelog.v280_s1' },
+      { id: 'v280-apps', keyPrefix: 'changelog.v280_s2' },
+      { id: 'v280-local-games', keyPrefix: 'changelog.v280_s3' },
+      { id: 'v280-island-smart', keyPrefix: 'changelog.v280_s4' },
+      { id: 'v280-polish', keyPrefix: 'changelog.v280_s5' },
+    ],
+  },
+  {
     version: '2.7.1',
     slides: [
       { id: 'v271-diag2', keyPrefix: 'changelog.v271_s1' },
@@ -198,7 +208,52 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v271-diag2') {
+  if (cardId === 'v280-spaces') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Spaces[]'),
+      el('span', 'tour-mini-chip', 'Drag Tabs'),
+      el('span', 'tour-mini-chip', 'Ctrl+1..9'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v280-apps') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('folder'),
+      el('span', 'tour-mini-chip', 'App Launcher'),
+      el('span', 'tour-mini-chip', 'Start Menu'),
+      el('span', 'tour-mini-chip', 'Drag & Drop'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v280-local-games') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Local Folders'),
+      el('span', 'tour-mini-chip', 'Auto Covers'),
+      el('span', 'tour-mini-chip', 'Ignore List'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v280-island-smart') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('bell'),
+      el('span', 'tour-mini-chip', 'Batch Skip'),
+      el('span', 'tour-mini-chip', 'Active Chat'),
+      el('span', 'tour-mini-chip', 'Action Center Sync'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v280-polish') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', '4 Shells'),
+      el('span', 'tour-mini-chip', 'Island Sync'),
+      el('span', 'tour-mini-chip', 'Slate Guide'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v271-diag2') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       makeMiniIcon('layers'),

@@ -54,6 +54,11 @@
   border-radius: 999px;
 }
 
+:root[data-surface] .dock-nav {
+  max-width: 100%;
+  overflow: hidden;
+}
+
 :root[data-surface] .dock-btn.active:not(.is-dragging):not(.is-settling),
 :root[data-surface] .dock-btn.active:hover:not(.is-dragging):not(.is-settling),
 :root[data-surface] .dock-btn.active:focus:not(.is-dragging):not(.is-settling) {
@@ -4787,5 +4792,197 @@
   background: var(--paper-card) !important;
   color: var(--paper-ink);
   box-shadow: 0 8px 20px rgba(38, 35, 31, 0.22), 0 0 0 1.5px var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .dock-divider {
+  background: var(--paper-border);
+}
+
+/* --- 21. App Launcher Widget (all 4 shells) --- */
+:root[data-surface="slate-noir"] :is(.apps-tile, .apps-row, .apps-catalog-row):not(.is-added):not(.is-dragging) {
+  background: #14141b;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] .apps-catalog-row.is-added {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+:root[data-surface="slate-noir"] .apps-item.is-dragging {
+  background: #1e1e28 !important;
+}
+
+:root[data-surface="material-you"] :is(.apps-tile, .apps-row, .apps-catalog-row):not(.is-added):not(.is-dragging) {
+  background: var(--my-surface-high, #252b37);
+  border-color: transparent;
+  border-radius: 14px;
+}
+
+:root[data-surface="material-you"] .apps-catalog-row.is-added {
+  background: var(--my-primary-container, #2d4368);
+  border-color: var(--my-primary, var(--accent));
+  color: var(--my-on-primary-container, #dce8ff);
+}
+
+:root[data-surface="material-you"] .apps-add-btn {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .apps-view-switch {
+  border-radius: 999px;
+  border-color: transparent;
+  background: var(--my-surface-high, #252b37);
+}
+
+:root[data-surface="material-you"] .apps-view-btn {
+  border-radius: 999px;
+}
+
+:root[data-surface="material-you"] .apps-item.is-dragging {
+  background: var(--my-surface-highest, #2f3644) !important;
+}
+
+:root[data-surface="native-fluent"] :is(.apps-tile, .apps-row, .apps-catalog-row):not(.is-added):not(.is-dragging) {
+  background: #2f2f33;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .apps-catalog-row.is-added {
+  background: rgba(var(--accent-rgb), 0.24);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+:root[data-surface="native-fluent"] .apps-item.is-dragging {
+  background: #3a3a40 !important;
+}
+
+:root[data-surface="soft-paper"] :is(.apps-title, .apps-empty-title) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.apps-count-badge, .apps-empty-desc, .apps-catalog-state, .apps-catalog-badge) {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .apps-count-badge {
+  background: rgba(38, 35, 31, 0.08);
+}
+
+:root[data-surface="soft-paper"] .apps-view-switch {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .apps-view-btn {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .apps-view-btn:hover {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .apps-view-btn.is-active {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .apps-add-btn {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: rgba(78, 110, 93, 0.45);
+  color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .apps-add-btn:hover {
+  background: var(--paper-accent);
+  border-color: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.apps-tile, .apps-row, .apps-catalog-row):not(.is-added):not(.is-dragging) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.apps-tile, .apps-row, .apps-catalog-row):hover:not(.is-added):not(.is-dragging) {
+  background: var(--paper-hover);
+  border-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .apps-catalog-row.is-added {
+  background: rgba(78, 110, 93, 0.16);
+  border-color: var(--paper-accent);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .apps-catalog-row.is-added .apps-catalog-badge {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] .apps-item.is-dragging {
+  background: var(--paper-card) !important;
+  color: var(--paper-ink);
+  box-shadow: 0 10px 24px rgba(38, 35, 31, 0.22);
+}
+
+:root[data-surface="soft-paper"] .apps-icon-box.is-fallback {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .apps-empty-icon {
+  background: rgba(78, 110, 93, 0.14);
+  color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .apps-catalog-searchbar {
+  border-bottom-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .apps-search-field {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .apps-search-input {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] :is(.apps-content, .apps-catalog-scroll)::-webkit-scrollbar-thumb {
+  background: rgba(38, 35, 31, 0.22);
+}
+
+:root[data-surface="soft-paper"] .apps-drop-overlay {
+  background: rgba(232, 227, 216, 0.86);
+  border-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .apps-drop-overlay-inner {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .apps-toast {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+  box-shadow: 0 8px 20px rgba(38, 35, 31, 0.16);
+}
+
+:root[data-surface="soft-paper"] .apps-toast.is-error {
+  border-color: rgba(185, 28, 28, 0.45);
+  color: #991b1b;
+}
+
+:root[data-surface="soft-paper"] .apps-edit-icon-preview {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
 }
 

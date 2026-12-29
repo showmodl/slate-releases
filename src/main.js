@@ -93,6 +93,7 @@ import {
   moveSpaceByDelta,
   moveSpaceToIndex,
   deleteSpaceRecord,
+  removeSpaceAppsData,
 } from './spaces.js';
 import {
   openCreateSpaceModal,
@@ -217,8 +218,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const windowLayoutsBtn = document.getElementById('btn-window-layouts');
   const appShell = document.querySelector('.app-shell');
   const dockNav = document.getElementById('dock-nav');
-  if (dockNav) {
-    attachHorizontalScroll(dockNav, {
+  const spacesTrack = document.getElementById('spaces-track') || dockNav;
+  if (spacesTrack) {
+    attachHorizontalScroll(spacesTrack, {
       skipSelector:
         'input, textarea, select, [contenteditable], [draggable="true"], [data-tauri-drag-region], .dock-btn',
     });
@@ -511,9 +513,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncTopRoutineTooltip(spaceId);
   };
 
+  const syncDockOverflowState = () => {
+    if (!dockNav || !spacesTrack) return;
+    const maxScroll = Math.max(0, spacesTrack.scrollWidth - spacesTrack.clientWidth);
+    const overflowing = maxScroll > 2;
+    dockNav.classList.toggle('is-overflowing', overflowing);
+    spacesTrack.classList.toggle('is-scrolled-left', overflowing && spacesTrack.scrollLeft > 2);
+    spacesTrack.classList.toggle(
+      'is-scrolled-right',
+      overflowing && spacesTrack.scrollLeft < maxScroll - 2,
+    );
+  };
+
   const syncDockPill = (immediate = false) => {
-    if (!dockPillEl || !dockNav) return;
-    const activeBtn = dockNav.querySelector('.dock-btn.active');
+    if (!dockPillEl || !spacesTrack) return;
+    const activeBtn = spacesTrack.querySelector('.dock-btn.active');
     if (!activeBtn || activeBtn.offsetWidth <= 0) {
       dockPillEl.style.opacity = '0';
       return;
@@ -582,6 +596,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (prevSpaceId === spaceId && targetView.classList.contains('active')) {
       dockButtons.forEach((btn) => btn.classList.toggle('active', btn === targetBtn));
       syncDockPill(true);
+      targetBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+      syncDockOverflowState();
       syncTopbarForSpace(spaceId);
       applySpaceTheme(spaceId);
       if (isPureGamesSpace(targetSpace) && !isMainSleeping) {
@@ -615,6 +631,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     syncDockPill(!shouldAnimate);
     targetBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: shouldAnimate ? 'smooth' : 'auto' });
+    syncDockOverflowState();
+    requestAnimationFrame(() => {
+      targetBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: shouldAnimate ? 'smooth' : 'auto' });
+      syncDockOverflowState();
+    });
 
     activeSpaceId = spaceId;
     localStorage.setItem(LAST_WORKSPACE_KEY, spaceId);
@@ -691,6 +712,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       input.remove();
       labelSpan.style.display = '';
       syncDockPill(false);
+      syncDockOverflowState();
     };
 
     ['click', 'dblclick', 'mousedown', 'pointerdown'].forEach((evtName) => {
@@ -766,6 +788,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentSpaces = saveSpaces(deleteSpaceRecord(currentSpaces, spaceId));
     try {
       localStorage.removeItem('slate_workspace_' + spaceId);
+      removeSpaceAppsData(spaceId);
       const allThemes = loadAllSpaceThemes();
       if (allThemes[spaceId]) {
         delete allThemes[spaceId];
@@ -844,8 +867,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const renderDockTabs = () => {
-    if (!dockNav) return;
-    Array.from(dockNav.querySelectorAll('.dock-btn')).forEach((b) => b.remove());
+    if (!spacesTrack) return;
+    Array.from(spacesTrack.querySelectorAll('.dock-btn')).forEach((b) => b.remove());
 
     currentSpaces.forEach((space, idx) => {
       const btn = document.createElement('button');
@@ -896,10 +919,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
       });
 
-      dockNav.insertBefore(btn, btnAddSpace);
+      spacesTrack.appendChild(btn);
     });
 
     syncDockPill(true);
+    syncDockOverflowState();
+    requestAnimationFrame(syncDockOverflowState);
   };
 
   const updateClock = () => {
@@ -922,14 +947,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Activate resolved initial space
   switchWorkspace(activeSpaceId, { animate: false });
 
+  if (spacesTrack) {
+    spacesTrack.addEventListener('scroll', syncDockOverflowState, { passive: true });
+  }
+  window.addEventListener('resize', syncDockOverflowState);
   if (typeof ResizeObserver === 'function' && dockNav) {
-    new ResizeObserver(() => syncDockPill(false)).observe(dockNav);
+    const dockRo = new ResizeObserver(() => {
+      syncDockPill(false);
+      syncDockOverflowState();
+    });
+    dockRo.observe(dockNav);
+    if (spacesTrack && spacesTrack !== dockNav) dockRo.observe(spacesTrack);
   }
 
   initWidgetsDrawer(() => activeSpaceId);
 
   attachDockTabDragController({
-    dockNav,
+    dockNav: spacesTrack,
     getSpaces: () => currentSpaces,
     onReorder: (fromIdx, toIdx) => {
       currentSpaces = saveSpaces(moveSpaceToIndex(currentSpaces, fromIdx, toIdx));

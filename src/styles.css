@@ -1140,8 +1140,9 @@ body, html {
   bottom: 18px;
   left: calc(50% + (var(--left-dock-offset) - var(--right-dock-offset)) / 2);
   transform: translateX(-50%);
+  max-width: calc(100vw - var(--left-dock-offset, 0px) - var(--right-dock-offset, 0px) - 32px);
   z-index: 100;
-  transition: left var(--dur-mid) var(--ease-out-expo);
+  transition: left var(--dur-mid) var(--ease-out-expo), max-width var(--dur-mid) var(--ease-out-expo);
 }
 
 .dock-nav {
@@ -1149,18 +1150,64 @@ body, html {
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   padding: 6px;
   border-radius: 16px;
+  overflow: hidden;
+  box-sizing: border-box;
   background: rgba(20, 23, 32, 0.84);
   backdrop-filter: blur(18px);
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: var(--specular-top), 0 14px 34px rgba(0, 0, 0, 0.52);
 }
 
+.spaces-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.spaces-track::-webkit-scrollbar {
+  display: none;
+}
+
+.spaces-track.is-scrolled-left:not(.is-scrolled-right):not(.is-tab-dragging) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 100%);
+}
+
+.spaces-track.is-scrolled-right:not(.is-scrolled-left):not(.is-tab-dragging) {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+}
+
+.spaces-track.is-scrolled-left.is-scrolled-right:not(.is-tab-dragging) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+}
+
+.dock-divider {
+  display: none;
+  width: 1px;
+  height: 20px;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.dock-nav.is-overflowing .dock-divider {
+  display: block;
+}
+
 .dock-active-pill {
   position: absolute;
-  top: 6px;
-  bottom: 6px;
+  top: 0;
+  bottom: 0;
   left: 0;
   border-radius: 11px;
   background: rgba(var(--accent-rgb), 0.34);
@@ -1181,6 +1228,8 @@ body, html {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 8px 16px;
   border-radius: 11px;
   border: none;
@@ -1279,6 +1328,7 @@ body, html {
 .dock-add {
   width: 34px;
   height: 34px;
+  flex-shrink: 0;
   border-radius: 11px;
   border: 1px dashed rgba(255, 255, 255, 0.2);
   background: transparent;
@@ -1309,16 +1359,16 @@ body, html {
   opacity: 1;
 }
 
-.dock-nav.is-tab-dragging {
+:is(.dock-nav, .spaces-track).is-tab-dragging {
   user-select: none;
 }
 
-.dock-nav.is-tab-dragging .dock-active-pill {
+:is(.dock-nav, .spaces-track).is-tab-dragging .dock-active-pill {
   opacity: 0 !important;
   transition: none !important;
 }
 
-.dock-nav.is-tab-dragging .dock-btn:active {
+:is(.dock-nav, .spaces-track).is-tab-dragging .dock-btn:active {
   transform: none;
 }
 

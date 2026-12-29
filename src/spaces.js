@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 
 export const SPACES_STORAGE_KEY = 'slate_spaces_v2';
+export const APPS_STORAGE_KEY = 'slate_apps_v1';
 export const LEGACY_CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 export const WORKSPACE_STORAGE_PREFIX = 'slate_workspace_';
 
@@ -142,6 +143,7 @@ export const SPACE_WIDGET_GROUPS = [
     id: 'workspace',
     labelKey: 'drawer.groupWorkspace',
     items: [
+      { type: 'apps', labelKey: 'drawer.widgetApps' },
       { type: 'note', labelKey: 'drawer.widgetNote' },
       { type: 'links', labelKey: 'drawer.widgetLinks' },
       { type: 'webclip', labelKey: 'drawer.widgetWebclip' },
@@ -187,6 +189,12 @@ export const SPACE_PRESETS = [
     labelKey: 'spaces.presetTools',
     icon: 'wrench',
     widgets: ['drop-studio', 'image-converter', 'pdf-tools', 'shelf'],
+  },
+  {
+    id: 'software',
+    labelKey: 'spaces.presetSoftware',
+    icon: 'rocket',
+    widgets: ['apps', 'links'],
   },
 ];
 
@@ -490,4 +498,32 @@ export function deleteSpaceRecord(spaces, spaceId) {
   if (!Array.isArray(spaces) || spaces.length <= 1) return spaces;
   const filtered = spaces.filter((s) => s.id !== spaceId);
   return filtered.length > 0 ? filtered : spaces;
+}
+
+export function removeSpaceAppsData(spaceId, storage = getDefaultStorage()) {
+  if (!spaceId || !storage || typeof storage.getItem !== 'function') return false;
+  try {
+    const raw = storage.getItem(APPS_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.appsBySpace) return false;
+    if (!Object.prototype.hasOwnProperty.call(parsed.appsBySpace, spaceId)) return false;
+    delete parsed.appsBySpace[spaceId];
+    storage.setItem(APPS_STORAGE_KEY, JSON.stringify(parsed));
+    if (typeof window !== 'undefined') {
+      try {
+        window.__slateFlushStorage?.();
+      } catch {
+        // ignore flush errors
+      }
+      try {
+        window.dispatchEvent(new CustomEvent('slate:apps-changed', { detail: { spaceId } }));
+      } catch {
+        // ignore event errors
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }

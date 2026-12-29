@@ -1,3 +1,4 @@
+mod apps;
 mod audio_diagnostics;
 mod backup;
 mod bug_report;
@@ -443,6 +444,14 @@ pub fn run() {
             note_media::cleanup_orphaned_note_media,
             launcher::get_installed_apps,
             launcher::launch_installed_app,
+            apps::scan_installed_apps,
+            apps::resolve_app_entry,
+            apps::launch_app,
+            apps::open_app_folder,
+            apps::cache_custom_app_icon,
+            apps::pick_app_executable,
+            apps::pick_custom_app_icon,
+            apps::load_app_icons,
             file_search::search_local_files,
             file_search::refresh_file_search_index,
             file_search::reveal_in_explorer,

@@ -121,6 +121,12 @@ const WIDGET_ICON_PATHS = {
     ['circle', { cx: '15.5', cy: '11', r: '0.8', fill: 'currentColor' }],
     ['circle', { cx: '17.5', cy: '13', r: '0.8', fill: 'currentColor' }],
   ],
+  apps: [
+    ['rect', { x: '3', y: '3', width: '7', height: '7', rx: '1.8' }],
+    ['rect', { x: '14', y: '3', width: '7', height: '7', rx: '1.8' }],
+    ['rect', { x: '14', y: '14', width: '7', height: '7', rx: '1.8' }],
+    ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1.8' }],
+  ],
 };
 
 const CHROME_ICON_PATHS = {
@@ -271,6 +277,17 @@ const CHROME_ICON_PATHS = {
   ],
   shield: [
     ['path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' }],
+  ],
+  play: [
+    ['polygon', { points: '7 4 19 12 7 20 7 4' }],
+  ],
+  list: [
+    ['line', { x1: '8', y1: '6', x2: '21', y2: '6' }],
+    ['line', { x1: '8', y1: '12', x2: '21', y2: '12' }],
+    ['line', { x1: '8', y1: '18', x2: '21', y2: '18' }],
+    ['circle', { cx: '4', cy: '6', r: '1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '4', cy: '12', r: '1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '4', cy: '18', r: '1', fill: 'currentColor', stroke: 'none' }],
   ],
 };
 

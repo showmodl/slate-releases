@@ -65,6 +65,7 @@ const WIDGET_TITLE_KEYS = {
   schedule: 'drawer.widgetSchedule',
   habits: 'drawer.widgetHabits',
   links: 'drawer.widgetLinks',
+  apps: 'drawer.widgetApps',
   games: 'spaces.widgetGames'
 };
 
@@ -115,6 +116,7 @@ const WIDGET_META = {
   schedule: { titleKey: 'drawer.widgetSchedule', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
   habits: { titleKey: 'drawer.widgetHabits', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
   links: { titleKey: 'drawer.widgetLinks', icon: '', width: 430, height: 510, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
+  apps: { titleKey: 'drawer.widgetApps', icon: '', width: 460, height: 480, minW: 320, minH: 280, colSpan: 5, rowSpan: 6 },
   games: { titleKey: 'spaces.widgetGames', icon: '', width: 780, height: 520, minW: 420, minH: 320, colSpan: 8, rowSpan: 6 }
 };
 
@@ -1356,12 +1358,9 @@ function syncEmptyHint(state) {
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'slate-btn slate-btn-primary workspace-empty-btn';
-      addBtn.addEventListener('click', () => {
-        window.dispatchEvent(
-          new CustomEvent('slate:open-space-widgets-modal', {
-            detail: { spaceId: state.spaceId },
-          }),
-        );
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('slate:open-widgets-drawer'));
       });
 
       hint.append(iconWrap, titleEl, descEl, addBtn);

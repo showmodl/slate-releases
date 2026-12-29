@@ -142,6 +142,7 @@ function emitModuleDataChanged(key) {
   if (key === 'slate_schedule_v1') mod = 'schedule';
   else if (key === 'slate_habits_v1') mod = 'habits';
   else if (key === 'slate_links_v1') mod = 'links';
+  else if (key === 'slate_apps_v1') mod = 'apps';
   else if (key === 'slate_disabled_modules') mod = 'modules';
   else if (key.startsWith('slate_workspace_')) mod = 'workspace';
   if (!mod) return;

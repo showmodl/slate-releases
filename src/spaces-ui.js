@@ -665,6 +665,15 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
   let settling = false;
   let settleTimer = null;
   let clickSuppressTimer = null;
+  let autoScrollRaf = null;
+  let lastClientX = 0;
+
+  const stopAutoScroll = () => {
+    if (autoScrollRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(autoScrollRaf);
+    }
+    autoScrollRaf = null;
+  };
 
   const suppressNextClick = (e) => {
     e.preventDefault();
@@ -790,28 +799,10 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
     };
   };
 
-  const onPointerMove = (e) => {
-    if (!dragState || e.pointerId !== dragState.pointerId) return;
+  const updateDragPosition = (clientX) => {
+    if (!dragState || !dragState.active) return;
     const state = dragState;
-    if (!state.active) {
-      if (Math.abs(e.clientX - state.startX) < DRAG_THRESHOLD) return;
-      if (!activateDrag(state, e)) {
-        dragState = null;
-        return;
-      }
-    }
-
-    const maxScroll = Math.max(0, dockNav.scrollWidth - dockNav.clientWidth);
-    if (maxScroll > 0) {
-      const navRect = dockNav.getBoundingClientRect();
-      if (e.clientX < navRect.left + 28) {
-        dockNav.scrollLeft = Math.max(0, dockNav.scrollLeft - 8);
-      } else if (e.clientX > navRect.right - 28) {
-        dockNav.scrollLeft = Math.min(maxScroll, dockNav.scrollLeft + 8);
-      }
-    }
-
-    const rawDx = e.clientX - state.startX + (dockNav.scrollLeft - state.startScrollLeft);
+    const rawDx = clientX - state.startX + (dockNav.scrollLeft - state.startScrollLeft);
     const clampedDx = Math.max(state.minDx, Math.min(state.maxDx, rawDx));
     state.btn.style.transform = `translate3d(${clampedDx}px, 0, 0) scale(1.04)`;
 
@@ -830,7 +821,52 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
     }
   };
 
+  const stepAutoScroll = () => {
+    autoScrollRaf = null;
+    if (!dragState || !dragState.active) return;
+    const maxScroll = Math.max(0, dockNav.scrollWidth - dockNav.clientWidth);
+    if (maxScroll <= 0) return;
+    const navRect = dockNav.getBoundingClientRect();
+    let delta = 0;
+    if (lastClientX < navRect.left + 32) delta = -7;
+    else if (lastClientX > navRect.right - 32) delta = 7;
+    if (delta === 0) return;
+    const nextScroll = Math.max(0, Math.min(maxScroll, dockNav.scrollLeft + delta));
+    if (nextScroll === dockNav.scrollLeft) return;
+    dockNav.scrollLeft = nextScroll;
+    updateDragPosition(lastClientX);
+    if (typeof requestAnimationFrame === 'function') {
+      autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+    }
+  };
+
+  const onPointerMove = (e) => {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    const state = dragState;
+    lastClientX = e.clientX;
+    if (!state.active) {
+      if (Math.abs(e.clientX - state.startX) < DRAG_THRESHOLD) return;
+      if (!activateDrag(state, e)) {
+        dragState = null;
+        return;
+      }
+    }
+
+    updateDragPosition(e.clientX);
+    const maxScroll = Math.max(0, dockNav.scrollWidth - dockNav.clientWidth);
+    if (maxScroll > 0) {
+      const navRect = dockNav.getBoundingClientRect();
+      const nearEdge = e.clientX < navRect.left + 32 || e.clientX > navRect.right - 32;
+      if (nearEdge && autoScrollRaf === null && typeof requestAnimationFrame === 'function') {
+        autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+      } else if (!nearEdge) {
+        stopAutoScroll();
+      }
+    }
+  };
+
   const finishDrag = (commit) => {
+    stopAutoScroll();
     if (!dragState) return;
     const state = dragState;
     dragState = null;
@@ -895,6 +931,7 @@ export function attachDockTabDragController({ dockNav, getSpaces, onReorder, onS
   window.addEventListener('keydown', onKeyDown, true);
 
   return () => {
+    stopAutoScroll();
     if (settleTimer !== null) {
       clearTimeout(settleTimer);
       settleTimer = null;

@@ -1,6 +1,16 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
 import { attachHorizontalScroll } from './utils/horizontal-scroll.js';
+import {
+  hasCustomToolDir,
+  hasGlobalDefaultExportDir,
+  migrateLegacyToolDir,
+  onExportPathsChange,
+  resetToolExportDir,
+  resolveExportDir,
+  setToolExportDir,
+  shortenDisplayPath,
+} from './utils/export-paths.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
 import {
   registerModuleHandler,
@@ -209,8 +219,19 @@ export function cleanupImageConverterWidget(widgetId) {
 
 export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   cleanupImageConverterWidget(widget.id);
+  const rawData = widget.data;
+  const hadExplicitMode = Boolean(rawData && rawData.outputMode);
   widget.data = normalizeImageConverterData(widget.data);
   const data = widget.data;
+  const save = () => helpers?.save?.();
+  if (data.outputDir) {
+    migrateLegacyToolDir('imageStudio', data.outputDir);
+    data.outputDir = '';
+    save();
+  }
+  if (!hadExplicitMode && (hasCustomToolDir('imageStudio') || hasGlobalDefaultExportDir())) {
+    data.outputMode = 'folder';
+  }
   const cardEl = bodyEl.closest('.widget-card');
   const invoke = helpers?.invoke || ((cmd, args) => window.__TAURI__?.core?.invoke?.(cmd, args));
 
@@ -257,7 +278,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
         : null,
   });
 
-  const save = () => helpers?.save?.();
+  const effectiveOutDir = () => resolveExportDir('imageStudio', defaultDir).dir;
 
   // --- Root DOM ---
   const root = el('div', 'ic-root');
@@ -515,7 +536,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   });
   outFolderBtn.addEventListener('click', async () => {
     data.outputMode = 'folder';
-    if (!data.outputDir) await pickOutputDir();
+    if (!effectiveOutDir()) await pickOutputDir();
     save();
     syncControls();
   });
@@ -526,7 +547,15 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   const dirChangeBtn = el('button', 'ic-btn-mini');
   dirChangeBtn.type = 'button';
   dirChangeBtn.addEventListener('click', () => pickOutputDir());
-  dirBar.append(dirText, dirChangeBtn);
+  const dirResetBtn = el('button', 'ic-btn-mini ic-dir-reset-btn');
+  dirResetBtn.type = 'button';
+  dirResetBtn.hidden = true;
+  dirResetBtn.appendChild(createChromeIconSvg('reset', 12));
+  dirResetBtn.addEventListener('click', () => {
+    resetToolExportDir('imageStudio');
+    syncControls();
+  });
+  dirBar.append(dirText, dirChangeBtn, dirResetBtn);
   saveField.append(saveLabel, saveSwitch, dirBar);
 
   // Suffix
@@ -1191,9 +1220,10 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     outAlongsideBtn.classList.toggle('is-active', !isFolder);
     outFolderBtn.classList.toggle('is-active', isFolder);
     dirBar.hidden = !isFolder;
-    const shownDir = data.outputDir || defaultDir || '—';
-    dirText.textContent = shownDir;
+    const shownDir = effectiveOutDir();
+    dirText.textContent = shownDir ? shortenDisplayPath(shownDir, 34) : '—';
     dirText.title = shownDir;
+    dirResetBtn.hidden = !hasCustomToolDir('imageStudio');
     suffixInput.value = data.suffix;
 
     // Resize tab
@@ -1373,7 +1403,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     try {
       const picked = await invoke('media_pick_output_dir');
       if (picked && !disposed) {
-        data.outputDir = picked;
+        setToolExportDir('imageStudio', picked);
         data.outputMode = 'folder';
         save();
         syncControls();
@@ -1512,7 +1542,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     showError('');
     syncConvertBtn();
     try {
-      const outDir = data.outputMode === 'folder' ? data.outputDir || defaultDir || null : null;
+      const outDir = data.outputMode === 'folder' ? (effectiveOutDir() || null) : null;
       const report = await invoke('media_convert_batch', {
         paths: queue.map((q) => q.path),
         options: buildOptionsPayload(),
@@ -1570,6 +1600,8 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     outAlongsideBtn.textContent = t('imgConverter.outAlongside');
     outFolderBtn.textContent = t('imgConverter.outChooseFolder');
     dirChangeBtn.textContent = t('imgConverter.changeDirBtn');
+    dirResetBtn.title = t('exportPaths.resetToolTooltip');
+    dirResetBtn.setAttribute('aria-label', t('exportPaths.resetToolTooltip'));
     suffixLabel.textContent = t('imgConverter.suffixLabel');
     suffixInput.placeholder = t('imgConverter.suffixPlaceholder');
     modeMeta.forEach(({ id, key }) => {
@@ -1621,6 +1653,10 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
     })
     .catch(() => {});
 
+  const offExportPaths = onExportPathsChange(() => {
+    if (!disposed) syncControls();
+  });
+
   const offLang = onLanguageChange(() => applyTranslations());
   applyTranslations();
   syncStageVisibility();
@@ -1634,6 +1670,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
       window.removeEventListener('keydown', onKeyDownPaste);
       unregisterExternalDropTarget(widget.id);
       unregisterModuleHandler(widget.id);
+      offExportPaths?.();
       offLang?.();
     },
   });

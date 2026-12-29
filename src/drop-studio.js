@@ -1,4 +1,13 @@
 import { t, onLanguageChange } from './i18n.js';
+import { createChromeIconSvg } from './ui-icons.js';
+import {
+  hasCustomToolDir,
+  onExportPathsChange,
+  resetToolExportDir,
+  resolveExportDir,
+  setToolExportDir,
+  shortenDisplayPath,
+} from './utils/export-paths.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
 import {
   registerModuleHandler,
@@ -221,7 +230,11 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   openDirBtn.type = 'button';
   const changeDirBtn = el('button', 'ds-mini-btn');
   changeDirBtn.type = 'button';
-  dirRow.append(dirLabel, dirPath, openDirBtn, changeDirBtn);
+  const resetDirBtn = el('button', 'ds-mini-btn ds-dir-reset-btn');
+  resetDirBtn.type = 'button';
+  resetDirBtn.hidden = true;
+  resetDirBtn.appendChild(createChromeIconSvg('reset', 12));
+  dirRow.append(dirLabel, dirPath, openDirBtn, changeDirBtn, resetDirBtn);
 
   const qrCard = el('div', 'ds-qr-card');
   qrCard.hidden = true;
@@ -484,6 +497,9 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     dirLabel.textContent = t('dropStudio.saveDirLabel');
     changeDirBtn.textContent = t('dropStudio.changeDirBtn');
     openDirBtn.textContent = t('dropStudio.openDirBtn');
+    resetDirBtn.title = t('exportPaths.resetToolTooltip');
+    resetDirBtn.setAttribute('aria-label', t('exportPaths.resetToolTooltip'));
+    resetDirBtn.hidden = !hasCustomToolDir('dropStudio');
     qrHintEl.textContent = t('dropStudio.qrHint');
     copyUrlBtn.textContent = t('dropStudio.copyUrlBtn');
     sendTitle.textContent = t('dropStudio.sendTitle');
@@ -505,8 +521,9 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
       qrExpanded = true;
     }
 
-    dirPath.textContent = status.saveDir || '';
-    dirPath.title = status.saveDir || '';
+    const shownDir = status.saveDir || '';
+    dirPath.textContent = shortenDisplayPath(shownDir, 38);
+    dirPath.title = shownDir;
     urlRow.hidden = !status.running || !status.url;
     urlBtn.textContent = status.url || '';
     urlBtn.title = t('dropStudio.copyUrlBtn');
@@ -612,10 +629,18 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     if (!invoke) return;
     try {
       const next = await invoke('drop_pick_save_dir');
-      if (next && !disposed) applyStatus(next);
+      if (next && !disposed) {
+        if (next.saveDir) setToolExportDir('dropStudio', next.saveDir);
+        applyStatus(next);
+      }
     } catch (err) {
       showFeedback(t('common.errorPrefix', { error: err }), true);
     }
+  });
+
+  resetDirBtn.addEventListener('click', () => {
+    resetToolExportDir('dropStudio');
+    syncStrings();
   });
 
   openDirBtn.addEventListener('click', async () => {
@@ -684,6 +709,29 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     }).catch(() => {});
   }
 
+  const syncSaveDirToBackend = async () => {
+    const invoke = getInvoke();
+    if (!invoke || disposed) return;
+    const resolved = resolveExportDir('dropStudio', '');
+    const saveDir = resolved.source === 'system' ? null : (resolved.dir || null);
+    try {
+      const snap = await invoke('drop_set_save_dir', { saveDir });
+      if (snap && !disposed) applyStatus(snap);
+    } catch {
+      invoke('drop_server_status')
+        .then((snap) => {
+          if (snap && !disposed) applyStatus(snap);
+        })
+        .catch(() => {});
+    }
+  };
+
+  const offExportPaths = onExportPathsChange(() => {
+    if (disposed) return;
+    syncStrings();
+    syncSaveDirToBackend();
+  });
+
   const offLang = onLanguageChange(() => {
     if (disposed) return;
     syncStrings();
@@ -697,14 +745,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   renderSharedList();
   renderReceivedList();
 
-  const invoke = getInvoke();
-  if (invoke) {
-    invoke('drop_server_status')
-      .then((snap) => {
-        if (snap && !disposed) applyStatus(snap);
-      })
-      .catch(() => {});
-  }
+  syncSaveDirToBackend();
 
   controllers.set(widget.id, {
     dispose: () => {
@@ -713,6 +754,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
       if (statusTimer !== null) clearTimeout(statusTimer);
       unregisterExternalDropTarget(widget.id);
       unregisterModuleHandler(widget.id);
+      offExportPaths?.();
       offLang?.();
       for (const fn of unlisteners) {
         try {

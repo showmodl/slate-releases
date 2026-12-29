@@ -3555,6 +3555,51 @@
   color: var(--paper-ink);
 }
 
+:root[data-surface="slate-noir"] .slate-export-warn {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.28);
+  color: #fcd34d;
+}
+
+:root[data-surface="material-you"] .slate-export-warn {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.28);
+  border-radius: 12px;
+  color: #fde68a;
+}
+
+:root[data-surface="native-fluent"] .slate-export-warn {
+  background: rgba(245, 158, 11, 0.11);
+  border-color: rgba(245, 158, 11, 0.3);
+  border-radius: 8px;
+  color: #fcd34d;
+}
+
+:root[data-surface="soft-paper"] .slate-export-path.is-default {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .slate-export-warn {
+  background: rgba(180, 120, 20, 0.1);
+  border-color: rgba(146, 98, 20, 0.28);
+  color: #6b4f1d;
+}
+
+:root[data-surface="material-you"] :is(.ds-dir-reset-btn, .mt-dir-reset-btn, .ic-dir-reset-btn) {
+  border-radius: 999px;
+}
+
+:root[data-surface="soft-paper"] :is(.ds-dir-reset-btn, .mt-dir-reset-btn, .ic-dir-reset-btn) {
+  color: var(--paper-muted);
+  border-color: var(--paper-border);
+  background: var(--paper-card);
+}
+
+:root[data-surface="soft-paper"] :is(.ds-dir-reset-btn, .mt-dir-reset-btn, .ic-dir-reset-btn):hover {
+  color: var(--paper-ink);
+  background: var(--paper-hover);
+}
+
 /* --- 16. Diagnostics & Lazy Skeleton (all 4 shells) ---------------------- */
 :root[data-surface="slate-noir"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
   background: #121218;

@@ -1,5 +1,14 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
+import {
+  hasCustomToolDir,
+  migrateLegacyToolDir,
+  onExportPathsChange,
+  resetToolExportDir,
+  resolveExportDir,
+  setToolExportDir,
+  shortenDisplayPath,
+} from './utils/export-paths.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
 import {
   registerModuleHandler,
@@ -52,6 +61,11 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
   cleanupPdfToolsWidget(widget.id);
   widget.data = normalizePdfToolsData(widget.data);
   const data = widget.data;
+  if (data.outputDir) {
+    migrateLegacyToolDir('pdfTools', data.outputDir);
+    data.outputDir = '';
+    helpers?.save?.();
+  }
   const cardEl = bodyEl.closest('.widget-card');
   const invoke = helpers?.invoke || ((cmd, args) => window.__TAURI__?.core?.invoke?.(cmd, args));
 
@@ -190,9 +204,13 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
   const dirPath = el('span', 'mt-dir-path');
   const changeDirBtn = el('button', 'mt-mini-btn');
   changeDirBtn.type = 'button';
+  const resetDirBtn = el('button', 'mt-mini-btn mt-dir-reset-btn');
+  resetDirBtn.type = 'button';
+  resetDirBtn.hidden = true;
+  resetDirBtn.appendChild(createChromeIconSvg('reset', 12));
   const openDirBtn = el('button', 'mt-mini-btn');
   openDirBtn.type = 'button';
-  dirRow.append(dirLabel, dirPath, changeDirBtn, openDirBtn);
+  dirRow.append(dirLabel, dirPath, changeDirBtn, resetDirBtn, openDirBtn);
 
   const errorEl = el('div', 'mt-feedback');
   errorEl.hidden = true;
@@ -210,7 +228,7 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
   root.append(tabsBar, imgPanel, mergePanel, extractPanel, errorEl, resultCard, dirRow);
   bodyEl.replaceChildren(root);
 
-  const effectiveOutDir = () => data.outputDir || defaultDir || '';
+  const effectiveOutDir = () => resolveExportDir('pdfTools', defaultDir).dir;
 
   const showError = (msg) => {
     if (!msg) {
@@ -354,8 +372,9 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
     modeA4Btn.classList.toggle('is-active', data.pageMode !== 'original');
     modeOrigBtn.classList.toggle('is-active', data.pageMode === 'original');
     const shownDir = effectiveOutDir();
-    dirPath.textContent = shownDir || '—';
+    dirPath.textContent = shownDir ? shortenDisplayPath(shownDir, 38) : '—';
     dirPath.title = shownDir;
+    resetDirBtn.hidden = !hasCustomToolDir('pdfTools');
     syncTabs();
   };
 
@@ -387,6 +406,8 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
 
     dirLabel.textContent = t('pdfTools.outDirLabel');
     changeDirBtn.textContent = t('pdfTools.changeDirBtn');
+    resetDirBtn.title = t('exportPaths.resetToolTooltip');
+    resetDirBtn.setAttribute('aria-label', t('exportPaths.resetToolTooltip'));
     openDirBtn.textContent = t('pdfTools.openBtn');
     resultOpenBtn.textContent = t('pdfTools.openFolderBtn');
 
@@ -540,13 +561,17 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
     try {
       const picked = await invoke('media_pick_output_dir');
       if (picked && !disposed) {
-        data.outputDir = picked;
-        helpers?.save?.();
+        setToolExportDir('pdfTools', picked);
         syncControls();
       }
     } catch (err) {
       showError(t('common.errorPrefix', { error: err }));
     }
+  });
+
+  resetDirBtn.addEventListener('click', () => {
+    resetToolExportDir('pdfTools');
+    syncControls();
   });
 
   const openDir = async (dir) => {
@@ -623,6 +648,10 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
     })
     .catch(() => {});
 
+  const offExportPaths = onExportPathsChange(() => {
+    if (!disposed) syncControls();
+  });
+
   const offLang = onLanguageChange(() => applyTranslations());
   applyTranslations();
   registerModuleHandler('pdf-tools', widget.id, {
@@ -634,6 +663,7 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
       disposed = true;
       unregisterExternalDropTarget(widget.id);
       unregisterModuleHandler(widget.id);
+      offExportPaths?.();
       offLang?.();
     },
   });

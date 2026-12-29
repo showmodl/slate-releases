@@ -1,17 +1,228 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
-use tauri::Manager;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 const MAX_GAME_COVER_BYTES: u64 = 15 * 1024 * 1024;
 const ALLOWED_COVER_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp"];
+const AUTO_COVERS_CACHE_DIR: &str = "covers";
+const AUTO_COVER_MISS_FILE: &str = "_miss.json";
+const AUTO_COVER_MISS_TTL_SECS: u64 = 24 * 60 * 60;
+const MAX_AUTO_COVER_BYTES: usize = 10 * 1024 * 1024;
+const MIN_LOCAL_COVER_BYTES: u64 = 512;
+const MAX_CONCURRENT_COVER_FETCHES: usize = 4;
+const COVER_FETCH_TIMEOUT_SECS: u64 = 7;
 const CUSTOM_GAMES_FILTER_FILE: &str = "custom_games_filter.json";
+
+static IN_FLIGHT_COVERS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static MISS_CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn in_flight_covers() -> &'static Mutex<HashSet<String>> {
+    IN_FLIGHT_COVERS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn miss_cache_lock() -> &'static Mutex<()> {
+    MISS_CACHE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GameCoverUpdatedPayload {
+    game_id: String,
+    cover_url: String,
+}
+
+#[derive(Debug, Clone)]
+enum CoverFetchJob {
+    Steam {
+        game_id: String,
+        cache_stem: String,
+        appid: String,
+        upgrade_vertical_only: bool,
+    },
+    EpicDownloadUrl {
+        game_id: String,
+        cache_stem: String,
+        url: String,
+    },
+    EpicLookup {
+        game_id: String,
+        cache_stem: String,
+        namespace: String,
+        item_id: String,
+        artifact_id: String,
+        title: String,
+    },
+}
+
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn auto_covers_cache_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_cache_dir().ok()?.join(AUTO_COVERS_CACHE_DIR);
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+fn sanitize_cover_cache_stem(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(96));
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch);
+            if out.len() >= 96 {
+                break;
+            }
+        } else {
+            out.push('_');
+            if out.len() >= 96 {
+                break;
+            }
+        }
+    }
+    let trimmed = out.trim_matches('_').to_string();
+    if trimmed.is_empty() {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in raw.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        format!("cover_{h:016x}")
+    } else {
+        trimmed
+    }
+}
+
+fn detect_image_mime(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.len() < 12 {
+        return None;
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some(("image/jpeg", "jpg"));
+    }
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some(("image/png", "png"));
+    }
+    if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some(("image/webp", "webp"));
+    }
+    None
+}
+
+fn bytes_to_image_data_url(bytes: &[u8]) -> Option<(String, &'static str)> {
+    if bytes.len() < 64 || bytes.len() > MAX_AUTO_COVER_BYTES {
+        return None;
+    }
+    let (mime, ext) = detect_image_mime(bytes)?;
+    let url = format!("data:{mime};base64,{}", crate::system_app::encode_base64(bytes));
+    Some((url, ext))
+}
+
+fn read_local_image_data_url(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() < MIN_LOCAL_COVER_BYTES || meta.len() > MAX_GAME_COVER_BYTES {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let (mime, _) = detect_image_mime(&bytes)?;
+    Some(format!(
+        "data:{mime};base64,{}",
+        crate::system_app::encode_base64(&bytes)
+    ))
+}
+
+fn load_cached_auto_cover(cache_dir: &Path, stem: &str) -> Option<String> {
+    for ext in ["jpg", "jpeg", "png", "webp"] {
+        let cand = cache_dir.join(format!("{stem}.{ext}"));
+        if !cand.is_file() {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(&cand) else {
+            continue;
+        };
+        if meta.len() < 64 || meta.len() > MAX_AUTO_COVER_BYTES as u64 {
+            continue;
+        }
+        if let Ok(bytes) = fs::read(&cand)
+            && let Some((data_url, _)) = bytes_to_image_data_url(&bytes)
+        {
+            return Some(data_url);
+        }
+    }
+    None
+}
+
+fn save_cached_auto_cover(cache_dir: &Path, stem: &str, bytes: &[u8]) -> Option<String> {
+    let (data_url, ext) = bytes_to_image_data_url(bytes)?;
+    let _ = fs::create_dir_all(cache_dir);
+    for old_ext in ["jpg", "jpeg", "png", "webp"] {
+        let old = cache_dir.join(format!("{stem}.{old_ext}"));
+        if old_ext != ext && old.is_file() {
+            let _ = fs::remove_file(old);
+        }
+    }
+    let target = cache_dir.join(format!("{stem}.{ext}"));
+    let tmp = cache_dir.join(format!("{stem}.{ext}.tmp"));
+    if let Ok(mut f) = File::create(&tmp)
+        && f.write_all(bytes).is_ok()
+        && f.sync_all().is_ok()
+    {
+        drop(f);
+        let _ = fs::rename(&tmp, &target);
+    } else {
+        let _ = fs::remove_file(&tmp);
+    }
+    Some(data_url)
+}
+
+fn read_miss_cache(cache_dir: &Path) -> HashMap<String, u64> {
+    let path = cache_dir.join(AUTO_COVER_MISS_FILE);
+    let Ok(raw) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<HashMap<String, u64>>(&raw).unwrap_or_default()
+}
+
+fn is_cover_miss_fresh(cache_dir: &Path, game_id: &str) -> bool {
+    let _guard = miss_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let map = read_miss_cache(cache_dir);
+    if let Some(&ts) = map.get(game_id) {
+        return now_epoch_secs().saturating_sub(ts) < AUTO_COVER_MISS_TTL_SECS;
+    }
+    false
+}
+
+fn record_cover_miss(cache_dir: &Path, game_id: &str) {
+    let _guard = miss_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_epoch_secs();
+    let mut map = read_miss_cache(cache_dir);
+    map.retain(|_, ts| now.saturating_sub(*ts) < AUTO_COVER_MISS_TTL_SECS);
+    map.insert(game_id.to_string(), now);
+    if let Ok(json) = serde_json::to_string(&map) {
+        let _ = fs::create_dir_all(cache_dir);
+        let _ = fs::write(cache_dir.join(AUTO_COVER_MISS_FILE), json);
+    }
+}
+
+fn clear_cover_miss(cache_dir: &Path, game_id: &str) {
+    let _guard = miss_cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_miss_cache(cache_dir);
+    if map.remove(game_id).is_some()
+        && let Ok(json) = serde_json::to_string(&map)
+    {
+        let _ = fs::write(cache_dir.join(AUTO_COVER_MISS_FILE), json);
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -324,6 +535,7 @@ pub struct GameInfo {
     pub platform: String,
     pub launch_uri: String,
     pub cover_url: String,
+    pub icon_url: String,
     pub exe_path: String,
 }
 
@@ -507,12 +719,122 @@ fn collect_library_folders(steam_path: &Path) -> Vec<PathBuf> {
     folders
 }
 
-fn scan_steam_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
+fn classify_steam_cover_filename(file_name: &str, appid: &str) -> Option<(u8, bool)> {
+    let low = file_name.to_ascii_lowercase();
+    let ext_ok = low.ends_with(".jpg")
+        || low.ends_with(".jpeg")
+        || low.ends_with(".png")
+        || low.ends_with(".webp");
+    if !ext_ok {
+        return None;
+    }
+    let stem = low.rsplit_once('.').map(|(s, _)| s).unwrap_or(&low);
+    let prefix = format!("{appid}_").to_ascii_lowercase();
+    let normalized = stem.strip_prefix(&prefix).unwrap_or(stem);
+
+    if normalized.starts_with("library_hero") || normalized.starts_with("logo") {
+        return None;
+    }
+    if normalized.starts_with("library_600x900") {
+        let exact = normalized == "library_600x900" || normalized == "library_600x900_2x";
+        return Some((1, exact));
+    }
+    if normalized.starts_with("library_capsule") {
+        let exact = normalized == "library_capsule" || normalized == "library_capsule_2x";
+        return Some((2, exact));
+    }
+    if normalized.starts_with("library_header") || normalized.starts_with("header") {
+        let exact = normalized == "library_header" || normalized == "header";
+        return Some((3, exact));
+    }
+    None
+}
+
+fn find_steam_local_cover(librarycache_dir: &Path, appid: &str) -> Option<(PathBuf, u8)> {
+    if !librarycache_dir.is_dir() || appid.trim().is_empty() {
+        return None;
+    }
+    let mut best: Option<(u8, bool, u64, PathBuf)> = None;
+    let mut consider = |path: PathBuf, file_name: &str| {
+        let Some((prio, exact)) = classify_steam_cover_filename(file_name, appid) else {
+            return;
+        };
+        let Ok(meta) = fs::metadata(&path) else {
+            return;
+        };
+        if !meta.is_file() || meta.len() < MIN_LOCAL_COVER_BYTES || meta.len() > MAX_GAME_COVER_BYTES {
+            return;
+        }
+        let len = meta.len();
+        let better = match &best {
+            None => true,
+            Some((bp, be, bl, _)) => {
+                prio < *bp
+                    || (prio == *bp && exact && !*be)
+                    || (prio == *bp && exact == *be && len > *bl)
+            }
+        };
+        if better {
+            best = Some((prio, exact, len, path));
+        }
+    };
+
+    // Classic flat layout: appcache/librarycache/{appid}_*.jpg
+    let prefix = format!("{appid}_").to_ascii_lowercase();
+    for ext in ["jpg", "jpeg", "png", "webp"] {
+        for kind in ["library_600x900", "library_capsule", "header"] {
+            let name = format!("{appid}_{kind}.{ext}");
+            let cand = librarycache_dir.join(&name);
+            if cand.is_file() {
+                consider(cand, &name);
+            }
+        }
+    }
+    if let Ok(rd) = fs::read_dir(librarycache_dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.to_ascii_lowercase().starts_with(&prefix) {
+                consider(entry.path(), &name);
+            }
+        }
+    }
+
+    // Modern nested layout (2024-2026): appcache/librarycache/{appid}/[{hash}/]library_600x900*.jpg
+    let app_dir = librarycache_dir.join(appid);
+    if app_dir.is_dir() {
+        let mut stack: Vec<(PathBuf, u8)> = vec![(app_dir, 0)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(rd) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in rd.flatten() {
+                let path = entry.path();
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_dir() {
+                    if depth < 3 {
+                        stack.push((path, depth + 1));
+                    }
+                } else if ft.is_file() {
+                    let fname = entry.file_name().to_string_lossy().into_owned();
+                    consider(path, &fname);
+                }
+            }
+        }
+    }
+
+    best.map(|(prio, _, _, path)| (path, prio))
+}
+
+fn scan_steam_games_with_dirs(cache_dir: Option<&Path>) -> (Vec<GameInfo>, Vec<String>, Vec<CoverFetchJob>) {
     let mut games = Vec::new();
     let mut install_dirs = Vec::new();
+    let mut cover_jobs = Vec::new();
     let Some(steam_path) = steam_base_path() else {
-        return (games, install_dirs);
+        return (games, install_dirs, cover_jobs);
     };
+    let librarycache_dir = steam_path.join("appcache").join("librarycache");
 
     for library in collect_library_folders(&steam_path) {
         let steamapps = library.join("steamapps");
@@ -555,28 +877,78 @@ fn scan_steam_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
                 continue;
             }
 
+            let mut full_dir_opt: Option<PathBuf> = None;
             if let Some(dir_name) = installdir.filter(|s| !s.trim().is_empty()) {
                 let full_dir = steamapps.join("common").join(dir_name.trim());
                 install_dirs.push(full_dir.to_string_lossy().into_owned());
+                full_dir_opt = Some(full_dir);
             }
 
             let title = name.unwrap_or_else(|| format!("App {}", appid));
+            let game_id = format!("steam_{}", appid);
+            let cache_stem = sanitize_cover_cache_stem(&game_id);
+
+            let local_hit = find_steam_local_cover(&librarycache_dir, &appid);
+            let mut cover_url = String::new();
+            let mut icon_url = String::new();
+
+            match local_hit {
+                Some((path, prio)) if prio <= 2 => {
+                    if let Some(data_url) = read_local_image_data_url(&path) {
+                        cover_url = data_url;
+                    }
+                }
+                _ => {
+                    if let Some(cdir) = cache_dir
+                        && let Some(cached) = load_cached_auto_cover(cdir, &cache_stem)
+                    {
+                        cover_url = cached;
+                    } else if let Some((path, _)) = local_hit
+                        && let Some(data_url) = read_local_image_data_url(&path)
+                    {
+                        cover_url = data_url;
+                        cover_jobs.push(CoverFetchJob::Steam {
+                            game_id: game_id.clone(),
+                            cache_stem,
+                            appid: appid.clone(),
+                            upgrade_vertical_only: true,
+                        });
+                    } else {
+                        cover_jobs.push(CoverFetchJob::Steam {
+                            game_id: game_id.clone(),
+                            cache_stem,
+                            appid: appid.clone(),
+                            upgrade_vertical_only: false,
+                        });
+                    }
+                }
+            }
+
+            let mut exe_path = String::new();
+            if cover_url.is_empty()
+                && let Some(ref fdir) = full_dir_opt
+                && fdir.is_dir()
+                && let Some(found_exe) = find_best_game_exe_in_dir(fdir)
+            {
+                if let Some(icon) = crate::system_app::extract_path_icon_data_url(&found_exe) {
+                    icon_url = icon;
+                }
+                exe_path = found_exe;
+            }
 
             games.push(GameInfo {
-                id: format!("steam_{}", appid),
+                id: game_id,
                 title,
                 platform: "Steam".to_string(),
                 launch_uri: format!("steam://rungameid/{}", appid),
-                cover_url: format!(
-                    "https://cdn.cloudflare.steamstatic.com/steam/apps/{}/library_600x900.jpg",
-                    appid
-                ),
-                exe_path: String::new(),
+                cover_url,
+                icon_url,
+                exe_path,
             });
         }
     }
 
-    (games, install_dirs)
+    (games, install_dirs, cover_jobs)
 }
 
 fn program_data_dir() -> PathBuf {
@@ -620,19 +992,208 @@ fn pick_catalog_cover(item: &Value) -> String {
     let Some(images) = item.get("keyImages").and_then(|v| v.as_array()) else {
         return String::new();
     };
-    let preferred = ["DieselGameBoxTall", "Thumbnail", "DieselGameBox", "Featured"];
+    let preferred = [
+        "DieselGameBoxTall",
+        "OfferImageTall",
+        "Thumbnail",
+        "DieselGameBox",
+        "Featured",
+    ];
     for kind in preferred {
         for img in images {
-            if img.get("type").and_then(|v| v.as_str()) == Some(kind) {
-                if let Some(url) = img.get("url").and_then(|v| v.as_str()) {
-                    if !url.trim().is_empty() {
-                        return url.trim().to_string();
-                    }
-                }
+            if img
+                .get("type")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| t.eq_ignore_ascii_case(kind))
+                && let Some(url) = img.get("url").and_then(|v| v.as_str())
+                && !url.trim().is_empty()
+            {
+                return url.trim().to_string();
             }
         }
     }
+    for img in images {
+        let kind = img.get("type").and_then(|v| v.as_str()).unwrap_or_default();
+        if kind.to_ascii_lowercase().contains("logo") || kind.to_ascii_lowercase().contains("icon") {
+            continue;
+        }
+        if let Some(url) = img.get("url").and_then(|v| v.as_str())
+            && !url.trim().is_empty()
+        {
+            return url.trim().to_string();
+        }
+    }
     String::new()
+}
+
+fn insert_epic_catalog_item(
+    item: &Value,
+    outer_key: Option<&str>,
+    map: &mut HashMap<String, (String, String)>,
+) {
+    let title = item
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let cover = pick_catalog_cover(item);
+    if title.is_empty() && cover.is_empty() {
+        return;
+    }
+
+    let mut insert_key = |k: &str| {
+        let trimmed = k.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        match map.get_mut(trimmed) {
+            Some((existing_t, existing_c)) => {
+                if existing_t.is_empty() && !title.is_empty() {
+                    *existing_t = title.clone();
+                }
+                if existing_c.is_empty() && !cover.is_empty() {
+                    *existing_c = cover.clone();
+                }
+            }
+            None => {
+                map.insert(trimmed.to_string(), (title.clone(), cover.clone()));
+            }
+        }
+    };
+
+    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+        insert_key(id);
+    }
+    if let Some(ok) = outer_key {
+        insert_key(ok);
+    }
+    if let Some(releases) = item.get("releaseInfo").and_then(|v| v.as_array()) {
+        for rel in releases {
+            if let Some(app_id) = rel.get("appId").and_then(|v| v.as_str()) {
+                insert_key(app_id);
+            }
+        }
+    }
+    // Index main games (without mainGameItem) by namespace as a last-resort lookup key.
+    let is_dlc = item.get("mainGameItem").is_some_and(|v| !v.is_null());
+    if !is_dlc
+        && let Some(ns) = item.get("namespace").and_then(|v| v.as_str())
+        && !ns.trim().is_empty()
+    {
+        let ns_key = format!("ns:{}", ns.trim().to_ascii_lowercase());
+        map.entry(ns_key).or_insert((title, cover));
+    }
+}
+
+fn load_epic_eglv2_catalog_cache_from_str(
+    raw: &str,
+    map: &mut HashMap<String, (String, String)>,
+) {
+    let clean = raw.trim_start_matches('\u{feff}');
+    let Ok(val) = serde_json::from_str::<Value>(clean) else {
+        return;
+    };
+    if let Some(arr) = val.as_array() {
+        for item in arr {
+            insert_epic_catalog_item(item, None, map);
+        }
+        return;
+    }
+    if let Some(obj) = val.get("items").and_then(|v| v.as_object()) {
+        for (k, entry) in obj {
+            let item = entry.get("item").filter(|v| v.is_object()).unwrap_or(entry);
+            insert_epic_catalog_item(item, Some(k), map);
+        }
+    }
+}
+
+fn load_epic_eglv2_catalog_caches(
+    app_data_paths: &[PathBuf],
+    map: &mut HashMap<String, (String, String)>,
+) {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for p in app_data_paths {
+        roots.push(p.clone());
+        if let Some(parent) = p.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    }
+    if let Some(local_app) = std::env::var_os("LOCALAPPDATA").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(local_app).join("com.epicgames.eglv2"));
+    } else if let Some(user_profile) = std::env::var_os("USERPROFILE").filter(|s| !s.is_empty()) {
+        roots.push(
+            PathBuf::from(user_profile)
+                .join("AppData")
+                .join("Local")
+                .join("com.epicgames.eglv2"),
+        );
+    }
+
+    let mut seen = HashSet::new();
+    for root in roots {
+        let mut candidates = vec![root.join("cache").join("prod").join("catalog-cache.json")];
+        let cache_dir = root.join("cache");
+        if let Ok(rd) = fs::read_dir(&cache_dir) {
+            for entry in rd.flatten() {
+                let sub = entry.path();
+                if sub.is_dir() {
+                    candidates.push(sub.join("catalog-cache.json"));
+                }
+            }
+        }
+        for path in candidates {
+            let key = normalize_path_key(&path.to_string_lossy());
+            if key.is_empty() || !seen.insert(key) || !path.is_file() {
+                continue;
+            }
+            if let Ok(bytes) = fs::read(&path) {
+                let text = String::from_utf8_lossy(&bytes);
+                load_epic_eglv2_catalog_cache_from_str(&text, map);
+            }
+        }
+    }
+}
+
+fn lookup_epic_catalog<'a>(
+    catalog: &'a HashMap<String, (String, String)>,
+    item_id: &str,
+    extra_item_id: Option<&str>,
+    artifact_id: &str,
+    namespace: &str,
+) -> Option<&'a (String, String)> {
+    let candidates = [
+        (!item_id.is_empty()).then_some(item_id),
+        extra_item_id.filter(|s| !s.is_empty()),
+        (!artifact_id.is_empty()).then_some(artifact_id),
+    ];
+    for cand in candidates.into_iter().flatten() {
+        if let Some(entry) = catalog.get(cand)
+            && !entry.1.is_empty()
+        {
+            return Some(entry);
+        }
+    }
+    if !namespace.is_empty() {
+        let ns_key = format!("ns:{}", namespace.to_ascii_lowercase());
+        if let Some(entry) = catalog.get(&ns_key)
+            && !entry.1.is_empty()
+        {
+            return Some(entry);
+        }
+    }
+    for cand in candidates.into_iter().flatten() {
+        if let Some(entry) = catalog.get(cand) {
+            return Some(entry);
+        }
+    }
+    if !namespace.is_empty() {
+        let ns_key = format!("ns:{}", namespace.to_ascii_lowercase());
+        if let Some(entry) = catalog.get(&ns_key) {
+            return Some(entry);
+        }
+    }
+    None
 }
 
 fn load_epic_catalog_cache_from_data_dir(
@@ -654,19 +1215,7 @@ fn load_epic_catalog_cache_from_data_dir(
     };
 
     for item in items {
-        let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let title = item
-            .get("title")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let cover = pick_catalog_cover(&item);
-        if !id.trim().is_empty() && (!title.is_empty() || !cover.is_empty()) {
-            map.entry(id.trim().to_string()).or_insert((title, cover));
-        }
+        insert_epic_catalog_item(&item, None, map);
     }
 }
 
@@ -714,7 +1263,7 @@ pub fn get_epic_scan_diagnostics() -> EpicScanDiagnostics {
             return cached.clone();
         }
     }
-    let _ = scan_epic_games_with_dirs();
+    let _ = scan_epic_games_with_dirs(None);
     epic_diag_slot()
         .lock()
         .ok()
@@ -961,7 +1510,7 @@ fn parse_epic_manifest_value(
     let item_id = json_str(value, "CatalogItemId");
     let launch_exe = json_str(value, "LaunchExecutable");
 
-    let cat_entry = catalog.get(item_id);
+    let cat_entry = lookup_epic_catalog(catalog, item_id, None, app_name, namespace);
     let mut title = json_str(value, "DisplayName").to_string();
     if title.is_empty() {
         if let Some((cat_title, _)) = cat_entry {
@@ -979,7 +1528,7 @@ fn parse_epic_manifest_value(
             .to_string();
     }
 
-    let mut cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
+    let cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
     let exe_path = if !launch_exe.is_empty() {
         let candidate = Path::new(&install_loc).join(launch_exe);
         if candidate.is_file() {
@@ -991,11 +1540,11 @@ fn parse_epic_manifest_value(
         String::new()
     };
 
-    if cover_url.is_empty() && check_disk && !exe_path.is_empty() {
-        if let Some(icon) = crate::system_app::extract_path_icon_data_url(&exe_path) {
-            cover_url = icon;
-        }
-    }
+    let icon_url = if check_disk && !exe_path.is_empty() {
+        crate::system_app::extract_path_icon_data_url(&exe_path).unwrap_or_default()
+    } else {
+        String::new()
+    };
 
     let info = GameInfo {
         id: format!("epic_{app_name}"),
@@ -1003,6 +1552,7 @@ fn parse_epic_manifest_value(
         platform: "Epic".to_string(),
         launch_uri: build_epic_launch_uri(namespace, item_id, app_name),
         cover_url,
+        icon_url,
         exe_path,
     };
 
@@ -1273,9 +1823,7 @@ fn parse_eglv2_installations_jsonl_with_stats(
             .map(|(_, _, exe)| exe.as_str())
             .filter(|s| !s.is_empty());
 
-        let cat_entry = catalog
-            .get(item_id)
-            .or_else(|| egstore_item_id.and_then(|id| catalog.get(id)));
+        let cat_entry = lookup_epic_catalog(catalog, item_id, egstore_item_id, artifact_id, namespace);
 
         let record_title = json_str_any(val, &["displayName", "title", "DisplayName"]);
         let title = if !record_title.is_empty() {
@@ -1313,12 +1861,12 @@ fn parse_eglv2_installations_jsonl_with_stats(
             find_best_game_exe_in_dir(Path::new(&dir)).unwrap_or_default()
         };
 
-        let mut cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
-        if cover_url.is_empty() && check_disk && !exe_path.is_empty() {
-            if let Some(icon) = crate::system_app::extract_path_icon_data_url(&exe_path) {
-                cover_url = icon;
-            }
-        }
+        let cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
+        let icon_url = if check_disk && !exe_path.is_empty() {
+            crate::system_app::extract_path_icon_data_url(&exe_path).unwrap_or_default()
+        } else {
+            String::new()
+        };
 
         seen_apps.insert(app_key);
         seen_paths.insert(path_key);
@@ -1329,6 +1877,7 @@ fn parse_eglv2_installations_jsonl_with_stats(
                 platform: "Epic".to_string(),
                 launch_uri: build_epic_launch_uri(namespace, item_id, artifact_id),
                 cover_url,
+                icon_url,
                 exe_path,
             },
             dir,
@@ -1414,9 +1963,7 @@ fn parse_launcher_installed_value_with_stats(
             .map(|(_, id)| id.as_str())
             .filter(|s| !s.is_empty());
 
-        let cat_entry = catalog
-            .get(item_id)
-            .or_else(|| mancpn_item_id.and_then(|id| catalog.get(id)));
+        let cat_entry = lookup_epic_catalog(catalog, item_id, mancpn_item_id, app_name, namespace);
 
         let title = mancpn_title
             .map(str::to_string)
@@ -1441,6 +1988,16 @@ fn parse_launcher_installed_value_with_stats(
             continue;
         }
         let cover_url = cat_entry.map(|(_, c)| c.clone()).unwrap_or_default();
+        let exe_path = if check_disk {
+            find_best_game_exe_in_dir(Path::new(&install_loc)).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let icon_url = if check_disk && !exe_path.is_empty() {
+            crate::system_app::extract_path_icon_data_url(&exe_path).unwrap_or_default()
+        } else {
+            String::new()
+        };
 
         seen_apps.insert(app_key);
         seen_paths.insert(path_key);
@@ -1451,7 +2008,8 @@ fn parse_launcher_installed_value_with_stats(
                 platform: "Epic".to_string(),
                 launch_uri: build_epic_launch_uri(namespace, item_id, app_name),
                 cover_url,
-                exe_path: String::new(),
+                icon_url,
+                exe_path,
             },
             install_loc,
         ));
@@ -1471,9 +2029,10 @@ fn parse_launcher_installed_value(
     parse_launcher_installed_value_with_stats(value, catalog, seen_apps, seen_paths, check_disk, None).0
 }
 
-fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
+fn scan_epic_games_with_dirs(cache_dir: Option<&Path>) -> (Vec<GameInfo>, Vec<String>, Vec<CoverFetchJob>) {
     let mut games = Vec::new();
     let mut install_dirs = Vec::new();
+    let mut cover_jobs = Vec::new();
     let mut seen_apps = HashSet::new();
     let mut seen_paths = HashSet::new();
     let mut skip_map: HashMap<&'static str, usize> = HashMap::new();
@@ -1499,6 +2058,7 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
             load_epic_catalog_cache_from_data_dir(data_dir, &mut catalog);
         }
     }
+    load_epic_eglv2_catalog_caches(&app_data_paths, &mut catalog);
 
     for manifests_dir in &manifest_dirs {
         let Ok(entries) = fs::read_dir(manifests_dir) else {
@@ -1684,13 +2244,428 @@ fn scan_epic_games_with_dirs() -> (Vec<GameInfo>, Vec<String>) {
         skipped_reasons: format_skip_reasons(skip_map),
     });
 
-    (games, install_dirs)
+    // Unify cover cache & background fetch pipeline across Epic v1 and EGL v2.
+    for game in &mut games {
+        let raw_artifact = game.id.strip_prefix("epic_").unwrap_or(&game.id);
+        let cache_stem = format!("epic_{}", sanitize_cover_cache_stem(raw_artifact));
+        if let Some(cdir) = cache_dir
+            && let Some(cached) = load_cached_auto_cover(cdir, &cache_stem)
+        {
+            game.cover_url = cached;
+            continue;
+        }
+        if game.cover_url.starts_with("http://") || game.cover_url.starts_with("https://") {
+            cover_jobs.push(CoverFetchJob::EpicDownloadUrl {
+                game_id: game.id.clone(),
+                cache_stem,
+                url: game.cover_url.clone(),
+            });
+        } else if game.cover_url.is_empty() {
+            let (namespace, item_id, artifact_id) = parse_epic_launch_uri_ids(&game.launch_uri);
+            cover_jobs.push(CoverFetchJob::EpicLookup {
+                game_id: game.id.clone(),
+                cache_stem,
+                namespace,
+                item_id,
+                artifact_id,
+                title: game.title.clone(),
+            });
+        }
+    }
+
+    (games, install_dirs, cover_jobs)
+}
+
+fn parse_epic_launch_uri_ids(uri: &str) -> (String, String, String) {
+    let Some(rest) = uri.strip_prefix("com.epicgames.launcher://apps/") else {
+        return (String::new(), String::new(), String::new());
+    };
+    let core = rest.split('?').next().unwrap_or(rest);
+    let parts: Vec<&str> = core.split("%3A").collect();
+    if parts.len() >= 3 {
+        (
+            parts[0].to_string(),
+            parts[1].to_string(),
+            parts[2..].join(":"),
+        )
+    } else {
+        (String::new(), String::new(), core.to_string())
+    }
+}
+
+fn parse_steam_appdetails_image_urls(raw_json: &str, appid: &str) -> Vec<String> {
+    let Ok(val) = serde_json::from_str::<Value>(raw_json) else {
+        return Vec::new();
+    };
+    let Some(entry) = val.get(appid) else {
+        return Vec::new();
+    };
+    if !entry.get("success").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Vec::new();
+    }
+    let Some(data) = entry.get("data") else {
+        return Vec::new();
+    };
+    let mut urls = Vec::new();
+    for key in ["header_image", "capsule_image", "capsule_imagev5"] {
+        if let Some(u) = data.get(key).and_then(|v| v.as_str()).map(str::trim)
+            && (u.starts_with("http://") || u.starts_with("https://"))
+            && !urls.iter().any(|existing| existing == u)
+        {
+            urls.push(u.to_string());
+        }
+    }
+    urls
+}
+
+fn slugify_epic_title(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = true;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && (ch.is_whitespace() || ch == '-' || ch == '_' || ch == ':') {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn parse_epic_content_product_cover(raw_json: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(raw_json).ok()?;
+    let pages = val.get("pages").and_then(|v| v.as_array())?;
+    for key_path in ["portrait", "about", "background"] {
+        for page in pages {
+            let data = page.get("data")?;
+            let url = match key_path {
+                "portrait" => data
+                    .get("hero")
+                    .and_then(|h| h.get("portraitBackgroundImageUrl"))
+                    .and_then(|v| v.as_str()),
+                "about" => data
+                    .get("about")
+                    .and_then(|a| a.get("image"))
+                    .and_then(|i| i.get("src"))
+                    .and_then(|v| v.as_str()),
+                _ => data
+                    .get("hero")
+                    .and_then(|h| h.get("backgroundImageUrl"))
+                    .and_then(|v| v.as_str()),
+            };
+            if let Some(u) = url.map(str::trim)
+                && (u.starts_with("http://") || u.starts_with("https://"))
+            {
+                return Some(u.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn build_cover_http_client() -> Option<reqwest::Client> {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(COVER_FETCH_TIMEOUT_SECS))
+        .user_agent("Slate/2.7")
+        .build()
+        .ok()
+}
+
+enum DownloadOutcome {
+    Bytes(Vec<u8>),
+    NotFound,
+    NetworkError,
+}
+
+async fn download_cover_bytes(client: &reqwest::Client, url: &str) -> DownloadOutcome {
+    let Ok(resp) = client.get(url).send().await else {
+        return DownloadOutcome::NetworkError;
+    };
+    let status = resp.status();
+    if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::GONE {
+        return DownloadOutcome::NotFound;
+    }
+    if !status.is_success() {
+        return DownloadOutcome::NetworkError;
+    }
+    let Ok(bytes) = resp.bytes().await else {
+        return DownloadOutcome::NetworkError;
+    };
+    if detect_image_mime(&bytes).is_none() || bytes.len() > MAX_AUTO_COVER_BYTES {
+        return DownloadOutcome::NotFound;
+    }
+    DownloadOutcome::Bytes(bytes.to_vec())
+}
+
+async fn execute_cover_job(
+    client: &reqwest::Client,
+    cache_dir: &Path,
+    job: CoverFetchJob,
+) -> Option<(String, String)> {
+    match job {
+        CoverFetchJob::Steam {
+            game_id,
+            cache_stem,
+            appid,
+            upgrade_vertical_only,
+        } => {
+            let vertical_urls = [
+                format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900_2x.jpg"),
+                format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg"),
+                format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg"),
+            ];
+            let mut saw_network_err = false;
+            for url in &vertical_urls {
+                match download_cover_bytes(client, url).await {
+                    DownloadOutcome::Bytes(bytes) => {
+                        if let Some(data_url) = save_cached_auto_cover(cache_dir, &cache_stem, &bytes) {
+                            clear_cover_miss(cache_dir, &game_id);
+                            return Some((game_id, data_url));
+                        }
+                    }
+                    DownloadOutcome::NotFound => {}
+                    DownloadOutcome::NetworkError => {
+                        saw_network_err = true;
+                    }
+                }
+            }
+            if !upgrade_vertical_only {
+                let api_url = format!(
+                    "https://store.steampowered.com/api/appdetails?appids={appid}&filters=basic"
+                );
+                match client.get(&api_url).send().await {
+                    Ok(resp) if resp.status().is_success() => {
+                        if let Ok(text) = resp.text().await {
+                            for img_url in parse_steam_appdetails_image_urls(&text, &appid) {
+                                match download_cover_bytes(client, &img_url).await {
+                                    DownloadOutcome::Bytes(bytes) => {
+                                        if let Some(data_url) =
+                                            save_cached_auto_cover(cache_dir, &cache_stem, &bytes)
+                                        {
+                                            clear_cover_miss(cache_dir, &game_id);
+                                            return Some((game_id, data_url));
+                                        }
+                                    }
+                                    DownloadOutcome::NotFound => {}
+                                    DownloadOutcome::NetworkError => {
+                                        saw_network_err = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(resp)
+                        if resp.status() == reqwest::StatusCode::NOT_FOUND
+                            || resp.status() == reqwest::StatusCode::GONE => {}
+                    _ => {
+                        saw_network_err = true;
+                    }
+                }
+            }
+            if !saw_network_err {
+                record_cover_miss(cache_dir, &game_id);
+            }
+            None
+        }
+        CoverFetchJob::EpicDownloadUrl {
+            game_id,
+            cache_stem,
+            url,
+        } => match download_cover_bytes(client, &url).await {
+            DownloadOutcome::Bytes(bytes) => {
+                if let Some(data_url) = save_cached_auto_cover(cache_dir, &cache_stem, &bytes) {
+                    clear_cover_miss(cache_dir, &game_id);
+                    return Some((game_id, data_url));
+                }
+                None
+            }
+            DownloadOutcome::NotFound => {
+                record_cover_miss(cache_dir, &game_id);
+                None
+            }
+            DownloadOutcome::NetworkError => None,
+        },
+        CoverFetchJob::EpicLookup {
+            game_id,
+            cache_stem,
+            namespace,
+            item_id,
+            artifact_id,
+            title,
+        } => {
+            let mut slugs: Vec<String> = Vec::new();
+            for cand in [title.as_str(), artifact_id.as_str()] {
+                let s = slugify_epic_title(cand);
+                if !s.is_empty() && !slugs.iter().any(|x| x == &s) {
+                    slugs.push(s);
+                }
+            }
+            let mut saw_network_err = false;
+            for slug in &slugs {
+                let url = format!(
+                    "https://store-content-ipv4.ak.epicgames.com/api/en-US/content/products/{slug}"
+                );
+                match client.get(&url).send().await {
+                    Ok(resp) if resp.status().is_success() => {
+                        if let Ok(text) = resp.text().await
+                            && let Some(img_url) = parse_epic_content_product_cover(&text)
+                        {
+                            match download_cover_bytes(client, &img_url).await {
+                                DownloadOutcome::Bytes(bytes) => {
+                                    if let Some(data_url) =
+                                        save_cached_auto_cover(cache_dir, &cache_stem, &bytes)
+                                    {
+                                        clear_cover_miss(cache_dir, &game_id);
+                                        return Some((game_id, data_url));
+                                    }
+                                }
+                                DownloadOutcome::NotFound => {}
+                                DownloadOutcome::NetworkError => saw_network_err = true,
+                            }
+                        }
+                    }
+                    Ok(resp)
+                        if resp.status() == reqwest::StatusCode::NOT_FOUND
+                            || resp.status() == reqwest::StatusCode::GONE => {}
+                    _ => saw_network_err = true,
+                }
+            }
+
+            // Secondary Epic public endpoint fallback (covers promos / current catalog titles).
+            let promo_url = "https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=US&allowCountries=US";
+            if let Ok(resp) = client.get(promo_url).send().await
+                && resp.status().is_success()
+                && let Ok(val) = resp.json::<Value>().await
+                && let Some(elements) = val
+                    .get("data")
+                    .and_then(|d| d.get("Catalog"))
+                    .and_then(|c| c.get("searchStore"))
+                    .and_then(|s| s.get("elements"))
+                    .and_then(|e| e.as_array())
+            {
+                let title_low = title.trim().to_ascii_lowercase();
+                let matched = elements.iter().find(|el| {
+                    let el_ns = el.get("namespace").and_then(|v| v.as_str()).unwrap_or("");
+                    let el_id = el.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    let el_title = el
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    (!namespace.is_empty() && el_ns == namespace)
+                        || (!item_id.is_empty() && el_id == item_id)
+                        || (!title_low.is_empty() && el_title == title_low)
+                });
+                if let Some(el) = matched {
+                    let img_url = pick_catalog_cover(el);
+                    if !img_url.is_empty() {
+                        match download_cover_bytes(client, &img_url).await {
+                            DownloadOutcome::Bytes(bytes) => {
+                                if let Some(data_url) =
+                                    save_cached_auto_cover(cache_dir, &cache_stem, &bytes)
+                                {
+                                    clear_cover_miss(cache_dir, &game_id);
+                                    return Some((game_id, data_url));
+                                }
+                            }
+                            DownloadOutcome::NotFound => {}
+                            DownloadOutcome::NetworkError => saw_network_err = true,
+                        }
+                    }
+                }
+            }
+
+            if !saw_network_err {
+                record_cover_miss(cache_dir, &game_id);
+            }
+            None
+        }
+    }
+}
+
+fn spawn_cover_fetch_jobs(app: tauri::AppHandle, cache_dir: PathBuf, jobs: Vec<CoverFetchJob>) {
+    if jobs.is_empty() {
+        return;
+    }
+    let mut queued = VecDeque::new();
+    {
+        let mut inflight = in_flight_covers().lock().unwrap_or_else(|e| e.into_inner());
+        for job in jobs {
+            let gid = match &job {
+                CoverFetchJob::Steam { game_id, .. }
+                | CoverFetchJob::EpicDownloadUrl { game_id, .. }
+                | CoverFetchJob::EpicLookup { game_id, .. } => game_id.clone(),
+            };
+            if is_cover_miss_fresh(&cache_dir, &gid) {
+                continue;
+            }
+            if inflight.insert(gid) {
+                queued.push_back(job);
+            }
+        }
+    }
+    if queued.is_empty() {
+        return;
+    }
+    let Some(client) = build_cover_http_client() else {
+        let mut inflight = in_flight_covers().lock().unwrap_or_else(|e| e.into_inner());
+        for job in queued {
+            let gid = match &job {
+                CoverFetchJob::Steam { game_id, .. }
+                | CoverFetchJob::EpicDownloadUrl { game_id, .. }
+                | CoverFetchJob::EpicLookup { game_id, .. } => game_id.as_str(),
+            };
+            inflight.remove(gid);
+        }
+        return;
+    };
+
+    let workers = queued.len().min(MAX_CONCURRENT_COVER_FETCHES);
+    let queue_arc = Arc::new(Mutex::new(queued));
+    let client_arc = Arc::new(client);
+    for _ in 0..workers {
+        let app_c = app.clone();
+        let dir_c = cache_dir.clone();
+        let q_c = Arc::clone(&queue_arc);
+        let cli_c = Arc::clone(&client_arc);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                let job = {
+                    let mut guard = q_c.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.pop_front()
+                };
+                let Some(job) = job else {
+                    break;
+                };
+                let gid = match &job {
+                    CoverFetchJob::Steam { game_id, .. }
+                    | CoverFetchJob::EpicDownloadUrl { game_id, .. }
+                    | CoverFetchJob::EpicLookup { game_id, .. } => game_id.clone(),
+                };
+                if let Some((game_id, cover_url)) = execute_cover_job(&cli_c, &dir_c, job).await {
+                    let _ = app_c.emit(
+                        "game-cover-updated",
+                        GameCoverUpdatedPayload { game_id, cover_url },
+                    );
+                }
+                let mut inflight = in_flight_covers().lock().unwrap_or_else(|e| e.into_inner());
+                inflight.remove(&gid);
+            }
+        });
+    }
 }
 
 #[tauri::command]
-pub fn scan_games() -> Vec<GameInfo> {
-    let (mut games, mut install_dirs) = scan_steam_games_with_dirs();
-    let (epic_games, epic_dirs) = scan_epic_games_with_dirs();
+pub fn scan_games(app: tauri::AppHandle) -> Vec<GameInfo> {
+    let cache_dir = auto_covers_cache_dir(&app);
+    let (mut games, mut install_dirs, mut cover_jobs) =
+        scan_steam_games_with_dirs(cache_dir.as_deref());
+    let (epic_games, epic_dirs, epic_jobs) = scan_epic_games_with_dirs(cache_dir.as_deref());
+    cover_jobs.extend(epic_jobs);
     install_dirs.extend(epic_dirs);
     for g in &epic_games {
         if !g.exe_path.is_empty() {
@@ -1710,6 +2685,10 @@ pub fn scan_games() -> Vec<GameInfo> {
 
     let mut seen_ids = HashSet::new();
     games.retain(|game| seen_ids.insert(game.id.clone()));
+
+    if let Some(dir) = cache_dir {
+        spawn_cover_fetch_jobs(app, dir, cover_jobs);
+    }
 
     games
 }
@@ -2609,5 +3588,179 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0.title, "UniqueGame");
         assert_eq!(skips.get("duplicate"), Some(&2));
+    }
+
+    #[test]
+    fn steam_local_cover_finds_nested_hashed_and_prefers_portrait() {
+        let temp_dir = std::env::temp_dir().join("slate_steam_lc_test");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let app_dir = temp_dir.join("999001");
+        let hash_dir = app_dir.join("0123456789abcdef0123456789abcdef01234567");
+        std::fs::create_dir_all(&hash_dir).unwrap();
+        let fake_jpg = vec![0xFFu8, 0xD8, 0xFF, 0xE0].into_iter().chain(vec![0u8; 640]).collect::<Vec<_>>();
+
+        // Classic flat header + nested header -> priority 3
+        let flat_hdr = temp_dir.join("999001_header.jpg");
+        std::fs::write(&flat_hdr, &fake_jpg).unwrap();
+        let (found3, prio3) = super::find_steam_local_cover(&temp_dir, "999001").unwrap();
+        assert_eq!(prio3, 3);
+        assert_eq!(found3, flat_hdr);
+
+        // Nested library_capsule -> priority 2 beats header
+        let capsule = hash_dir.join("library_capsule.jpg");
+        std::fs::write(&capsule, &fake_jpg).unwrap();
+        let (found2, prio2) = super::find_steam_local_cover(&temp_dir, "999001").unwrap();
+        assert_eq!(prio2, 2);
+        assert_eq!(found2, capsule);
+
+        // Nested library_600x900 -> priority 1 beats capsule & header
+        let portrait = hash_dir.join("library_600x900.jpg");
+        std::fs::write(&portrait, &fake_jpg).unwrap();
+        let (found1, prio1) = super::find_steam_local_cover(&temp_dir, "999001").unwrap();
+        assert_eq!(prio1, 1);
+        assert_eq!(found1, portrait);
+
+        // Deeply ignored files (logo.png, library_hero.jpg) do not override
+        std::fs::write(hash_dir.join("logo.png"), &fake_jpg).unwrap();
+        std::fs::write(hash_dir.join("library_hero.jpg"), &fake_jpg).unwrap();
+        let (found_still, prio_still) = super::find_steam_local_cover(&temp_dir, "999001").unwrap();
+        assert_eq!(prio_still, 1);
+        assert_eq!(found_still, portrait);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn epic_catalog_cover_prefers_tall_over_offer_tall_and_wide() {
+        let wide_and_offer: Value = serde_json::from_str(
+            r#"{
+                "keyImages": [
+                    {"type": "DieselGameBox", "url": "https://cdn.example/wide.jpg"},
+                    {"type": "Thumbnail", "url": "https://cdn.example/thumb.jpg"},
+                    {"type": "OfferImageTall", "url": "https://cdn.example/offer_tall.jpg"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::pick_catalog_cover(&wide_and_offer),
+            "https://cdn.example/offer_tall.jpg"
+        );
+
+        let with_tall: Value = serde_json::from_str(
+            r#"{
+                "keyImages": [
+                    {"type": "OfferImageTall", "url": "https://cdn.example/offer_tall.jpg"},
+                    {"type": "DieselGameBoxTall", "url": "https://cdn.example/box_tall.jpg"},
+                    {"type": "DieselGameBox", "url": "https://cdn.example/wide.jpg"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::pick_catalog_cover(&with_tall),
+            "https://cdn.example/box_tall.jpg"
+        );
+
+        let wide_only: Value = serde_json::from_str(
+            r#"{
+                "keyImages": [
+                    {"type": "DieselGameBox", "url": "https://cdn.example/wide.jpg"},
+                    {"type": "Featured", "url": "https://cdn.example/feat.jpg"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::pick_catalog_cover(&wide_only),
+            "https://cdn.example/wide.jpg"
+        );
+
+        // EGL v2 catalog-cache.json wrapper parsing
+        let eglv2_json = r#"{
+            "schemaVersion": 1,
+            "items": {
+                "4fe75bbc5a674f4f9b356b5c90567da5": {
+                    "item": {
+                        "id": "4fe75bbc5a674f4f9b356b5c90567da5",
+                        "namespace": "fn",
+                        "title": "Fortnite",
+                        "releaseInfo": [{"appId": "Fortnite"}],
+                        "keyImages": [
+                            {"type": "DieselGameBox", "url": "https://cdn.example/fn_wide.jpg"},
+                            {"type": "DieselGameBoxTall", "url": "https://cdn.example/fn_tall.jpg"}
+                        ]
+                    },
+                    "cachedAt": 123
+                }
+            }
+        }"#;
+        let mut map = HashMap::new();
+        super::load_epic_eglv2_catalog_cache_from_str(eglv2_json, &mut map);
+        let found = super::lookup_epic_catalog(
+            &map,
+            "4fe75bbc5a674f4f9b356b5c90567da5",
+            None,
+            "Fortnite",
+            "fn",
+        )
+        .expect("should find Fortnite cover");
+        assert_eq!(found.0, "Fortnite");
+        assert_eq!(found.1, "https://cdn.example/fn_tall.jpg");
+    }
+
+    #[test]
+    fn steam_appdetails_parses_header_and_capsule_images() {
+        let json = r#"{
+            "3081280": {
+                "success": true,
+                "data": {
+                    "header_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3081280/abc/header.jpg?t=1",
+                    "capsule_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3081280/def/capsule_231x87.jpg?t=1",
+                    "capsule_imagev5": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3081280/abc/header.jpg?t=1"
+                }
+            }
+        }"#;
+        let urls = super::parse_steam_appdetails_image_urls(json, "3081280");
+        assert_eq!(urls.len(), 2);
+        assert!(urls[0].ends_with("header.jpg?t=1"));
+        assert!(urls[1].ends_with("capsule_231x87.jpg?t=1"));
+
+        let fail = r#"{"3081280": {"success": false}}"#;
+        assert!(super::parse_steam_appdetails_image_urls(fail, "3081280").is_empty());
+    }
+
+    #[test]
+    fn epic_content_product_parses_portrait_cover_and_slugifies() {
+        let json = r#"{
+            "pages": [
+                {
+                    "data": {
+                        "hero": {
+                            "portraitBackgroundImageUrl": "https://cdn2.unrealengine.com/portrait-1200x1600.jpg",
+                            "backgroundImageUrl": "https://cdn2.unrealengine.com/wide-2560x1440.jpg"
+                        }
+                    }
+                }
+            ]
+        }"#;
+        assert_eq!(
+            super::parse_epic_content_product_cover(json).as_deref(),
+            Some("https://cdn2.unrealengine.com/portrait-1200x1600.jpg")
+        );
+        assert_eq!(super::slugify_epic_title("Alan Wake 2: Deluxe"), "alan-wake-2-deluxe");
+        assert_eq!(super::detect_image_mime(b"<html>403</html>"), None);
+        assert_eq!(
+            super::detect_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            Some(("image/jpeg", "jpg"))
+        );
+        assert_eq!(
+            super::detect_image_mime(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]),
+            Some(("image/png", "png"))
+        );
+        assert_eq!(
+            super::detect_image_mime(b"RIFF\x00\x00\x00\x00WEBP"),
+            Some(("image/webp", "webp"))
+        );
     }
 }

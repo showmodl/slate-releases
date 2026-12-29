@@ -590,6 +590,48 @@ pub fn active_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Checks whether a path has an explicit root/drive prefix and that root currently exists.
+/// Relative paths or paths on disconnected drives return `false`.
+pub(crate) fn path_root_exists(path: &Path) -> bool {
+    use std::path::Component;
+    let mut root = PathBuf::new();
+    let mut has_root_or_prefix = false;
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => {
+                root.push(p.as_os_str());
+                has_root_or_prefix = true;
+            }
+            Component::RootDir => {
+                root.push(comp.as_os_str());
+                has_root_or_prefix = true;
+                break;
+            }
+            _ => break,
+        }
+    }
+    if !has_root_or_prefix {
+        return false;
+    }
+    root.exists()
+}
+
+/// Safely prepares an export directory without touching Slate's internal storage paths.
+/// Returns `(resolved_dir, fell_back)` where `fell_back == true` if `requested` could not be
+/// used (missing/disconnected drive, relative path, or creation error) and `fallback` was used.
+pub fn prepare_export_dir(requested: Option<&str>, fallback: &Path) -> Result<(PathBuf, bool), String> {
+    if let Some(raw) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        let candidate = PathBuf::from(raw);
+        if path_root_exists(&candidate) && fs::create_dir_all(&candidate).is_ok() {
+            return Ok((candidate, false));
+        }
+        fs::create_dir_all(fallback).map_err(|e| format!("Failed to create fallback export dir: {e}"))?;
+        return Ok((fallback.to_path_buf(), true));
+    }
+    fs::create_dir_all(fallback).map_err(|e| format!("Failed to create export dir: {e}"))?;
+    Ok((fallback.to_path_buf(), false))
+}
+
 #[tauri::command]
 pub fn storage_load(app: tauri::AppHandle) -> Result<StorageLoadResult, String> {
     let _guard = lock_storage();
@@ -838,5 +880,58 @@ mod tests {
             .is_file());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prepare_export_dir_creates_missing_subfolder_on_existing_drive() {
+        let root = make_temp_dir("export_ok");
+        let target = root.join("nested").join("Drop Studio");
+        let fallback = root.join("fallback");
+
+        let (resolved, fell_back) =
+            prepare_export_dir(Some(&target.to_string_lossy()), &fallback).unwrap();
+        assert!(!fell_back);
+        assert_eq!(resolved, target);
+        assert!(target.is_dir());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_export_dir_falls_back_on_unavailable_drive_or_relative() {
+        let root = make_temp_dir("export_fb");
+        let fallback = root.join("fallback");
+
+        let (rel_resolved, rel_fell_back) =
+            prepare_export_dir(Some(r"relative\folder"), &fallback).unwrap();
+        assert!(rel_fell_back);
+        assert_eq!(rel_resolved, fallback);
+        assert!(fallback.is_dir());
+
+        let missing_drive = ('Q'..='Z')
+            .map(|ch| format!(r"{ch}:\SlateTestMissing\Drop Studio"))
+            .find(|p| !path_root_exists(Path::new(p)));
+        if let Some(bad_path) = missing_drive {
+            let (drv_resolved, drv_fell_back) =
+                prepare_export_dir(Some(&bad_path), &fallback).unwrap();
+            assert!(drv_fell_back);
+            assert_eq!(drv_resolved, fallback);
+            assert!(fallback.is_dir());
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_export_dir_none_uses_fallback_without_fallback_flag() {
+        let root = make_temp_dir("export_none");
+        let fallback = root.join("default_export");
+
+        let (resolved, fell_back) = prepare_export_dir(None, &fallback).unwrap();
+        assert!(!fell_back);
+        assert_eq!(resolved, fallback);
+        assert!(fallback.is_dir());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

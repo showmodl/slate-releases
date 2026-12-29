@@ -1783,6 +1783,9 @@ pub async fn media_open_folder(path: String) -> Result<(), String> {
     } else {
         p
     };
+    if !crate::storage::path_root_exists(&dir) {
+        return Err("Target drive or folder is unavailable".to_string());
+    }
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create folder: {e}"))?;
     #[cfg(target_os = "windows")]
     {
@@ -1862,13 +1865,23 @@ pub async fn img_convert_batch(
             .as_deref()
             .map(|m| m.eq_ignore_ascii_case("alongside"))
             .unwrap_or(false);
-        let custom_dir = req
-            .output_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| default_dir.clone());
+        let custom_dir = if alongside {
+            default_dir.clone()
+        } else {
+            let (dir, fell_back) =
+                crate::storage::prepare_export_dir(req.output_dir.as_deref(), &default_dir)?;
+            if fell_back {
+                crate::diagnostics::record_warn(
+                    "ui",
+                    format!(
+                        "Image convert export dir unavailable ({}), fell back to {}",
+                        req.output_dir.as_deref().unwrap_or(""),
+                        dir.display()
+                    ),
+                );
+            }
+            dir
+        };
 
         let mut items = Vec::new();
         let mut failed = Vec::new();
@@ -2105,11 +2118,22 @@ pub async fn media_convert_batch(
         }
         let _ = normalize_target_format(&options.target_format)?;
 
-        let custom_dir = output_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
+        let custom_dir = if let Some(raw) = output_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let (dir, fell_back) = crate::storage::prepare_export_dir(Some(raw), &default_dir)?;
+            if fell_back {
+                crate::diagnostics::record_warn(
+                    "ui",
+                    format!(
+                        "Image Studio export dir unavailable ({}), fell back to {}",
+                        raw,
+                        dir.display()
+                    ),
+                );
+            }
+            Some(dir)
+        } else {
+            None
+        };
 
         let mut items = Vec::new();
         let mut failed = Vec::new();
@@ -2460,14 +2484,18 @@ pub async fn pdf_images_to_pdf(
             return Err("No valid images selected".to_string());
         }
 
-        let out_dir = req
-            .output_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or(default_dir);
-        fs::create_dir_all(&out_dir).map_err(|e| format!("Failed to create folder: {e}"))?;
+        let (out_dir, fell_back) =
+            crate::storage::prepare_export_dir(req.output_dir.as_deref(), &default_dir)?;
+        if fell_back {
+            crate::diagnostics::record_warn(
+                "ui",
+                format!(
+                    "PDF Tools export dir unavailable ({}), fell back to {}",
+                    req.output_dir.as_deref().unwrap_or(""),
+                    out_dir.display()
+                ),
+            );
+        }
 
         let raw_stem = req
             .output_name
@@ -2524,13 +2552,18 @@ pub async fn pdf_merge(
             return Err("Select at least 2 PDF files to merge".to_string());
         }
 
-        let out_dir = output_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or(default_dir);
-        fs::create_dir_all(&out_dir).map_err(|e| format!("Failed to create folder: {e}"))?;
+        let (out_dir, fell_back) =
+            crate::storage::prepare_export_dir(output_dir.as_deref(), &default_dir)?;
+        if fell_back {
+            crate::diagnostics::record_warn(
+                "ui",
+                format!(
+                    "PDF merge export dir unavailable ({}), fell back to {}",
+                    output_dir.as_deref().unwrap_or(""),
+                    out_dir.display()
+                ),
+            );
+        }
 
         let raw_stem = output_name
             .as_deref()
@@ -2582,12 +2615,18 @@ pub async fn pdf_extract_pages(
         if !src_path.is_file() {
             return Err("PDF file not found".to_string());
         }
-        let out_dir = output_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or(default_dir);
+        let (out_dir, fell_back) =
+            crate::storage::prepare_export_dir(output_dir.as_deref(), &default_dir)?;
+        if fell_back {
+            crate::diagnostics::record_warn(
+                "ui",
+                format!(
+                    "PDF extract export dir unavailable ({}), fell back to {}",
+                    output_dir.as_deref().unwrap_or(""),
+                    out_dir.display()
+                ),
+            );
+        }
 
         let (written, page_count) =
             extract_pdf_pages_core(&src_path, &range_expr, split_individual, &out_dir)?;

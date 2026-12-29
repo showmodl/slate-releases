@@ -318,32 +318,23 @@ function initGames() {
     return combined;
   };
 
+  const buildCoverInner = (coverUrl, iconUrl, title, firstLetter) => {
+    const hasCover = Boolean(coverUrl);
+    const hasIcon = Boolean(iconUrl);
+    const coverHtml = hasCover
+      ? `<img class="game-cover-img" src="${escapeHtml(coverUrl)}" alt="${title}" loading="lazy" decoding="async" />`
+      : '';
+    const iconHtml = hasIcon
+      ? `<div class="game-exe-icon-wrap" style="display:${hasCover ? 'none' : 'flex'}"><img class="game-exe-icon" src="${escapeHtml(iconUrl)}" alt="${title}" loading="lazy" decoding="async" /></div>`
+      : '';
+    const fallbackHtml = `<div class="game-cover-fallback" style="display:${hasCover || hasIcon ? 'none' : 'flex'}">${firstLetter}</div>`;
+    return `${coverHtml}${iconHtml}${fallbackHtml}`;
+  };
+
   const buildCard = (game) => {
     const title = escapeHtml(game.title);
     const firstLetter = escapeHtml((game.title && game.title[0]) || '?');
-
-    let coverInner = '';
-    const isEmbeddedIcon =
-      !game.isCustom &&
-      typeof game.cover_url === 'string' &&
-      game.cover_url.startsWith('data:image/png;base64,');
-
-    if (game.cover_url && !isEmbeddedIcon) {
-      coverInner = `
-        <img src="${escapeHtml(game.cover_url)}" alt="${title}" loading="lazy" decoding="async" />
-        <div class="game-cover-fallback" style="display:none">${firstLetter}</div>
-      `;
-    } else if (isEmbeddedIcon || game.icon_url) {
-      const iconSrc = isEmbeddedIcon ? game.cover_url : game.icon_url;
-      coverInner = `
-        <div class="game-exe-icon-wrap">
-          <img class="game-exe-icon" src="${escapeHtml(iconSrc)}" alt="${title}" loading="lazy" decoding="async" />
-        </div>
-        <div class="game-cover-fallback" style="display:none">${firstLetter}</div>
-      `;
-    } else {
-      coverInner = `<div class="game-cover-fallback">${firstLetter}</div>`;
-    }
+    const coverInner = buildCoverInner(game.cover_url || '', game.icon_url || '', title, firstLetter);
 
     const customActions = game.isCustom
       ? `
@@ -374,23 +365,26 @@ function initGames() {
     `;
   };
 
-  const bindCoverErrors = () => {
-    cards.querySelectorAll('.game-cover img').forEach((img) => {
+  const bindCoverErrors = (scope = cards) => {
+    scope.querySelectorAll('.game-cover img').forEach((img) => {
       img.addEventListener('error', () => {
+        const coverBox = img.closest('.game-cover');
+        if (!coverBox) return;
         const iconWrap = img.closest('.game-exe-icon-wrap');
         if (iconWrap) {
           iconWrap.style.display = 'none';
-          const fallback = iconWrap.nextElementSibling;
-          if (fallback && fallback.classList.contains('game-cover-fallback')) {
-            fallback.style.display = 'flex';
-          }
+          const fallback = coverBox.querySelector('.game-cover-fallback');
+          if (fallback) fallback.style.display = 'flex';
           return;
         }
         img.style.display = 'none';
-        const fallback = img.nextElementSibling;
-        if (fallback && fallback.classList.contains('game-cover-fallback')) {
-          fallback.style.display = 'flex';
+        const nextIconWrap = coverBox.querySelector('.game-exe-icon-wrap');
+        if (nextIconWrap) {
+          nextIconWrap.style.display = 'flex';
+          return;
         }
+        const fallback = coverBox.querySelector('.game-cover-fallback');
+        if (fallback) fallback.style.display = 'flex';
       });
     });
   };
@@ -784,6 +778,25 @@ function initGames() {
   addCustomBtn?.addEventListener('click', () => openCustomGameModal(null));
   refreshBtn?.addEventListener('click', loadGames);
   window.addEventListener('slate:session-restored', () => loadGames());
+  if (typeof window.__TAURI__?.event?.listen === 'function') {
+    window.__TAURI__.event.listen('game-cover-updated', (ev) => {
+      const { gameId, coverUrl } = ev?.payload || {};
+      if (!gameId || !coverUrl) return;
+      const entry = scannedGames.find((g) => g.id === gameId);
+      if (entry) entry.cover_url = coverUrl;
+      const cardEl = Array.from(cards.querySelectorAll('.game-card')).find(
+        (el) => el.dataset.gameId === gameId,
+      );
+      if (!cardEl) return;
+      const coverBox = cardEl.querySelector('.game-cover');
+      if (!coverBox) return;
+      const rawTitle = entry?.title || cardEl.querySelector('.game-title')?.textContent || '';
+      const title = escapeHtml(rawTitle);
+      const firstLetter = escapeHtml((rawTitle && rawTitle[0]) || '?');
+      coverBox.innerHTML = buildCoverInner(coverUrl, entry?.icon_url || '', title, firstLetter);
+      bindCoverErrors(coverBox);
+    }).catch(() => {});
+  }
   onLanguageChange(() => {
     applyTranslations(toolbar);
     renderAllGames();

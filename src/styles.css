@@ -1494,6 +1494,7 @@ body, html {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center;
   display: block;
 }
 
@@ -4960,6 +4961,52 @@ body.slate-sleeping *::after {
   font-size: 11.5px;
   color: #9ca3af;
   padding: 2px 0;
+}
+
+.slate-export-path.is-default {
+  color: #9ca3af;
+  font-family: inherit;
+  font-style: italic;
+}
+
+.slate-export-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.slate-export-warn[hidden] {
+  display: none !important;
+}
+
+.slate-export-warn svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ds-dir-reset-btn,
+.mt-dir-reset-btn,
+.ic-dir-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex: 0 0 24px;
+}
+
+.ds-dir-reset-btn[hidden],
+.mt-dir-reset-btn[hidden],
+.ic-dir-reset-btn[hidden] {
+  display: none !important;
 }
 
 /* ---------- Lazy Widget Skeleton (v2.4) ---------- */

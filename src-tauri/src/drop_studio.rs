@@ -172,18 +172,35 @@ fn default_save_dir(app: &AppHandle) -> PathBuf {
     base.join("Slate Drop")
 }
 
-fn resolve_save_dir(app: &AppHandle, inner: &mut DropInner) -> PathBuf {
-    if let Some(ref dir) = inner.save_dir {
-        dir.clone()
-    } else {
-        let dir = default_save_dir(app);
-        inner.save_dir = Some(dir.clone());
-        dir
+fn display_save_dir(app: &AppHandle, configured: Option<&Path>) -> PathBuf {
+    if let Some(dir) = configured
+        && !dir.as_os_str().is_empty()
+        && crate::storage::path_root_exists(dir)
+    {
+        return dir.to_path_buf();
     }
+    default_save_dir(app)
+}
+
+fn ensure_save_dir(app: &AppHandle, configured: Option<&Path>) -> Result<PathBuf, String> {
+    let fallback = default_save_dir(app);
+    let requested = configured.and_then(|p| p.to_str());
+    let (dir, fell_back) = crate::storage::prepare_export_dir(requested, &fallback)?;
+    if fell_back {
+        crate::diagnostics::record_warn(
+            "ui",
+            format!(
+                "Drop Studio export dir unavailable ({}), fell back to {}",
+                requested.unwrap_or(""),
+                dir.display()
+            ),
+        );
+    }
+    Ok(dir)
 }
 
 fn build_status(app: &AppHandle, inner: &mut DropInner) -> DropStatusPayload {
-    let save_dir = resolve_save_dir(app, inner);
+    let save_dir = display_save_dir(app, inner.save_dir.as_deref());
     let now = now_ms();
     let remaining_sec = if inner.running && inner.expires_at_ms > now {
         (inner.expires_at_ms - now + 999) / 1000
@@ -696,24 +713,27 @@ fn handle_client(
         let raw_name = query_param(query, "name")
             .map(percent_decode)
             .unwrap_or_else(|| "file.bin".to_string());
-        let save_dir = match inner.lock() {
-            Ok(mut g) => resolve_save_dir(&app, &mut g),
+        let configured_dir = match inner.lock() {
+            Ok(g) => g.save_dir.clone(),
             Err(_) => {
                 let mut s = reader.into_inner();
                 send_response(&mut s, "500 Internal Server Error", "text/plain; charset=utf-8", b"State error");
                 return;
             }
         };
-        if let Err(e) = fs::create_dir_all(&save_dir) {
-            let mut s = reader.into_inner();
-            send_response(
-                &mut s,
-                "500 Internal Server Error",
-                "text/plain; charset=utf-8",
-                format!("Cannot create folder: {e}").as_bytes(),
-            );
-            return;
-        }
+        let save_dir = match ensure_save_dir(&app, configured_dir.as_deref()) {
+            Ok(dir) => dir,
+            Err(e) => {
+                let mut s = reader.into_inner();
+                send_response(
+                    &mut s,
+                    "500 Internal Server Error",
+                    "text/plain; charset=utf-8",
+                    format!("Cannot create folder: {e}").as_bytes(),
+                );
+                return;
+            }
+        };
 
         let dest_path = unique_path_in_dir(&save_dir, &raw_name);
         let saved_name = dest_path
@@ -1051,8 +1071,8 @@ pub async fn drop_server_start(
                 guard.save_dir = Some(PathBuf::from(trimmed));
             }
         }
-        let dir = resolve_save_dir(&app, &mut guard);
-        let _ = fs::create_dir_all(&dir);
+        let configured = guard.save_dir.clone();
+        let _ = ensure_save_dir(&app, configured.as_deref());
 
         guard.running = true;
         guard.port = port;
@@ -1302,15 +1322,35 @@ pub async fn drop_pick_save_dir(
 }
 
 #[tauri::command]
+pub fn drop_set_save_dir(
+    app: AppHandle,
+    state: State<'_, DropServerState>,
+    save_dir: Option<String>,
+) -> Result<DropStatusPayload, String> {
+    let normalized = save_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let payload = {
+        let mut guard = state.inner.lock().map_err(|_| "Drop server lock poisoned")?;
+        guard.save_dir = normalized;
+        build_status(&app, &mut guard)
+    };
+    let _ = app.emit("drop-studio-status", &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
 pub async fn drop_open_save_dir(
     app: AppHandle,
     state: State<'_, DropServerState>,
 ) -> Result<(), String> {
-    let dir = {
-        let mut guard = state.inner.lock().map_err(|_| "Drop server lock poisoned")?;
-        resolve_save_dir(&app, &mut guard)
+    let configured = {
+        let guard = state.inner.lock().map_err(|_| "Drop server lock poisoned")?;
+        guard.save_dir.clone()
     };
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create folder: {e}"))?;
+    let dir = ensure_save_dir(&app, configured.as_deref())?;
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer.exe")

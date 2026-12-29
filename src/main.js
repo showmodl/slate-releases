@@ -30,6 +30,8 @@ const SCHEDULE_STORAGE_KEY = 'slate_schedule_v1';
 const HABITS_STORAGE_KEY = 'slate_habits_v1';
 const LINKS_STORAGE_KEY = 'slate_links_v1';
 import { initStorageSync, flushStorageSync, applyHydratedEntries } from './storage-sync.js';
+import { EXPORT_PATHS_KEY, syncDropStudioSaveDir } from './utils/export-paths.js';
+import { mountExportPathsSettings } from './export-paths-ui.js';
 import { createChromeIconSvg, createWidgetIconSvg } from './ui-icons.js';
 import {
   formatDeadlineCountdown,
@@ -82,6 +84,11 @@ const SPACE_THEMES_KEY = 'slate_space_themes';
 
 document.addEventListener('DOMContentLoaded', async () => {
   initDiagnosticsLogger();
+  const tauriInvoke = (cmd, args = {}) => {
+    const fn = window.__TAURI__?.core?.invoke;
+    return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve(null);
+  };
+  let activeSpaceId = 'games';
   const storageSyncInit = await initStorageSync();
   // Capture before initAllWorkspaces() writes default slate_workspace_* keys on a fresh install.
   const hasExistingUserProfileAtBoot = (() => {
@@ -122,9 +129,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }).catch(() => {});
     }, 1200);
   }
-  initSurface({ windowKind: 'main' }).then(() => {
-    syncSurfaceForSpace(getSpaceTheme(activeSpaceId).surfaceShell);
-  });
+  syncDropStudioSaveDir(tauriInvoke);
   const clockEl = document.getElementById('system-clock');
   const prevBtn = document.getElementById('btn-prev');
   const playBtn = document.getElementById('btn-play');
@@ -185,11 +190,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const dockPillEl = document.getElementById('dock-active-pill');
   const btnAddSpace = document.getElementById('btn-add-space');
   const workspaceArea = document.querySelector('.workspace-area');
-
-  const tauriInvoke = (cmd, args = {}) => {
-    const fn = window.__TAURI__?.core?.invoke;
-    return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve(null);
-  };
 
   let isMainSleeping = false;
   let clockIntervalId = null;
@@ -319,6 +319,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
   }
 
+  initSurface({ windowKind: 'main' }).then(() => {
+    syncSurfaceForSpace(getSpaceTheme(activeSpaceId).surfaceShell);
+  });
+
   function setSpaceTheme(spaceId, nextTheme) {
     const all = loadAllSpaceThemes();
     const existing = all[spaceId] && typeof all[spaceId] === 'object' ? all[spaceId] : {};
@@ -439,7 +443,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     showCrossfade(`url("${cached.dataUrl}")`, `img:${wpId}:${cached.rev}`);
   }
 
-  let activeSpaceId = 'games';
   let wsTransitionTimer = null;
   const WS_TRANSITION_CLASSES = [
     'is-leaving-left',
@@ -3664,6 +3667,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         let dsConfirmBackup = null;
         let dsStatusKey = null;
         let dsStatusIsErr = false;
+        let exportPathsCtrl = null;
 
         const formatStorageBytes = (bytes) => {
           const n = Math.max(0, Number(bytes) || 0);
@@ -3790,6 +3794,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           renderDsConflict();
           renderDsBackups();
           if (dsStatusKey) dsStatusEl.textContent = t(dsStatusKey);
+          exportPathsCtrl?.refreshState();
         };
 
         const applyDataDirSwitch = async (newDir, copyExisting) => {
@@ -3974,10 +3979,15 @@ document.addEventListener('DOMContentLoaded', async () => {
           controlEl: dsResetBtn,
           searchTags: 'reset default folder storage danger',
         });
+        exportPathsCtrl = mountExportPathsSettings({
+          invoke: tauriInvoke,
+          getInternalStorageDir: () => dsState?.data_dir || '',
+        });
         grpDataDanger.cardEl.append(dangerResetRow.rowEl);
         grpDataDanger.groupEl.hidden = dsResetBtn.hidden;
         settingsShell.panes.data.append(
           grpDataStorage.groupEl,
+          exportPathsCtrl.groupEl,
           grpDataBackup.groupEl,
           grpDataDanger.groupEl,
         );
@@ -4623,6 +4633,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           renderHotkeysUI();
           if (hkStatusKey) hkStatusEl.textContent = t(hkStatusKey);
           renderDataSyncUI();
+          exportPathsCtrl?.refreshTexts();
           backupTitle.textContent = t('backup.sectionTitle');
           backupDesc.textContent = t('backup.sectionDesc');
           backupClipSpan.textContent = t('backup.includeClipboard');
@@ -4814,6 +4825,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             unlistenSources = null;
           }
           islandSoundsCtrl.cleanup();
+          exportPathsCtrl?.dispose();
           dsResetObserver.disconnect();
           if (activeSettingsShell === settingsShell) activeSettingsShell = null;
           if (typeof prevOnCloseModal === 'function') prevOnCloseModal();
@@ -4867,6 +4879,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     key === 'slate_space_themes' ||
     key === 'slate_island_sounds' ||
     key === 'slate_custom_games' ||
+    key === EXPORT_PATHS_KEY ||
     key === WINDOW_LAYOUTS_KEY ||
     key === HIDE_AFTER_LAYOUT_KEY ||
     key === DISABLED_MODULES_KEY ||

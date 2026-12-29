@@ -215,8 +215,9 @@ pub fn run() {
 
             // Load persisted custom games filter immediately, then warm Steam & Epic scan in background.
             games::init_custom_games_filter_from_disk(app.handle());
-            tauri::async_runtime::spawn_blocking(|| {
-                let _ = games::scan_games();
+            let warmup_app = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = games::scan_games(warmup_app);
             });
             file_search::warmup_index_async(app.handle().clone());
 
@@ -484,6 +485,7 @@ pub fn run() {
             drop_studio::drop_set_shared_text,
             drop_studio::drop_pick_files,
             drop_studio::drop_pick_save_dir,
+            drop_studio::drop_set_save_dir,
             drop_studio::drop_open_save_dir,
             media_tools::media_default_dirs,
             media_tools::media_pick_images,

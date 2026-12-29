@@ -235,25 +235,14 @@
       </div>
     </div>
 
-    <main class="workspace-area">
-      <section class="workspace-view active" data-space="games">
-        <div class="empty-grid" id="grid-games"><span data-i18n="spaces.emptyGames">Games workspace — your library will appear here</span></div>
-      </section>
-      <section class="workspace-view" data-space="study">
-        <div class="empty-grid" id="grid-study"><span data-i18n="spaces.emptyStudy">Study workspace — modular canvas</span></div>
-      </section>
-      <section class="workspace-view" data-space="work">
-        <div class="empty-grid" id="grid-work"><span data-i18n="spaces.emptyWork">Work workspace — productivity widgets</span></div>
-      </section>
-    </main>
+    <main class="workspace-area"></main>
 
     <footer class="bottom-dock">
       <nav class="dock-nav" id="dock-nav">
-        <span id="dock-active-pill" class="dock-active-pill" aria-hidden="true"></span>
-        <button class="dock-btn active" data-target="games" data-i18n="spaces.games">Games</button>
-        <button class="dock-btn" data-target="study" data-i18n="spaces.study">Study</button>
-        <button class="dock-btn" data-target="work" data-i18n="spaces.work">Work</button>
-        <button class="dock-add" id="btn-add-space" title="Add workspace" data-i18n-title="spaces.addSpaceTitle">+</button>
+        <div class="spaces-track" id="spaces-track">
+          <span id="dock-active-pill" class="dock-active-pill" aria-hidden="true"></span>
+        </div>
+        <button type="button" class="dock-add" id="btn-add-space" title="Add workspace" data-i18n-title="spaces.addSpaceTitle">+</button>
       </nav>
     </footer>
 

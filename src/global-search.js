@@ -2,6 +2,7 @@ export const MIN_SLATE_SEARCH_QUERY = 2;
 export const DEFAULT_SLATE_SEARCH_LIMIT = 7;
 
 const WORKSPACE_PREFIX = 'slate_workspace_';
+const SPACES_V2_KEY = 'slate_spaces_v2';
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const LINKS_STORAGE_KEY = 'slate_links_v1';
 const HABITS_STORAGE_KEY = 'slate_habits_v1';
@@ -165,12 +166,26 @@ export function collectSlateSearchIndex(storage) {
   const entries = readAllStorageEntries(storage);
   const index = [];
 
-  const spaceIds = new Set(DEFAULT_SPACES);
-  const customSpaces = safeParseJson(entries.get(CUSTOM_SPACES_KEY));
-  if (Array.isArray(customSpaces)) {
-    for (const s of customSpaces) {
-      if (s && typeof s.id === 'string' && s.id.trim() && s.id !== 'games') {
-        spaceIds.add(s.id.trim());
+  const spaceIds = new Set();
+  const spacesV2 = safeParseJson(entries.get(SPACES_V2_KEY));
+  const v2List = Array.isArray(spacesV2)
+    ? spacesV2
+    : (spacesV2 && typeof spacesV2 === 'object' && Array.isArray(spacesV2.spaces) ? spacesV2.spaces : null);
+  if (v2List && v2List.length > 0) {
+    for (const s of v2List) {
+      if (s && typeof s.id === 'string' && s.id.trim()) {
+        const isPureGames = Array.isArray(s.widgets) && s.widgets.length === 1 && s.widgets[0] === 'games';
+        if (!isPureGames) spaceIds.add(s.id.trim());
+      }
+    }
+  } else {
+    for (const defId of DEFAULT_SPACES) spaceIds.add(defId);
+    const customSpaces = safeParseJson(entries.get(CUSTOM_SPACES_KEY));
+    if (Array.isArray(customSpaces)) {
+      for (const s of customSpaces) {
+        if (s && typeof s.id === 'string' && s.id.trim() && s.id !== 'games') {
+          spaceIds.add(s.id.trim());
+        }
       }
     }
   }

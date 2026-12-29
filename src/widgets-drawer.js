@@ -1,5 +1,6 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
+import { isPureGamesSpaceById } from './spaces.js';
 import {
   addWidgetToSpace,
   getSpaceWindowsSnapshot,
@@ -33,6 +34,7 @@ export const WIDGET_MODULE_GROUPS = [
     id: 'workspace',
     labelKey: 'drawer.groupWorkspace',
     items: [
+      { type: 'apps', labelKey: 'drawer.widgetApps' },
       { type: 'note', labelKey: 'drawer.widgetNote' },
       { type: 'links', labelKey: 'drawer.widgetLinks' },
       { type: 'webclip', labelKey: 'drawer.widgetWebclip' },
@@ -126,6 +128,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   const state = loadState();
   let isOpen = false;
+  let sidebarAwaitingHover = false;
   let isModalOpen = false;
   let isLayoutDragging = false;
   let edgeTimer = null;
@@ -133,7 +136,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   const isWorkTab = () => {
     const id = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : 'games';
-    return Boolean(id && id !== 'games');
+    return Boolean(id && !isPureGamesSpaceById(id));
   };
 
   const clearTimers = () => {
@@ -169,7 +172,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
     const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : 'games';
     const disabled = getDisabledModules();
     const openCounts = new Map();
-    if (spaceId && spaceId !== 'games') {
+    if (spaceId && !isPureGamesSpaceById(spaceId)) {
       for (const win of getSpaceWindowsSnapshot(spaceId)) {
         openCounts.set(win.type, (openCounts.get(win.type) || 0) + 1);
       }
@@ -379,6 +382,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   const closeDrawer = () => {
     clearTimers();
+    sidebarAwaitingHover = false;
     if (!isOpen) return;
 
     isOpen = false;
@@ -425,6 +429,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   pinBtn?.addEventListener('click', () => {
     state.pinned = !state.pinned;
+    sidebarAwaitingHover = false;
     saveState(state);
     syncUiFlags();
     emitDrawerState();
@@ -433,20 +438,27 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   cascadeBtn?.addEventListener('click', () => {
     const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null;
-    if (!spaceId || spaceId === 'games') return;
+    if (!spaceId || isPureGamesSpaceById(spaceId)) return;
     cascadeSpaceWindows(spaceId);
     if (!state.pinned) closeDrawer();
   });
 
   minAllBtn?.addEventListener('click', () => {
     const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null;
-    if (!spaceId || spaceId === 'games') return;
+    if (!spaceId || isPureGamesSpaceById(spaceId)) return;
     minimizeAllSpaceWindows(spaceId);
     renderOpenWindows();
   });
 
+  drawerEl.addEventListener('pointerenter', () => {
+    if (sidebarAwaitingHover) {
+      sidebarAwaitingHover = false;
+      clearTimers();
+    }
+  });
+
   window.addEventListener('mousemove', (e) => {
-    if (!isOpen || state.pinned || isModalOpen || isLayoutDragging) {
+    if (!isOpen || state.pinned || isModalOpen || isLayoutDragging || sidebarAwaitingHover) {
       if (autoCloseTimer !== null) {
         clearTimeout(autoCloseTimer);
         autoCloseTimer = null;
@@ -458,7 +470,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       if (autoCloseTimer === null) {
         autoCloseTimer = setTimeout(() => {
           autoCloseTimer = null;
-          if (isOpen && !state.pinned && !isModalOpen && !isLayoutDragging) {
+          if (isOpen && !state.pinned && !isModalOpen && !isLayoutDragging && !sidebarAwaitingHover) {
             closeDrawer();
           }
         }, 280);
@@ -474,7 +486,8 @@ export function initWidgetsDrawer(getActiveSpaceId) {
     if (
       drawerEl.contains(e.target) ||
       edgeTriggerEl.contains(e.target) ||
-      toggleBtn?.contains(e.target)
+      toggleBtn?.contains(e.target) ||
+      e.target?.closest?.('.workspace-empty-btn')
     ) {
       return;
     }
@@ -517,6 +530,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   window.addEventListener('slate:workspace-changed', () => {
     clearTimers();
+    sidebarAwaitingHover = false;
     if (!isWorkTab()) {
       isOpen = false;
       drawerEl.classList.remove('is-open');
@@ -544,6 +558,14 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   window.addEventListener('slate:layout-drag', (e) => {
     isLayoutDragging = Boolean(e.detail?.dragging);
+  });
+
+  window.addEventListener('slate:open-widgets-drawer', () => {
+    clearTimers();
+    openDrawer();
+    if (isOpen && !state.pinned) {
+      sidebarAwaitingHover = true;
+    }
   });
 
   syncUiFlags();

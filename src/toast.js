@@ -5,6 +5,7 @@ import {
   onLanguageChange,
   getBaseSpaceName,
 } from './i18n.js';
+import { loadSpaces, getSpaceDisplayName } from './spaces.js';
 
 const GREETING_DURATION_MS = 10000;
 const DEADLINE_DURATION_MS = 12000;
@@ -15,25 +16,11 @@ const invoke = (cmd, args = {}) => {
 };
 
 function resolveLastSpaceName() {
-  const lastId = localStorage.getItem('slate_last_workspace') || 'games';
-  if (lastId === 'games' || lastId === 'study' || lastId === 'work') {
-    return getBaseSpaceName(lastId);
-  }
-
-  try {
-    const raw = localStorage.getItem('slate_custom_spaces');
-    if (raw) {
-      const list = JSON.parse(raw);
-      if (Array.isArray(list)) {
-        const match = list.find((item) => item && item.id === lastId && item.name);
-        if (match) return match.name;
-      }
-    }
-  } catch {
-    // ignore malformed custom spaces
-  }
-
-  return getBaseSpaceName('games');
+  const list = loadSpaces();
+  const lastId = localStorage.getItem('slate_last_workspace') || list[0]?.id || 'games';
+  const match = list.find((item) => item && item.id === lastId);
+  if (match) return getSpaceDisplayName(match);
+  return list[0] ? getSpaceDisplayName(list[0]) : getBaseSpaceName('games');
 }
 
 document.addEventListener('DOMContentLoaded', () => {

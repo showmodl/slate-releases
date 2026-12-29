@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { loadSpaces, isPureGamesSpace, isPureGamesSpaceById } from './spaces.js';
 import {
   focusOrOpenSpaceWidget,
   activateSpaceWindow,
@@ -77,17 +78,19 @@ export function unregisterModuleHandler(widgetId) {
 
 function resolveTargetSpaceId(fallbackSpaceId, targetType) {
   const activeSpace = bridgeDeps?.getActiveSpaceId?.();
-  if (activeSpace && activeSpace !== 'games') {
+  if (activeSpace && !isPureGamesSpaceById(activeSpace)) {
     return { spaceId: activeSpace, shouldSwitch: false };
   }
-  if (fallbackSpaceId && fallbackSpaceId !== 'games') {
+  if (fallbackSpaceId && !isPureGamesSpaceById(fallbackSpaceId)) {
     return { spaceId: fallbackSpaceId, shouldSwitch: true };
   }
   const existingSpace = findSpaceWithWidget(targetType);
-  if (existingSpace && existingSpace !== 'games') {
+  if (existingSpace && !isPureGamesSpaceById(existingSpace)) {
     return { spaceId: existingSpace, shouldSwitch: true };
   }
-  return { spaceId: 'study', shouldSwitch: true };
+  const allSpaces = loadSpaces();
+  const firstModular = allSpaces.find((s) => !isPureGamesSpace(s));
+  return { spaceId: firstModular?.id || allSpaces[0]?.id || 'study', shouldSwitch: true };
 }
 
 function notifyIfModuleDisabled(targetType) {

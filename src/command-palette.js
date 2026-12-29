@@ -1,4 +1,9 @@
-import { getLang, t, getBaseSpaceName } from './i18n.js';
+import { getLang, t } from './i18n.js';
+import {
+  loadSpaces,
+  getSpaceDisplayName,
+  getSpaceIconSvgMarkup,
+} from './spaces.js';
 import { loadWindowLayouts, applyWindowLayoutById } from './window-layouts.js';
 import { evaluatePaletteQuery, refreshCurrencyRatesIfNeeded } from './palette-calc.js';
 import {
@@ -15,7 +20,6 @@ import {
 export const PALETTE_USAGE_KEY = 'slate_palette_usage';
 export const PALETTE_PINNED_KEY = 'slate_palette_pinned';
 export const PALETTE_PINNED_FILES_KEY = 'slate_palette_pinned_files';
-const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const ROUTINE_PREFIX = 'slate_routine_';
 const MAX_USAGE_ENTRIES = 100;
 const MAX_PINNED_COMMANDS = 24;
@@ -576,7 +580,11 @@ function makeIcon(name, size = 15) {
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML = (ICON_PATHS[name] || ICON_PATHS.app).join('');
+  if (typeof name === 'string' && name.startsWith('space:')) {
+    svg.innerHTML = getSpaceIconSvgMarkup(name.slice(6));
+  } else {
+    svg.innerHTML = (ICON_PATHS[name] || ICON_PATHS.app).join('');
+  }
   return svg;
 }
 
@@ -589,27 +597,12 @@ function formatRemaining(secs) {
 }
 
 function loadAvailableSpaces() {
-  const custom = [];
-  try {
-    const raw = localStorage.getItem(CUSTOM_SPACES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (const s of parsed) {
-          if (s && typeof s.id === 'string' && typeof s.name === 'string' && s.id && s.name) {
-            custom.push({ id: s.id, name: s.name });
-          }
-        }
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return [
-    { id: 'study', name: getBaseSpaceName('study') },
-    { id: 'work', name: getBaseSpaceName('work') },
-    ...custom,
-  ];
+  return loadSpaces().map((s) => ({
+    id: s.id,
+    name: getSpaceDisplayName(s),
+    icon: s.icon || 'grid',
+    widgets: s.widgets || [],
+  }));
 }
 
 function countRoutineActions(cfg, layoutIds) {
@@ -630,6 +623,7 @@ function categoryLabel(cat) {
     case 'folder': return t('palette.catFolder');
     case 'snippet': return t('palette.catSnippet');
     case 'routine': return t('palette.catRoutine');
+    case 'space': return t('palette.catSpace');
     case 'layout': return t('palette.catLayout');
     case 'power': return t('palette.catPower');
     case 'slate': return t('palette.catSlate');
@@ -961,8 +955,23 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       });
     }
 
-    // 2) Context Routines
-    for (const space of loadAvailableSpaces()) {
+    // 2) Dynamic Spaces switching (in current dock tab order)
+    const availableSpaces = loadAvailableSpaces();
+    availableSpaces.forEach((space, idx) => {
+      items.push({
+        id: `space:${space.id}`,
+        category: 'space',
+        icon: `space:${space.icon}`,
+        title: t('palette.switchSpaceTitle', { name: space.name }),
+        subtitle: idx < 9 ? `Ctrl+${idx + 1}` : '',
+        keywords: `${space.name} space workspace tab switch \u043f\u0440\u043e\u0441\u0442\u0440\u0430\u043d\u0441\u0442\u0432\u043e \u043f\u0440\u043e\u0441\u0442\u0456\u0440 \u0432\u043a\u043b\u0430\u0434\u043a\u0430`,
+        kind: 'switch-space',
+        spaceId: space.id,
+      });
+    });
+
+    // 2b) Context Routines
+    for (const space of availableSpaces) {
       try {
         const raw = localStorage.getItem(ROUTINE_PREFIX + space.id);
         if (!raw) continue;
@@ -1090,6 +1099,26 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         keywords: 'settings preferences hotkeys backup language',
         kind: 'main-action',
         actionType: 'open-settings',
+      },
+      {
+        id: 'slate:create-space',
+        category: 'space',
+        icon: 'space:grid',
+        title: t('palette.actionCreateSpace'),
+        subtitle: '',
+        keywords: 'new create add space workspace tab \u0441\u043e\u0437\u0434\u0430\u0442\u044c \u043d\u043e\u0432\u043e\u0435 \u043f\u0440\u043e\u0441\u0442\u0440\u0430\u043d\u0441\u0442\u0432\u043e \u0441\u0442\u0432\u043e\u0440\u0438\u0442\u0438 \u043f\u0440\u043e\u0441\u0442\u0456\u0440',
+        kind: 'main-action',
+        actionType: 'create-space',
+      },
+      {
+        id: 'slate:configure-space-widgets',
+        category: 'space',
+        icon: 'settings',
+        title: t('palette.actionConfigureSpaceWidgets'),
+        subtitle: '',
+        keywords: 'configure widgets space modules layout edit \u043d\u0430\u0441\u0442\u0440\u043e\u0438\u0442\u044c \u0432\u0438\u0434\u0436\u0435\u0442\u044b \u043f\u0440\u043e\u0441\u0442\u0440\u0430\u043d\u0441\u0442\u0432\u0430 \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u0442\u0438 \u0432\u0456\u0434\u0436\u0435\u0442\u0438',
+        kind: 'main-action',
+        actionType: 'configure-space-widgets',
       },
       {
         id: 'slate:screen-ocr',
@@ -2022,6 +2051,10 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       } else if (item.kind === 'layout') {
         await onClose(false);
         await applyWindowLayoutById(item.layoutId, { invoke });
+      } else if (item.kind === 'switch-space') {
+        await onClose(false);
+        await invoke('focus_main_from_toast');
+        await emit('slate://palette-action', { type: 'switch-space', id: item.spaceId });
       } else if (item.kind === 'routine') {
         await onClose(false);
         await emit('slate://palette-action', { type: 'run-routine', id: item.spaceId });

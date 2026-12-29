@@ -1,4 +1,4 @@
-import { ensureGamesInitialized } from './games.js';
+import { ensureGamesInitialized, mountGamesModule, detachGamesModuleFrom } from './games.js';
 import { initAiDrawer } from './ai-drawer.js';
 import {
   initWidgetsDrawer,
@@ -70,12 +70,40 @@ import {
   localizeAudioDeviceName,
 } from './i18n.js';
 import {
-  initAllWorkspaces,
   initWorkspaceGrid,
+  syncSpaceWidgets,
+  disposeSpaceGrid,
+  getSpaceWidgetTypes,
   triggerSpaceRoutine,
   openSpaceRoutineSettings,
   getSpaceRoutineSummary,
 } from './workspace-grid.js';
+import {
+  SPACES_STORAGE_KEY,
+  ensureSpacesMigrated,
+  saveSpaces,
+  getSpaceDisplayName,
+  isPureGamesSpace,
+  createSpaceIconSvg,
+  resolveValidActiveSpaceId,
+  createSpaceRecord,
+  renameSpace,
+  updateSpaceIcon,
+  updateSpaceWidgets,
+  moveSpaceByDelta,
+  moveSpaceToIndex,
+  deleteSpaceRecord,
+  removeSpaceAppsData,
+} from './spaces.js';
+import {
+  openCreateSpaceModal,
+  openSpaceIconModal,
+  openSpaceWidgetsModal,
+  openDeleteSpaceModal,
+  showSpaceContextMenu,
+  closeSpaceContextMenu,
+  attachDockTabDragController,
+} from './spaces-ui.js';
 
 const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const LAST_WORKSPACE_KEY = 'slate_last_workspace';
@@ -89,12 +117,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     return typeof fn === 'function' ? fn(cmd, args) : Promise.resolve(null);
   };
   let activeSpaceId = 'games';
+  let currentSpaces = [];
+  let suppressWidgetsSync = false;
   const storageSyncInit = await initStorageSync();
-  // Capture before initAllWorkspaces() writes default slate_workspace_* keys on a fresh install.
+  // Capture before space migration writes default slate_spaces_v2 / slate_workspace_* keys on a fresh install.
   const hasExistingUserProfileAtBoot = (() => {
     try {
       const staticKeys = [
         LAST_WORKSPACE_KEY,
+        SPACES_STORAGE_KEY,
         CUSTOM_SPACES_KEY,
         SPACE_THEMES_KEY,
         'slate_custom_games',
@@ -109,6 +140,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     return false;
   })();
+
+  currentSpaces = await ensureSpacesMigrated(tauriInvoke);
+  activeSpaceId = resolveValidActiveSpaceId(localStorage.getItem(LAST_WORKSPACE_KEY), currentSpaces);
 
   applyTranslations(document);
   initI18n();
@@ -184,7 +218,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const windowLayoutsBtn = document.getElementById('btn-window-layouts');
   const appShell = document.querySelector('.app-shell');
   const dockNav = document.getElementById('dock-nav');
-  if (dockNav) attachHorizontalScroll(dockNav);
+  const spacesTrack = document.getElementById('spaces-track') || dockNav;
+  if (spacesTrack) {
+    attachHorizontalScroll(spacesTrack, {
+      skipSelector:
+        'input, textarea, select, [contenteditable], [draggable="true"], [data-tauri-drag-region], .dock-btn',
+    });
+  }
   const aiProviderTabsEl = document.querySelector('.ai-provider-tabs');
   if (aiProviderTabsEl) attachHorizontalScroll(aiProviderTabsEl);
   const dockPillEl = document.getElementById('dock-active-pill');
@@ -362,6 +402,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     return `${r}, ${g}, ${b}`;
   }
 
+  let lastEmittedIslandAccent = '';
+
   async function applySpaceTheme(spaceId) {
     const theme = getSpaceTheme(spaceId);
     const rgb = hexToRgbTuple(theme.accent);
@@ -371,6 +413,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     rootStyle.setProperty('--accent-soft', `rgba(${rgb}, 0.22)`);
     rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
     syncSurfaceForSpace(theme.surfaceShell);
+    if (theme.accent && theme.accent.toLowerCase() !== lastEmittedIslandAccent) {
+      lastEmittedIslandAccent = theme.accent.toLowerCase();
+      window.__TAURI__?.event
+        ?.emit?.('slate://theme-accent-changed', { spaceId, accent: theme.accent })
+        ?.catch?.(() => {});
+    }
 
     if (wpLayers.length === 0 || !wallpaperDimEl) return;
 
@@ -451,10 +499,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     'is-entering-from-left',
   ];
 
+  const getSpaceById = (spaceId) => currentSpaces.find((s) => s.id === spaceId) || null;
+
   const syncTopRoutineTooltip = (spaceId = activeSpaceId) => {
     if (!topRoutineRunBtn) return;
-    const isGames = !spaceId || spaceId === 'games';
-    if (isGames) return;
+    const sp = getSpaceById(spaceId);
+    if (!sp || isPureGamesSpace(sp)) return;
     const { actionCount } = getSpaceRoutineSummary(spaceId);
     topRoutineRunBtn.title =
       actionCount > 0
@@ -463,16 +513,35 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const syncTopbarForSpace = (spaceId) => {
-    const isGames = !spaceId || spaceId === 'games';
-    if (routineGroupEl) routineGroupEl.hidden = isGames;
-    if (widgetsDrawerBtn) widgetsDrawerBtn.hidden = isGames;
-    if (windowLayoutsBtn) windowLayoutsBtn.hidden = isGames;
+    const sp = getSpaceById(spaceId);
+    const isPureGames = !sp || isPureGamesSpace(sp);
+    if (routineGroupEl) routineGroupEl.hidden = isPureGames;
+    if (widgetsDrawerBtn) widgetsDrawerBtn.hidden = isPureGames;
+    if (windowLayoutsBtn) windowLayoutsBtn.hidden = isPureGames;
     syncTopRoutineTooltip(spaceId);
   };
 
+  const syncDockOverflowState = () => {
+    if (!dockNav || !spacesTrack) return;
+    if (
+      dockNav.classList.contains('is-tab-dragging') ||
+      spacesTrack.classList.contains('is-tab-dragging')
+    ) {
+      return;
+    }
+    const maxScroll = Math.max(0, spacesTrack.scrollWidth - spacesTrack.clientWidth);
+    const overflowing = maxScroll > 2;
+    dockNav.classList.toggle('is-overflowing', overflowing);
+    spacesTrack.classList.toggle('is-scrolled-left', overflowing && spacesTrack.scrollLeft > 2);
+    spacesTrack.classList.toggle(
+      'is-scrolled-right',
+      overflowing && spacesTrack.scrollLeft < maxScroll - 2,
+    );
+  };
+
   const syncDockPill = (immediate = false) => {
-    if (!dockPillEl || !dockNav) return;
-    const activeBtn = dockNav.querySelector('.dock-btn.active');
+    if (!dockPillEl || !spacesTrack) return;
+    const activeBtn = spacesTrack.querySelector('.dock-btn.active');
     if (!activeBtn || activeBtn.offsetWidth <= 0) {
       dockPillEl.style.opacity = '0';
       return;
@@ -490,50 +559,67 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
-  // --- Хранение пользовательских вкладок (localStorage) -------------------
-  const loadCustomSpaces = () => {
-    try {
-      const raw = localStorage.getItem(CUSTOM_SPACES_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
-      return parsed.filter((space) => space && typeof space === 'object' && space.id && space.name);
-    } catch (error) {
-      console.warn('Slate: не удалось прочитать пользовательские вкладки из localStorage', error);
-      return [];
+  const ensureSpaceSection = (space) => {
+    let section = Array.from(workspaceArea.querySelectorAll('.workspace-view')).find(
+      (v) => v.dataset.space === space.id,
+    );
+    if (!section) {
+      section = document.createElement('section');
+      section.className = 'workspace-view';
+      section.dataset.space = space.id;
+      const gridDiv = document.createElement('div');
+      gridDiv.className = 'empty-grid';
+      gridDiv.id = `grid-${space.id}`;
+      section.appendChild(gridDiv);
+      workspaceArea.appendChild(section);
     }
+    return section;
   };
 
-  const saveCustomSpaces = (spaces) => {
-    try {
-      localStorage.setItem(CUSTOM_SPACES_KEY, JSON.stringify(spaces));
-    } catch (error) {
-      console.warn('Slate: не удалось сохранить пользовательские вкладки в localStorage', error);
-    }
-  };
+  const syncSpaceViewMode = (space, { mountActiveGames = false } = {}) => {
+    if (!space) return;
+    ensureSpaceSection(space);
+    const gridEl = document.getElementById(`grid-${space.id}`);
+    if (!gridEl) return;
 
-  const removeSpaceInput = () => {
-    const input = document.getElementById('new-space-input');
-    if (input) input.remove();
-  };
-
-  const switchWorkspace = (spaceId, options = { animate: true }) => {
-    const targetBtn = dockNav.querySelector(`.dock-btn[data-target="${spaceId}"]`);
-    const targetView = workspaceArea.querySelector(`.workspace-view[data-space="${spaceId}"]`);
-    if (!targetBtn || !targetView) return;
-
-    const prevSpaceId = activeSpaceId;
-    const prevView = workspaceArea.querySelector(`.workspace-view[data-space="${prevSpaceId}"]`);
-
-    if (prevSpaceId === spaceId && targetView.classList.contains('active')) {
-      document.querySelectorAll('.dock-btn').forEach((btn) => btn.classList.toggle('active', btn === targetBtn));
-      syncDockPill(true);
-      syncTopbarForSpace(spaceId);
-      applySpaceTheme(spaceId);
+    if (isPureGamesSpace(space)) {
+      disposeSpaceGrid(space.id);
+      gridEl.className = 'empty-grid games-pure-host';
+      if (mountActiveGames && !isMainSleeping) {
+        mountGamesModule(gridEl);
+      }
       return;
     }
 
+    detachGamesModuleFrom(gridEl);
+    initWorkspaceGrid(space.id, { initialWidgets: space.widgets });
+  };
+
+  const switchWorkspace = (spaceId, options = { animate: true }) => {
+    const targetSpace = getSpaceById(spaceId);
+    if (!targetSpace) return;
     const dockButtons = Array.from(dockNav.querySelectorAll('.dock-btn'));
+    const targetBtn = dockButtons.find((b) => b.dataset.target === spaceId);
+    const allViews = Array.from(workspaceArea.querySelectorAll('.workspace-view'));
+    const targetView = allViews.find((v) => v.dataset.space === spaceId);
+    if (!targetBtn || !targetView) return;
+
+    const prevSpaceId = activeSpaceId;
+    const prevView = allViews.find((v) => v.dataset.space === prevSpaceId);
+
+    if (prevSpaceId === spaceId && targetView.classList.contains('active')) {
+      dockButtons.forEach((btn) => btn.classList.toggle('active', btn === targetBtn));
+      syncDockPill(true);
+      targetBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+      syncDockOverflowState();
+      syncTopbarForSpace(spaceId);
+      applySpaceTheme(spaceId);
+      if (isPureGamesSpace(targetSpace) && !isMainSleeping) {
+        mountGamesModule(document.getElementById(`grid-${spaceId}`));
+      }
+      return;
+    }
+
     const prevIndex = dockButtons.findIndex((b) => b.dataset.target === prevSpaceId);
     const nextIndex = dockButtons.findIndex((b) => b.dataset.target === spaceId);
 
@@ -542,7 +628,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       wsTransitionTimer = null;
     }
 
-    document.querySelectorAll('.workspace-view').forEach((view) => {
+    allViews.forEach((view) => {
       view.classList.remove(...WS_TRANSITION_CLASSES);
       if (view !== prevView && view !== targetView) {
         view.classList.remove('active');
@@ -558,13 +644,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
 
     syncDockPill(!shouldAnimate);
+    targetBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: shouldAnimate ? 'smooth' : 'auto' });
+    syncDockOverflowState();
+    requestAnimationFrame(() => {
+      targetBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: shouldAnimate ? 'smooth' : 'auto' });
+      syncDockOverflowState();
+    });
 
     activeSpaceId = spaceId;
     localStorage.setItem(LAST_WORKSPACE_KEY, spaceId);
     syncTopbarForSpace(spaceId);
     applySpaceTheme(spaceId);
-    if (spaceId === 'games' && !isMainSleeping) {
-      ensureGamesInitialized();
+    if (isPureGamesSpace(targetSpace) && !isMainSleeping) {
+      mountGamesModule(document.getElementById(`grid-${spaceId}`));
     }
 
     window.dispatchEvent(
@@ -574,7 +666,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
 
     if (!shouldAnimate) {
-      document.querySelectorAll('.workspace-view').forEach((view) => {
+      allViews.forEach((view) => {
         view.classList.toggle('active', view === targetView);
       });
       window.dispatchEvent(new CustomEvent('slate:layout-changed'));
@@ -589,7 +681,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     wsTransitionTimer = setTimeout(() => {
       wsTransitionTimer = null;
-      document.querySelectorAll('.workspace-view').forEach((view) => {
+      Array.from(workspaceArea.querySelectorAll('.workspace-view')).forEach((view) => {
         view.classList.remove(...WS_TRANSITION_CLASSES);
         if (view !== targetView) view.classList.remove('active');
       });
@@ -600,130 +692,253 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 270);
   };
 
-  // Создаёт DOM вкладки (кнопка в доке + секция пространства) и активирует сетку
-  const mountCustomSpace = (space) => {
-    const newBtn = document.createElement('button');
-    newBtn.className = 'dock-btn';
-    newBtn.dataset.target = space.id;
+  const startInlineRename = (spaceId) => {
+    const space = getSpaceById(spaceId);
+    if (!space || !dockNav) return;
+    const btn = Array.from(dockNav.querySelectorAll('.dock-btn')).find(
+      (b) => b.dataset.target === spaceId,
+    );
+    if (!btn || btn.querySelector('.dock-space-input')) return;
+    const labelSpan = btn.querySelector('.dock-space-name');
+    if (!labelSpan) return;
 
-    const labelSpan = document.createElement('span');
-    labelSpan.className = 'dock-space-name';
-    labelSpan.textContent = space.name;
-    labelSpan.title = t('spaces.renameSpaceHint');
-    labelSpan.dataset.i18nTitle = 'spaces.renameSpaceHint';
-    newBtn.appendChild(labelSpan);
+    const currentName = getSpaceDisplayName(space);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'dock-space-input';
+    input.maxLength = 24;
+    input.value = currentName;
 
-    labelSpan.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (newBtn.querySelector('.dock-space-input')) return;
+    labelSpan.style.display = 'none';
+    btn.insertBefore(input, labelSpan);
+    input.focus();
+    input.select();
 
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'dock-space-input';
-      input.maxLength = 16;
-      input.value = space.name;
-
-      labelSpan.style.display = 'none';
-      newBtn.insertBefore(input, labelSpan);
-      input.focus();
-      input.select();
-
-      let finished = false;
-      const finish = (save) => {
-        if (finished) return;
-        finished = true;
-        const nextName = input.value.trim().slice(0, 16);
-        if (save && nextName && nextName !== space.name) {
-          space.name = nextName;
-          labelSpan.textContent = nextName;
-          const spaces = loadCustomSpaces().map((s) =>
-            s.id === space.id ? { ...s, name: nextName } : s
-          );
-          saveCustomSpaces(spaces);
-        }
-        input.remove();
-        labelSpan.style.display = '';
-        syncDockPill(false);
-      };
-
-      ['click', 'dblclick', 'mousedown', 'pointerdown'].forEach((evtName) => {
-        input.addEventListener(evtName, (ev) => ev.stopPropagation());
-      });
-
-      input.addEventListener('keydown', (ev) => {
-        ev.stopPropagation();
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          finish(true);
-        } else if (ev.key === 'Escape') {
-          ev.preventDefault();
-          finish(false);
-        }
-      });
-
-      input.addEventListener('keyup', (ev) => {
-        if (ev.key === ' ') {
-          ev.preventDefault();
-          ev.stopPropagation();
-        }
-      });
-
-      input.addEventListener('blur', () => finish(true));
-    });
-
-    const closeSpan = document.createElement('span');
-    closeSpan.className = 'dock-space-close';
-    closeSpan.title = t('spaces.deleteSpaceTitle');
-    closeSpan.dataset.i18nTitle = 'spaces.deleteSpaceTitle';
-    closeSpan.textContent = '×';
-    newBtn.appendChild(closeSpan);
-
-    dockNav.insertBefore(newBtn, btnAddSpace);
-
-    const newSection = document.createElement('section');
-    newSection.className = 'workspace-view';
-    newSection.dataset.space = space.id;
-
-    const gridDiv = document.createElement('div');
-    gridDiv.className = 'empty-grid';
-    gridDiv.id = 'grid-' + space.id;
-    gridDiv.textContent = t('spaces.emptyCustom', { name: space.name });
-
-    newSection.appendChild(gridDiv);
-    workspaceArea.appendChild(newSection);
-
-    closeSpan.addEventListener('click', (e) => {
-      e.stopPropagation();
-
-      const wasActive = newBtn.classList.contains('active');
-
-      const spaces = loadCustomSpaces().filter((s) => s.id !== space.id);
-      saveCustomSpaces(spaces);
-
-      try {
-        localStorage.removeItem('slate_workspace_' + space.id);
-        const allThemes = loadAllSpaceThemes();
-        if (allThemes[space.id]) {
-          delete allThemes[space.id];
-          saveAllSpaceThemes(allThemes);
-        }
-        wallpaperCache.delete(space.id);
-        tauriInvoke('clear_space_wallpaper', { spaceId: space.id }).catch(() => {});
-      } catch (error) {
-        console.warn('Slate: не удалось удалить сохранённые виджеты вкладки', error);
+    let finished = false;
+    const finish = (commit) => {
+      if (finished) return;
+      finished = true;
+      const nextName = input.value.trim().slice(0, 24);
+      if (commit && nextName && nextName !== currentName) {
+        currentSpaces = saveSpaces(renameSpace(currentSpaces, spaceId, nextName));
+        labelSpan.textContent = nextName;
       }
+      input.remove();
+      labelSpan.style.display = '';
+      syncDockPill(false);
+      syncDockOverflowState();
+    };
 
-      newBtn.remove();
-      newSection.remove();
+    ['click', 'dblclick', 'mousedown', 'pointerdown'].forEach((evtName) => {
+      input.addEventListener(evtName, (ev) => ev.stopPropagation());
+    });
+    input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        finish(true);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('keyup', (ev) => {
+      if (ev.key === ' ') {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+  };
 
-      window.dispatchEvent(new CustomEvent('slate:workspace-removed', { detail: { spaceId: space.id } }));
+  const applySpaceWidgetsChange = (spaceId, nextWidgets) => {
+    const prev = getSpaceById(spaceId);
+    if (!prev) return;
+    const wasPureGames = isPureGamesSpace(prev);
+    currentSpaces = saveSpaces(updateSpaceWidgets(currentSpaces, spaceId, nextWidgets));
+    const updated = getSpaceById(spaceId);
+    if (!updated) return;
+    const nowPureGames = isPureGamesSpace(updated);
 
-      if (wasActive) switchWorkspace('games');
-      else syncDockPill(false);
+    if (wasPureGames !== nowPureGames) {
+      if (!nowPureGames) {
+        try {
+          localStorage.removeItem('slate_workspace_' + spaceId);
+        } catch {
+          // ignore
+        }
+      }
+      syncSpaceViewMode(updated, { mountActiveGames: activeSpaceId === spaceId });
+      if (activeSpaceId === spaceId) {
+        syncTopbarForSpace(spaceId);
+        window.dispatchEvent(
+          new CustomEvent('slate:workspace-changed', {
+            detail: { spaceId, animated: false },
+          }),
+        );
+      }
+      return;
+    }
+
+    if (!nowPureGames) {
+      suppressWidgetsSync = true;
+      try {
+        syncSpaceWidgets(spaceId, updated.widgets);
+      } finally {
+        suppressWidgetsSync = false;
+      }
+    }
+  };
+
+  const deleteSpaceById = (spaceId) => {
+    if (currentSpaces.length <= 1) return;
+    const idx = currentSpaces.findIndex((s) => s.id === spaceId);
+    if (idx < 0) return;
+    const wasActive = activeSpaceId === spaceId;
+
+    const gridEl = document.getElementById(`grid-${spaceId}`);
+    if (gridEl) detachGamesModuleFrom(gridEl);
+
+    currentSpaces = saveSpaces(deleteSpaceRecord(currentSpaces, spaceId));
+    try {
+      localStorage.removeItem('slate_workspace_' + spaceId);
+      removeSpaceAppsData(spaceId);
+      const allThemes = loadAllSpaceThemes();
+      if (allThemes[spaceId]) {
+        delete allThemes[spaceId];
+        saveAllSpaceThemes(allThemes);
+      }
+      wallpaperCache.delete(spaceId);
+      tauriInvoke('clear_space_wallpaper', { spaceId }).catch(() => {});
+    } catch (error) {
+      console.warn('Slate: failed to clean up deleted space data', error);
+    }
+
+    const viewEl = Array.from(workspaceArea.querySelectorAll('.workspace-view')).find(
+      (v) => v.dataset.space === spaceId,
+    );
+    viewEl?.remove();
+    window.dispatchEvent(new CustomEvent('slate:workspace-removed', { detail: { spaceId } }));
+
+    renderDockTabs();
+    if (wasActive) {
+      const nextTarget = currentSpaces[Math.min(idx, currentSpaces.length - 1)] || currentSpaces[0];
+      if (nextTarget) switchWorkspace(nextTarget.id, { animate: false });
+    } else {
+      syncDockPill(false);
+    }
+  };
+
+  const openCreateSpaceFlow = () => {
+    closeSpaceContextMenu();
+    openCreateSpaceModal({
+      openSlateModal,
+      getDisabledModules,
+      onCreate: ({ name, icon, widgets }) => {
+        const record = createSpaceRecord({ name, icon, widgets });
+        currentSpaces = saveSpaces([...currentSpaces, record]);
+        syncSpaceViewMode(record, { mountActiveGames: false });
+        renderDockTabs();
+        switchWorkspace(record.id);
+      },
+    });
+  };
+
+  const openIconModalForSpace = (spaceId) => {
+    const space = getSpaceById(spaceId);
+    if (!space) return;
+    openSpaceIconModal({
+      space,
+      openSlateModal,
+      onPick: (iconId) => {
+        currentSpaces = saveSpaces(updateSpaceIcon(currentSpaces, spaceId, iconId));
+        renderDockTabs();
+      },
+    });
+  };
+
+  const openConfigureWidgetsFlow = (spaceId) => {
+    const space = getSpaceById(spaceId);
+    if (!space || isPureGamesSpace(space)) return;
+    openSpaceWidgetsModal({
+      space,
+      openSlateModal,
+      getDisabledModules,
+      onChange: (nextWidgets) => {
+        applySpaceWidgetsChange(spaceId, nextWidgets);
+      },
+    });
+  };
+
+  const openDeleteSpaceFlow = (spaceId) => {
+    const space = getSpaceById(spaceId);
+    if (!space || currentSpaces.length <= 1) return;
+    openDeleteSpaceModal({
+      space,
+      openSlateModal,
+      onConfirm: () => deleteSpaceById(spaceId),
+    });
+  };
+
+  const renderDockTabs = () => {
+    if (!spacesTrack) return;
+    Array.from(spacesTrack.querySelectorAll('.dock-btn')).forEach((b) => b.remove());
+
+    currentSpaces.forEach((space, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `dock-btn${space.id === activeSpaceId ? ' active' : ''}`;
+      btn.dataset.target = space.id;
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'dock-space-icon';
+      iconWrap.appendChild(createSpaceIconSvg(space.icon, 14));
+
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'dock-space-name';
+      labelSpan.textContent = getSpaceDisplayName(space);
+      labelSpan.title = t('spaces.renameSpaceHint');
+
+      btn.append(iconWrap, labelSpan);
+
+      btn.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        startInlineRename(space.id);
+      });
+
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const freshIndex = currentSpaces.findIndex((s) => s.id === space.id);
+        const liveSpace = getSpaceById(space.id) || space;
+        showSpaceContextMenu({
+          event: e,
+          space: liveSpace,
+          index: freshIndex >= 0 ? freshIndex : idx,
+          total: currentSpaces.length,
+          canConfigureWidgets: !isPureGamesSpace(liveSpace),
+          onRename: () => startInlineRename(space.id),
+          onChangeIcon: () => openIconModalForSpace(space.id),
+          onConfigureWidgets: () => openConfigureWidgetsFlow(space.id),
+          onMoveLeft: () => {
+            currentSpaces = saveSpaces(moveSpaceByDelta(currentSpaces, space.id, -1));
+            renderDockTabs();
+          },
+          onMoveRight: () => {
+            currentSpaces = saveSpaces(moveSpaceByDelta(currentSpaces, space.id, 1));
+            renderDockTabs();
+          },
+          onDelete: () => openDeleteSpaceFlow(space.id),
+        });
+      });
+
+      spacesTrack.appendChild(btn);
     });
 
-    initWorkspaceGrid(space.id);
+    syncDockPill(true);
+    syncDockOverflowState();
+    requestAnimationFrame(syncDockOverflowState);
   };
 
   const updateClock = () => {
@@ -735,48 +950,55 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   updateClock();
 
-  // Активируем модульную сетку для «Учёбы» и «Работы»
-  initAllWorkspaces();
+  // Mount dynamic spaces from migrated/persisted spaces[]
+  currentSpaces.forEach((space) => {
+    syncSpaceViewMode(space, { mountActiveGames: space.id === activeSpaceId });
+  });
+  renderDockTabs();
   initAiDrawer();
   markStartupReady();
 
-  // Восстанавливаем пользовательские вкладки, созданные в прошлых сессиях
-  loadCustomSpaces().forEach((space) => mountCustomSpace(space));
+  // Activate resolved initial space
+  switchWorkspace(activeSpaceId, { animate: false });
 
-  // Открываем последнюю активную вкладку
-  const lastSpace = localStorage.getItem(LAST_WORKSPACE_KEY);
-  if (
-    lastSpace &&
-    Array.from(workspaceArea.querySelectorAll('.workspace-view')).some(
-      (v) => v.dataset.space === lastSpace,
-    )
-  ) {
-    switchWorkspace(lastSpace, { animate: false });
-  } else {
-    syncTopbarForSpace(activeSpaceId);
-    applySpaceTheme(activeSpaceId);
-    syncDockPill(true);
+  if (spacesTrack) {
+    spacesTrack.addEventListener('scroll', syncDockOverflowState, { passive: true });
   }
-
+  window.addEventListener('resize', syncDockOverflowState);
   if (typeof ResizeObserver === 'function' && dockNav) {
-    new ResizeObserver(() => syncDockPill(false)).observe(dockNav);
+    const dockRo = new ResizeObserver(() => {
+      syncDockPill(false);
+      syncDockOverflowState();
+    });
+    dockRo.observe(dockNav);
+    if (spacesTrack && spacesTrack !== dockNav) dockRo.observe(spacesTrack);
   }
 
   initWidgetsDrawer(() => activeSpaceId);
 
-  // Холодный старт сразу на «Играх» — строим библиотеку немедленно (остальные вкладки — лениво).
-  if (activeSpaceId === 'games') {
-    ensureGamesInitialized();
-  }
+  attachDockTabDragController({
+    dockNav: spacesTrack,
+    getSpaces: () => currentSpaces,
+    onReorder: (fromIdx, toIdx) => {
+      currentSpaces = saveSpaces(moveSpaceToIndex(currentSpaces, fromIdx, toIdx));
+      renderDockTabs();
+    },
+    onSyncPill: (immediate) => {
+      syncDockPill(immediate);
+      syncDockOverflowState();
+    },
+  });
 
   topRoutineRunBtn?.addEventListener('click', () => {
-    if (activeSpaceId && activeSpaceId !== 'games') {
+    const sp = getSpaceById(activeSpaceId);
+    if (sp && !isPureGamesSpace(sp)) {
       triggerSpaceRoutine(activeSpaceId, topRoutineRunBtn);
     }
   });
 
   topRoutineCfgBtn?.addEventListener('click', () => {
-    if (activeSpaceId && activeSpaceId !== 'games') {
+    const sp = getSpaceById(activeSpaceId);
+    if (sp && !isPureGamesSpace(sp)) {
       openSpaceRoutineSettings(activeSpaceId);
     }
   });
@@ -787,54 +1009,55 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  window.addEventListener('slate:open-space-widgets-modal', (e) => {
+    const targetId = e.detail?.spaceId || activeSpaceId;
+    if (targetId) openConfigureWidgetsFlow(targetId);
+  });
+
+  window.addEventListener('slate:windows-updated', (e) => {
+    if (suppressWidgetsSync) return;
+    const spaceId = e.detail?.spaceId;
+    if (!spaceId) return;
+    const sp = getSpaceById(spaceId);
+    if (!sp || isPureGamesSpace(sp)) return;
+    const nextTypes = getSpaceWidgetTypes(spaceId);
+    const same =
+      nextTypes.length === sp.widgets.length &&
+      nextTypes.every((tp, i) => tp === sp.widgets[i]);
+    if (!same) {
+      currentSpaces = saveSpaces(updateSpaceWidgets(currentSpaces, spaceId, nextTypes));
+    }
+  });
+
   dockNav.addEventListener('click', (e) => {
     const btn = e.target.closest('.dock-btn');
     if (btn) switchWorkspace(btn.dataset.target);
   });
 
-  const createSpaceInput = () => {
-    const existing = document.getElementById('new-space-input');
-    if (existing) {
-      existing.focus();
+  btnAddSpace?.addEventListener('click', openCreateSpaceFlow);
+
+  // Global Ctrl+1 .. Ctrl+9 dynamic space switching according to current tab order.
+  window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (activeModalClose) return;
+    const m = /^Digit([1-9])$/.exec(e.code || '');
+    if (!m) return;
+    const el = e.target;
+    if (
+      el &&
+      (el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable)
+    ) {
       return;
     }
-
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.id = 'new-space-input';
-    input.className = 'dock-new-space-input';
-    input.placeholder = t('spaces.spaceNamePlaceholder');
-    input.maxLength = 16;
-
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const name = input.value.trim();
-        if (!name) return;
-
-        const space = { id: 'space-' + Date.now(), name };
-        const spaces = loadCustomSpaces();
-        spaces.push(space);
-        saveCustomSpaces(spaces);
-
-        mountCustomSpace(space);
-
-        removeSpaceInput();
-        switchWorkspace(space.id);
-      } else if (e.key === 'Escape') {
-        removeSpaceInput();
-      }
-    });
-
-    input.addEventListener('blur', () => {
-      removeSpaceInput();
-    });
-
-    dockNav.insertBefore(input, btnAddSpace);
-    input.focus();
-  };
-
-  btnAddSpace.addEventListener('click', createSpaceInput);
+    const idx = Number(m[1]) - 1;
+    const target = currentSpaces[idx];
+    if (!target) return;
+    e.preventDefault();
+    switchWorkspace(target.id);
+  });
 
   // --- Живой медиаплеер SMTC, системный звук и Динамический остров ----------
   let isDraggingTopVol = false;
@@ -4870,6 +5093,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const isSessionStorageKey = (key) =>
+    key === SPACES_STORAGE_KEY ||
     key === 'slate_custom_spaces' ||
     key === 'slate_last_workspace' ||
     key === 'slate_local_ai_port' ||
@@ -4910,7 +5134,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    const customSpaces = loadCustomSpaces();
     const d = new Date();
     const p = (n) => String(n).padStart(2, '0');
     const savedAt = `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -4919,9 +5142,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       version: '1.1.0',
       name: (name || '').trim() || t('sessions.defaultName', { stamp: formatStamp() }),
       savedAt,
-      spacesCount: 3 + customSpaces.length,
+      spacesCount: currentSpaces.length,
       widgetsCount,
-      lastSpace: localStorage.getItem(LAST_WORKSPACE_KEY) || 'games',
+      lastSpace: localStorage.getItem(LAST_WORKSPACE_KEY) || currentSpaces[0]?.id || 'games',
       storage,
     };
   };
@@ -5915,8 +6138,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: false } }));
       updateClock();
       checkAllWorkspaceDeadlines();
-      if (activeSpaceId === 'games') {
-        ensureGamesInitialized();
+      if (isPureGamesSpace(getSpaceById(activeSpaceId))) {
+        ensureGamesInitialized(document.getElementById(`grid-${activeSpaceId}`));
       }
       if (document.visibilityState === 'visible') {
         startMainActiveTimers();
@@ -5944,12 +6167,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       syncTopIslandAudioUi();
     }
-    loadCustomSpaces().forEach((space) => {
-      const gridEl = document.getElementById('grid-' + space.id);
-      if (gridEl && gridEl.classList.contains('empty-grid') && gridEl.children.length === 0) {
-        gridEl.textContent = t('spaces.emptyCustom', { name: space.name });
-      }
-    });
+    renderDockTabs();
     syncDockPill(false);
     syncTopRoutineTooltip(activeSpaceId);
     renderKeepAwakeTopUi();
@@ -6130,7 +6348,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     if (isMainSleeping) setMainSleeping(false);
-    if (actionType === 'toggle-ai') {
+    if (actionType === 'switch-space' && actionId) {
+      switchWorkspace(actionId);
+    } else if (actionType === 'create-space') {
+      openCreateSpaceFlow();
+    } else if (actionType === 'configure-space-widgets') {
+      openConfigureWidgetsFlow(activeSpaceId);
+    } else if (actionType === 'toggle-ai') {
       document.getElementById('btn-ai-drawer')?.click();
     } else if (actionType === 'open-settings') {
       openSettingsModal();

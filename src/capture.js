@@ -3,8 +3,8 @@ import {
   t,
   applyTranslations,
   onLanguageChange,
-  getBaseSpaceName,
 } from './i18n.js';
+import { loadSpaces, getSpaceDisplayName, isPureGamesSpace } from './spaces.js';
 import { createClipboardTabView } from './clipboard-history.js';
 import { createCommandPaletteView } from './command-palette.js';
 import { initSurface } from './surface.js';
@@ -44,7 +44,6 @@ function saveTabOrder(order) {
   }
 }
 
-const CUSTOM_SPACES_KEY = 'slate_custom_spaces';
 const CAPTURE_PREFS_KEY = 'slate_capture_prefs';
 const LAST_WORKSPACE_KEY = 'slate_last_workspace';
 const SPACE_THEMES_KEY = 'slate_space_themes';
@@ -173,27 +172,10 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const loadAvailableSpaces = () => {
-    const custom = [];
-    try {
-      const raw = localStorage.getItem(CUSTOM_SPACES_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          for (const s of parsed) {
-            if (s && typeof s.id === 'string' && typeof s.name === 'string' && s.id && s.name) {
-              custom.push({ id: s.id, name: s.name });
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore invalid JSON
-    }
-    return [
-      { id: 'study', name: getBaseSpaceName('study') },
-      { id: 'work', name: getBaseSpaceName('work') },
-      ...custom,
-    ];
+    const all = loadSpaces();
+    const modular = all.filter((s) => !isPureGamesSpace(s));
+    const list = modular.length > 0 ? modular : all;
+    return list.map((s) => ({ id: s.id, name: getSpaceDisplayName(s) }));
   };
 
   const setActiveType = (nextType) => {
@@ -214,7 +196,7 @@ document.addEventListener('DOMContentLoaded', () => {
       spaceSelect.appendChild(opt);
     }
     const exists = list.some((s) => s.id === prevValue);
-    spaceSelect.value = exists ? prevValue : 'study';
+    spaceSelect.value = exists ? prevValue : (list[0]?.id || 'study');
   };
 
   const updateClipCount = (count) => {

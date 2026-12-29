@@ -1,3 +1,4 @@
+mod apps;
 mod audio_diagnostics;
 mod backup;
 mod bug_report;
@@ -10,6 +11,7 @@ mod hotkeys;
 mod island;
 mod keep_awake;
 mod launcher;
+mod local_games;
 mod media_audio;
 mod media_tools;
 mod mic_mute;
@@ -306,6 +308,11 @@ pub fn run() {
             games::delete_game_cover,
             games::launch_custom_game,
             games::set_registered_games_filter,
+            local_games::scan_local_game_folders,
+            local_games::match_local_game_cover,
+            local_games::pick_local_game_folder,
+            local_games::pick_local_game_cover_file,
+            local_games::load_local_game_covers,
             settings::get_app_settings,
             settings::update_app_settings,
             settings::mark_onboarding_completed,
@@ -387,6 +394,7 @@ pub fn run() {
             notifications::activate_notification,
             notifications::open_windows_notification_settings,
             notifications::get_windows_dnd_active,
+            notifications::get_foreground_window_info,
             notify_sound::play_notification_sound,
             sounds::sounds_pick_and_import,
             sounds::sounds_list_custom,
@@ -443,6 +451,14 @@ pub fn run() {
             note_media::cleanup_orphaned_note_media,
             launcher::get_installed_apps,
             launcher::launch_installed_app,
+            apps::scan_installed_apps,
+            apps::resolve_app_entry,
+            apps::launch_app,
+            apps::open_app_folder,
+            apps::cache_custom_app_icon,
+            apps::pick_app_executable,
+            apps::pick_custom_app_icon,
+            apps::load_app_icons,
             file_search::search_local_files,
             file_search::refresh_file_search_index,
             file_search::reveal_in_explorer,
@@ -509,6 +525,7 @@ pub fn run() {
             updater::install_available_update,
             storage::storage_load,
             storage::storage_save,
+            storage::storage_ensure_pre_280_backup,
             storage::storage_list_backups,
             storage::storage_restore_backup,
             storage::storage_set_data_dir,

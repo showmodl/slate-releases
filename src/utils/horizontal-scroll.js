@@ -136,6 +136,7 @@ export function attachHorizontalScroll(el, options = {}) {
 
   const onPointerDown = (e) => {
     if (e.button !== 0 || e.pointerType !== 'mouse') return;
+    if (el.dataset?.hscrollPaused === '1') return;
     if (!hasHorizontalOverflow(el)) return;
     if (e.target && typeof e.target.closest === 'function' && e.target.closest(skipSelector)) {
       return;

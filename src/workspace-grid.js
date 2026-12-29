@@ -30,6 +30,7 @@ import {
 } from './lazy-modules.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 import { flushStorageSync } from './storage-sync.js';
+import { mountGamesModule, detachGamesModuleFrom } from './games.js';
 
 const LEGACY_ROW_HEIGHT = 72;
 const LEGACY_GAP = 12;
@@ -63,7 +64,9 @@ const WIDGET_TITLE_KEYS = {
   today: 'drawer.widgetToday',
   schedule: 'drawer.widgetSchedule',
   habits: 'drawer.widgetHabits',
-  links: 'drawer.widgetLinks'
+  links: 'drawer.widgetLinks',
+  apps: 'drawer.widgetApps',
+  games: 'spaces.widgetGames'
 };
 
 const STARTER_TITLE_KEYS = [
@@ -112,7 +115,9 @@ const WIDGET_META = {
   today: { titleKey: 'drawer.widgetToday', icon: '', width: 420, height: 540, minW: 320, minH: 340, colSpan: 5, rowSpan: 6 },
   schedule: { titleKey: 'drawer.widgetSchedule', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
   habits: { titleKey: 'drawer.widgetHabits', icon: '', width: 420, height: 500, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
-  links: { titleKey: 'drawer.widgetLinks', icon: '', width: 430, height: 510, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 }
+  links: { titleKey: 'drawer.widgetLinks', icon: '', width: 430, height: 510, minW: 320, minH: 320, colSpan: 5, rowSpan: 6 },
+  apps: { titleKey: 'drawer.widgetApps', icon: '', width: 460, height: 480, minW: 320, minH: 280, colSpan: 5, rowSpan: 6 },
+  games: { titleKey: 'spaces.widgetGames', icon: '', width: 780, height: 520, minW: 420, minH: 320, colSpan: 8, rowSpan: 6 }
 };
 
 const REFRESH_INTERVAL_OPTIONS = [
@@ -960,6 +965,9 @@ function normalizeWidgetData(type, rawData) {
   if (isLazyWidgetType(type)) {
     return normalizeLazyWidgetData(type, rawData);
   }
+  if (type === 'games') {
+    return {};
+  }
   const provider = VALID_PROVIDERS.has(rawData?.provider) ? rawData.provider : 'lmstudio';
   const port = String(rawData?.port ?? '').replace(/\D/g, '') || getAiPort();
   const messages = Array.isArray(rawData?.messages)
@@ -1036,10 +1044,52 @@ function sanitizePrevBounds(raw, meta) {
   };
 }
 
-function loadAndMigrateWidgets(spaceId, canvasEl) {
+function buildTiledWidgetsForTypes(types, canvasEl) {
+  const valid = (Array.isArray(types) ? types : []).filter((tp) => Boolean(WIDGET_META[tp]));
+  if (valid.length === 0) return [];
+  const canvasW = Math.max(920, canvasEl?.clientWidth || window.innerWidth - 48);
+  const canvasH = Math.max(520, canvasEl?.clientHeight || window.innerHeight - 164);
+  const padX = 18;
+  const padY = 16;
+  const gap = 16;
+  const cols = valid.length === 1 ? 1 : valid.length <= 4 ? 2 : 3;
+  const rows = Math.ceil(valid.length / cols);
+  const cellW = Math.max(DEFAULT_MIN_W, Math.floor((canvasW - padX * 2 - gap * (cols - 1)) / cols));
+  const cellH = Math.max(240, Math.floor((canvasH - padY * 2 - gap * (rows - 1)) / Math.min(rows, 2)));
+  const usedIds = new Set();
+
+  return valid.map((type, idx) => {
+    const meta = WIDGET_META[type];
+    const id = generateId(usedIds);
+    usedIds.add(id);
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const w = Math.max(meta.minW, Math.min(cellW, valid.length === 1 ? Math.max(meta.width, Math.round(canvasW * 0.72)) : cellW));
+    const h = Math.max(meta.minH, Math.min(cellH, valid.length === 1 ? Math.max(meta.height, Math.round(canvasH * 0.8)) : cellH));
+    return {
+      id,
+      type,
+      title: getDefaultWidgetTitle(type),
+      x: padX + col * (cellW + gap),
+      y: padY + row * (cellH + gap),
+      width: w,
+      height: h,
+      zIndex: idx + 1,
+      minimized: false,
+      maximized: false,
+      snapped: null,
+      prevBounds: null,
+      data: normalizeWidgetData(type, null)
+    };
+  });
+}
+
+function loadAndMigrateWidgets(spaceId, canvasEl, initialWidgets = null) {
   const raw = localStorage.getItem(STORAGE_PREFIX + spaceId);
   if (raw === null || raw === '') {
-    const starter = createStarterWidgets(spaceId);
+    const starter = Array.isArray(initialWidgets)
+      ? buildTiledWidgetsForTypes(initialWidgets, canvasEl)
+      : createStarterWidgets(spaceId);
     saveWidgets(spaceId, starter);
     return starter;
   }
@@ -1048,13 +1098,17 @@ function loadAndMigrateWidgets(spaceId, canvasEl) {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    const starter = createStarterWidgets(spaceId);
+    const starter = Array.isArray(initialWidgets)
+      ? buildTiledWidgetsForTypes(initialWidgets, canvasEl)
+      : createStarterWidgets(spaceId);
     saveWidgets(spaceId, starter);
     return starter;
   }
 
   if (!Array.isArray(parsed)) {
-    const starter = createStarterWidgets(spaceId);
+    const starter = Array.isArray(initialWidgets)
+      ? buildTiledWidgetsForTypes(initialWidgets, canvasEl)
+      : createStarterWidgets(spaceId);
     saveWidgets(spaceId, starter);
     return starter;
   }
@@ -1289,10 +1343,35 @@ function syncEmptyHint(state) {
   if (state.widgets.length === 0) {
     if (!hint) {
       hint = document.createElement('div');
-      hint.className = 'grid-empty-hint';
-      hint.textContent = t('workspace.emptyCanvasHint');
+      hint.className = 'grid-empty-hint workspace-empty-card';
+
+      const iconWrap = document.createElement('div');
+      iconWrap.className = 'workspace-empty-icon';
+      iconWrap.appendChild(createChromeIconSvg('app', 22));
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'workspace-empty-title';
+
+      const descEl = document.createElement('div');
+      descEl.className = 'workspace-empty-desc';
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'slate-btn slate-btn-primary workspace-empty-btn';
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('slate:open-widgets-drawer'));
+      });
+
+      hint.append(iconWrap, titleEl, descEl, addBtn);
       state.grid.appendChild(hint);
     }
+    const titleEl = hint.querySelector('.workspace-empty-title');
+    const descEl = hint.querySelector('.workspace-empty-desc');
+    const addBtn = hint.querySelector('.workspace-empty-btn');
+    if (titleEl) titleEl.textContent = t('spaces.emptySpaceTitle');
+    if (descEl) descEl.textContent = t('spaces.emptySpaceDesc');
+    if (addBtn) addBtn.textContent = t('spaces.emptyAddWidgetsBtn');
   } else if (hint) {
     hint.remove();
   }
@@ -3398,6 +3477,9 @@ function createWidgetCard(widget, state) {
     renderMonitorBody(bodyEl, widget, state, extraHelpers);
   } else if (widget.type === 'deadlines') {
     renderDeadlinesBody(bodyEl, widget, state, extraHelpers);
+  } else if (widget.type === 'games') {
+    bodyEl.classList.add('widget-body-games');
+    mountGamesModule(bodyEl);
   } else if (isLazyWidgetType(widget.type)) {
     mountLazyWidget(widget.type, bodyEl, widget, state, extraHelpers);
   } else {
@@ -3963,6 +4045,9 @@ export function closeSpaceWindow(spaceId, widgetId) {
   }
   if (removedWidget?.type === 'note') {
     closePinnedNotesForTabs(widgetId, removedWidget.data?.tabs || []);
+  }
+  if (removedWidget?.type === 'games' && cardEl) {
+    detachGamesModuleFrom(cardEl.querySelector('.widget-body'));
   }
   state.noteCleanupMap?.get(widgetId)?.();
   state.widgets = state.widgets.filter((w) => w.id !== widgetId);
@@ -4768,17 +4853,18 @@ async function executeSpaceRoutine(spaceId, runBtn) {
   }
 }
 
-export function initWorkspaceGrid(spaceId) {
+export function initWorkspaceGrid(spaceId, options = {}) {
   const container = document.getElementById(`grid-${spaceId}`);
   if (!container) return;
 
-  container.classList.remove('empty-grid');
+  container.classList.remove('empty-grid', 'games-pure-host');
   container.classList.add('modular-workspace');
 
   const existingState = spaces.get(spaceId);
   if (existingState && existingState.container === container) {
     applyAllPositions(existingState);
     renderMinimizedDock(existingState);
+    syncEmptyHint(existingState);
     scheduleWebPanelsSync();
     return;
   }
@@ -4796,7 +4882,7 @@ export function initWorkspaceGrid(spaceId) {
 
   container.append(grid, minimizedDock);
 
-  const widgets = loadAndMigrateWidgets(spaceId, grid);
+  const widgets = loadAndMigrateWidgets(spaceId, grid, options?.initialWidgets ?? null);
   const topZ = widgets.reduce((max, w) => Math.max(max, w.zIndex || 1), 0);
   const state = {
     spaceId,
@@ -4850,9 +4936,159 @@ export function initWorkspaceGrid(spaceId) {
   dispatchLayoutEvent('slate:windows-updated', { spaceId });
 }
 
-export function initAllWorkspaces() {
-  initWorkspaceGrid('study');
-  initWorkspaceGrid('work');
+export function disposeSpaceGrid(spaceId) {
+  const state = spaceId ? spaces.get(spaceId) : null;
+  if (!state) return;
+  for (const widget of state.widgets) {
+    if (widget.type === 'games') {
+      const cardEl = state.cardMap.get(widget.id);
+      if (cardEl) detachGamesModuleFrom(cardEl.querySelector('.widget-body'));
+    }
+    state.noteCleanupMap?.get(widget.id)?.();
+    cleanupWidgetResources(widget.id);
+    cleanupLazyWidget(widget.id, widget.type);
+    if (
+      widget.type === 'ai' ||
+      widget.type === 'webclip' ||
+      createdPanels.has(getWebPanelId(widget.id))
+    ) {
+      removeWebPanel(widget.id);
+    }
+  }
+  state.resizeObserver?.disconnect();
+  spaces.delete(spaceId);
+  scheduleWebPanelsSync();
+}
+
+export function getSpaceWidgetTypes(spaceId) {
+  const state = spaceId ? spaces.get(spaceId) : null;
+  if (state) {
+    const out = [];
+    const seen = new Set();
+    for (const w of state.widgets) {
+      if (w?.type && !seen.has(w.type)) {
+        seen.add(w.type);
+        out.push(w.type);
+      }
+    }
+    return out;
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + spaceId);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const w of parsed) {
+      if (w?.type && !seen.has(w.type)) {
+        seen.add(w.type);
+        out.push(w.type);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function syncSpaceWidgets(spaceId, orderedTypes) {
+  const state = spaces.get(spaceId);
+  if (!state) return;
+  const cleanTypes = [];
+  const targetSet = new Set();
+  for (const raw of Array.isArray(orderedTypes) ? orderedTypes : []) {
+    if (typeof raw === 'string' && WIDGET_META[raw] && !targetSet.has(raw)) {
+      targetSet.add(raw);
+      cleanTypes.push(raw);
+    }
+  }
+
+  const prevTypesOrder = getSpaceWidgetTypes(spaceId);
+
+  // 1) Remove widgets whose type was turned off
+  const toRemoveIds = state.widgets
+    .filter((w) => !targetSet.has(w.type))
+    .map((w) => w.id);
+  for (const wid of toRemoveIds) {
+    closeSpaceWindow(spaceId, wid);
+  }
+
+  // 2) Add newly enabled widget types without touching existing mounted cards
+  const existingTypes = new Set(state.widgets.map((w) => w.type));
+  let addedAny = false;
+  for (const tp of cleanTypes) {
+    if (!existingTypes.has(tp)) {
+      addWidget(spaceId, tp);
+      existingTypes.add(tp);
+      addedAny = true;
+    }
+  }
+
+  // 3) Reorder widgets array to match cleanTypes order, moving existing DOM cards without remounting
+  const typeRank = new Map(cleanTypes.map((tp, idx) => [tp, idx]));
+  state.widgets.sort((a, b) => {
+    const ra = typeRank.has(a.type) ? typeRank.get(a.type) : 999;
+    const rb = typeRank.has(b.type) ? typeRank.get(b.type) : 999;
+    return ra - rb;
+  });
+
+  const nextTypesOrder = getSpaceWidgetTypes(spaceId);
+  const commonPrev = prevTypesOrder.filter((tp) => targetSet.has(tp));
+  const commonNext = nextTypesOrder.filter((tp) => prevTypesOrder.includes(tp));
+  const orderChanged =
+    addedAny ||
+    toRemoveIds.length > 0 ||
+    commonPrev.length !== commonNext.length ||
+    commonPrev.some((tp, i) => tp !== commonNext[i]);
+
+  if (orderChanged && state.widgets.length > 0) {
+    const visible = state.widgets.filter((w) => !w.minimized && !w.maximized);
+    if (visible.length >= 1) {
+      const canvasW = Math.max(920, state.grid?.clientWidth || window.innerWidth - 48);
+      const canvasH = Math.max(520, state.grid?.clientHeight || window.innerHeight - 164);
+      const padX = 18;
+      const padY = 16;
+      const gap = 16;
+      const cols = visible.length === 1 ? 1 : visible.length <= 4 ? 2 : 3;
+      const rows = Math.ceil(visible.length / cols);
+      const cellW = Math.max(DEFAULT_MIN_W, Math.floor((canvasW - padX * 2 - gap * (cols - 1)) / cols));
+      const cellH = Math.max(240, Math.floor((canvasH - padY * 2 - gap * (rows - 1)) / Math.min(rows, 2)));
+
+      visible.forEach((w, idx) => {
+        const meta = WIDGET_META[w.type] || WIDGET_META.note;
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        w.snapped = null;
+        w.x = padX + col * (cellW + gap);
+        w.y = padY + row * (cellH + gap);
+        w.width = Math.max(meta.minW, visible.length === 1 ? Math.max(meta.width, Math.round(canvasW * 0.72)) : cellW);
+        w.height = Math.max(meta.minH, visible.length === 1 ? Math.max(meta.height, Math.round(canvasH * 0.8)) : cellH);
+        w.zIndex = idx + 1;
+      });
+      state.topZ = Math.max(state.topZ, visible.length);
+    }
+    for (const w of state.widgets) {
+      const cardEl = state.cardMap.get(w.id);
+      if (cardEl && cardEl.parentElement === state.grid) {
+        state.grid.appendChild(cardEl);
+      }
+    }
+    applyAllPositions(state);
+  }
+
+  renderMinimizedDock(state);
+  syncEmptyHint(state);
+  saveWidgets(spaceId, state.widgets);
+  scheduleWebPanelsSync();
+  dispatchLayoutEvent('slate:layout-changed', { spaceId });
+  dispatchLayoutEvent('slate:windows-updated', { spaceId });
+}
+
+export function initAllWorkspaces(spaceIds = ['study', 'work']) {
+  for (const id of spaceIds) {
+    initWorkspaceGrid(id);
+  }
 }
 
 function bindClipperEvents() {
@@ -5075,6 +5311,16 @@ function syncAutoRefreshLoop() {
 
 window.addEventListener('slate:workspace-changed', (e) => {
   hideAllWebPanels();
+  const nextSpaceId = e.detail?.spaceId;
+  const activeState = nextSpaceId ? spaces.get(nextSpaceId) : null;
+  if (activeState) {
+    const gamesWidget = activeState.widgets.find((w) => w.type === 'games');
+    if (gamesWidget) {
+      const cardEl = activeState.cardMap.get(gamesWidget.id);
+      const bodyEl = cardEl?.querySelector('.widget-body');
+      if (bodyEl) mountGamesModule(bodyEl);
+    }
+  }
   if (aiDrawerState.open) {
     fitWindowsToVisibleStage(true);
   }
@@ -5116,24 +5362,7 @@ window.addEventListener('slate:workspace-removed', (e) => {
       // ignore storage failure
     }
   }
-  const state = spaceId ? spaces.get(spaceId) : null;
-  if (state) {
-    for (const widget of state.widgets) {
-      state.noteCleanupMap?.get(widget.id)?.();
-      cleanupWidgetResources(widget.id);
-      cleanupLazyWidget(widget.id, widget.type);
-      if (
-        widget.type === 'ai' ||
-        widget.type === 'webclip' ||
-        createdPanels.has(getWebPanelId(widget.id))
-      ) {
-        removeWebPanel(widget.id);
-      }
-    }
-    state.resizeObserver?.disconnect();
-    spaces.delete(spaceId);
-  }
-  scheduleWebPanelsSync();
+  disposeSpaceGrid(spaceId);
 });
 
 // Native panels sit above the page and would swallow the mouse, so hide them while dragging.

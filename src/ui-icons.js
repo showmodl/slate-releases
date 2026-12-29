@@ -114,6 +114,13 @@ const WIDGET_ICON_PATHS = {
   ai: [
     ['path', { d: 'M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z' }],
   ],
+  games: [
+    ['rect', { x: '2', y: '6', width: '20', height: '12', rx: '4' }],
+    ['line', { x1: '6', y1: '12', x2: '10', y2: '12' }],
+    ['line', { x1: '8', y1: '10', x2: '8', y2: '14' }],
+    ['circle', { cx: '15.5', cy: '11', r: '0.8', fill: 'currentColor' }],
+    ['circle', { cx: '17.5', cy: '13', r: '0.8', fill: 'currentColor' }],
+  ],
 };
 
 const CHROME_ICON_PATHS = {
@@ -192,8 +199,27 @@ const CHROME_ICON_PATHS = {
   paperclip: [
     ['path', { d: 'm21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48' }],
   ],
+  'chevron-left': [
+    ['polyline', { points: '15 18 9 12 15 6' }],
+  ],
   'chevron-right': [
     ['polyline', { points: '9 18 15 12 9 6' }],
+  ],
+  grip: [
+    ['circle', { cx: '9', cy: '6', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '15', cy: '6', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '9', cy: '12', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '15', cy: '12', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '9', cy: '18', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '15', cy: '18', r: '1.1', fill: 'currentColor', stroke: 'none' }],
+  ],
+  sliders: [
+    ['line', { x1: '4', y1: '6', x2: '20', y2: '6' }],
+    ['circle', { cx: '9', cy: '6', r: '2' }],
+    ['line', { x1: '4', y1: '12', x2: '20', y2: '12' }],
+    ['circle', { cx: '15', cy: '12', r: '2' }],
+    ['line', { x1: '4', y1: '18', x2: '20', y2: '18' }],
+    ['circle', { cx: '11', cy: '18', r: '2' }],
   ],
   upload: [
     ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }],

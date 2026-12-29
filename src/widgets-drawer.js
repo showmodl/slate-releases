@@ -1,5 +1,6 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
+import { isPureGamesSpaceById } from './spaces.js';
 import {
   addWidgetToSpace,
   getSpaceWindowsSnapshot,
@@ -133,7 +134,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   const isWorkTab = () => {
     const id = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : 'games';
-    return Boolean(id && id !== 'games');
+    return Boolean(id && !isPureGamesSpaceById(id));
   };
 
   const clearTimers = () => {
@@ -169,7 +170,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
     const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : 'games';
     const disabled = getDisabledModules();
     const openCounts = new Map();
-    if (spaceId && spaceId !== 'games') {
+    if (spaceId && !isPureGamesSpaceById(spaceId)) {
       for (const win of getSpaceWindowsSnapshot(spaceId)) {
         openCounts.set(win.type, (openCounts.get(win.type) || 0) + 1);
       }
@@ -433,14 +434,14 @@ export function initWidgetsDrawer(getActiveSpaceId) {
 
   cascadeBtn?.addEventListener('click', () => {
     const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null;
-    if (!spaceId || spaceId === 'games') return;
+    if (!spaceId || isPureGamesSpaceById(spaceId)) return;
     cascadeSpaceWindows(spaceId);
     if (!state.pinned) closeDrawer();
   });
 
   minAllBtn?.addEventListener('click', () => {
     const spaceId = typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null;
-    if (!spaceId || spaceId === 'games') return;
+    if (!spaceId || isPureGamesSpaceById(spaceId)) return;
     minimizeAllSpaceWindows(spaceId);
     renderOpenWindows();
   });

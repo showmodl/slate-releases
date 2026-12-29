@@ -14,6 +14,8 @@ const BACKUPS_DIR_NAME: &str = "backups";
 const DAILY_BACKUP_PREFIX: &str = "slate-backup-";
 const DAILY_BACKUP_SUFFIX: &str = ".json";
 const PRE_RESTORE_PREFIX: &str = "pre-restore-";
+const PRE_280_BACKUP_NAME: &str = "storage.pre-2.8.0.bak.json";
+const SPACES_V2_KEY: &str = "slate_spaces_v2";
 const SCHEMA_VERSION: u32 = 1;
 const MAX_DAILY_BACKUPS: usize = 7;
 
@@ -379,6 +381,26 @@ fn backup_summary(data_dir: &Path) -> (usize, Option<String>) {
     }
 }
 
+pub fn ensure_pre_280_backup_in_dir(data_dir: &Path) -> Result<bool, String> {
+    let bdir = backups_dir(data_dir);
+    let target = bdir.join(PRE_280_BACKUP_NAME);
+    if target.exists() {
+        return Ok(false);
+    }
+    let current = data_file_path(data_dir);
+    if !current.is_file() {
+        return Ok(false);
+    }
+    fs::create_dir_all(&bdir).map_err(|e| format!("Failed to create backups dir: {e}"))?;
+    let tmp = bdir.join(format!("{PRE_280_BACKUP_NAME}.tmp"));
+    fs::copy(&current, &tmp).map_err(|e| format!("Failed to stage pre-2.8.0 backup: {e}"))?;
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed to finalize pre-2.8.0 backup: {e}"));
+    }
+    Ok(true)
+}
+
 pub fn save_to_dir(
     data_dir: &Path,
     entries: HashMap<String, String>,
@@ -388,6 +410,16 @@ pub fn save_to_dir(
     fs::create_dir_all(data_dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
     fs::create_dir_all(backups_dir(data_dir))
         .map_err(|e| format!("Failed to create backups dir: {e}"))?;
+
+    if entries.contains_key(SPACES_V2_KEY) && !backups_dir(data_dir).join(PRE_280_BACKUP_NAME).exists() {
+        let current = data_file_path(data_dir);
+        if current.is_file()
+            && let Ok(existing) = read_data_file(&current)
+            && !existing.entries.contains_key(SPACES_V2_KEY)
+        {
+            let _ = ensure_pre_280_backup_in_dir(data_dir);
+        }
+    }
 
     let ts = if updated_at_ms > 0 {
         updated_at_ms
@@ -649,6 +681,13 @@ pub fn storage_save(
     let (dir, _) = resolve_active_dir(&app)?;
     let (today, _) = local_date_and_stamp();
     save_to_dir(&dir, entries, updated_at_ms, &today)
+}
+
+#[tauri::command]
+pub fn storage_ensure_pre_280_backup(app: tauri::AppHandle) -> Result<bool, String> {
+    let _guard = lock_storage();
+    let (dir, _) = resolve_active_dir(&app)?;
+    ensure_pre_280_backup_in_dir(&dir)
 }
 
 #[tauri::command]
@@ -933,5 +972,54 @@ mod tests {
         assert!(fallback.is_dir());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pre_280_backup_is_created_once_and_idempotent() {
+        let dir = make_temp_dir("pre_280_bak");
+
+        // Fresh empty directory -> no backup created.
+        assert_eq!(ensure_pre_280_backup_in_dir(&dir).unwrap(), false);
+        let bak_path = backups_dir(&dir).join(PRE_280_BACKUP_NAME);
+        assert!(!bak_path.exists());
+
+        // Seed legacy v2.7 data without slate_spaces_v2.
+        let mut legacy = HashMap::new();
+        legacy.insert("slate_last_workspace".to_string(), "study".to_string());
+        save_to_dir(&dir, legacy, 1000, "2026-12-28").unwrap();
+        let original_bytes = fs::read(data_file_path(&dir)).unwrap();
+
+        // First call creates the pre-2.8.0 backup.
+        assert_eq!(ensure_pre_280_backup_in_dir(&dir).unwrap(), true);
+        assert!(bak_path.is_file());
+        assert_eq!(fs::read(&bak_path).unwrap(), original_bytes);
+
+        // Mutating slate-data.json and calling again MUST NOT overwrite the backup.
+        let mut upgraded = HashMap::new();
+        upgraded.insert("slate_last_workspace".to_string(), "work".to_string());
+        upgraded.insert(
+            SPACES_V2_KEY.to_string(),
+            r#"{"version":2,"spaces":[{"id":"games","name":"","nameKey":"spaces.games","icon":"gamepad","widgets":["games"]}]}"#.to_string(),
+        );
+        save_to_dir(&dir, upgraded, 2000, "2026-12-29").unwrap();
+        assert_eq!(ensure_pre_280_backup_in_dir(&dir).unwrap(), false);
+        assert_eq!(fs::read(&bak_path).unwrap(), original_bytes);
+
+        // Also test automatic pre-2.8.0 backup inside save_to_dir when migrating directly.
+        let dir2 = make_temp_dir("pre_280_auto");
+        let mut legacy2 = HashMap::new();
+        legacy2.insert("slate_last_workspace".to_string(), "games".to_string());
+        save_to_dir(&dir2, legacy2, 1000, "2026-12-28").unwrap();
+        let orig2 = fs::read(data_file_path(&dir2)).unwrap();
+
+        let mut migrated2 = HashMap::new();
+        migrated2.insert(SPACES_V2_KEY.to_string(), r#"{"version":2,"spaces":[]}"#.to_string());
+        save_to_dir(&dir2, migrated2, 2000, "2026-12-29").unwrap();
+        let bak2 = backups_dir(&dir2).join(PRE_280_BACKUP_NAME);
+        assert!(bak2.is_file());
+        assert_eq!(fs::read(&bak2).unwrap(), orig2);
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir2);
     }
 }

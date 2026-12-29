@@ -509,6 +509,7 @@ pub fn run() {
             updater::install_available_update,
             storage::storage_load,
             storage::storage_save,
+            storage::storage_ensure_pre_280_backup,
             storage::storage_list_backups,
             storage::storage_restore_backup,
             storage::storage_set_data_dir,

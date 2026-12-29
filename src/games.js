@@ -7,6 +7,7 @@ import { registerExternalDropTarget } from './widgets-extra.js';
 const CUSTOM_GAMES_KEY = 'slate_custom_games';
 const GAME_DROP_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd']);
 let gamesInitialized = false;
+let gamesHostEl = null;
 let liveRenderCustomGames = null;
 let liveScannedGamesRef = [];
 
@@ -159,10 +160,9 @@ export async function addCustomGamesFromPaths(rawPaths, { showToast } = {}) {
   return { added, duplicates, unsupported };
 }
 
-function initGames() {
-  console.log('Slate: games.js запущен');
-  const grid = document.getElementById('grid-games');
-  if (!grid) return;
+function buildGamesHost() {
+  const host = document.createElement('div');
+  host.className = 'games-module-host';
 
   const customCoverCache = new Map();
   let scannedGames = [];
@@ -262,16 +262,9 @@ function initGames() {
   dropInner.append(createChromeIconSvg('plus', 18), dropText);
   dropOverlay.appendChild(dropInner);
 
-  grid.innerHTML = '';
-  grid.append(toolbar, cards, dropOverlay);
+  host.append(toolbar, cards, dropOverlay);
 
   liveRenderCustomGames = () => renderAllGames();
-  registerExternalDropTarget('games-library', {
-    widget: { id: 'games-library', zIndex: 1 },
-    cardEl: grid,
-    dropzoneEl: grid,
-    addPaths: (paths) => addCustomGamesFromPaths(paths),
-  });
 
   const countEl = toolbar.querySelector('#games-count');
   const addCustomBtn = toolbar.querySelector('#btn-add-custom-game');
@@ -802,12 +795,36 @@ function initGames() {
     renderAllGames();
   });
   loadGames();
+  return host;
 }
 
-export function ensureGamesInitialized() {
-  if (gamesInitialized) return;
-  const grid = document.getElementById('grid-games');
-  if (!grid) return;
-  gamesInitialized = true;
-  initGames();
+export function mountGamesModule(containerEl) {
+  if (!containerEl) return false;
+  if (!gamesInitialized || !gamesHostEl) {
+    gamesInitialized = true;
+    gamesHostEl = buildGamesHost();
+  }
+  if (gamesHostEl.parentElement !== containerEl) {
+    containerEl.replaceChildren(gamesHostEl);
+  }
+  registerExternalDropTarget('games-library', {
+    widget: { id: 'games-library', zIndex: 1 },
+    cardEl: containerEl,
+    dropzoneEl: containerEl,
+    addPaths: (paths) => addCustomGamesFromPaths(paths),
+  });
+  return true;
+}
+
+export function detachGamesModuleFrom(containerEl) {
+  if (!gamesHostEl || !containerEl) return;
+  if (gamesHostEl.parentElement === containerEl) {
+    gamesHostEl.remove();
+  }
+}
+
+export function ensureGamesInitialized(containerEl = null) {
+  const target = containerEl || document.getElementById('grid-games');
+  if (!target) return;
+  mountGamesModule(target);
 }

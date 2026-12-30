@@ -26,6 +26,9 @@ pub struct MemoryDiagnostics {
     pub gpu_mb: f64,
     pub process_count: usize,
     pub processes: Vec<MemoryProcessEntry>,
+    pub main_sleep_state: String,
+    pub quick_capture_sleep_state: String,
+    pub suspend_blockers: Vec<String>,
 }
 
 fn bytes_to_mb_rounded(bytes: u64) -> f64 {
@@ -415,6 +418,7 @@ fn collect_memory_diagnostics_impl() -> MemoryDiagnostics {
             .then_with(|| a.pid.cmp(&b.pid))
     });
 
+    let power = crate::power_mem::power_diagnostics_snapshot();
     MemoryDiagnostics {
         total_private_mb: bytes_to_mb_rounded(total_bytes),
         rust_mb: bytes_to_mb_rounded(rust_bytes),
@@ -423,11 +427,15 @@ fn collect_memory_diagnostics_impl() -> MemoryDiagnostics {
         gpu_mb: bytes_to_mb_rounded(gpu_bytes),
         process_count: processes.len(),
         processes,
+        main_sleep_state: power.main_sleep_state,
+        quick_capture_sleep_state: power.quick_capture_sleep_state,
+        suspend_blockers: power.suspend_blockers,
     }
 }
 
 #[cfg(not(windows))]
 fn collect_memory_diagnostics_impl() -> MemoryDiagnostics {
+    let power = crate::power_mem::power_diagnostics_snapshot();
     MemoryDiagnostics {
         total_private_mb: 0.0,
         rust_mb: 0.0,
@@ -436,6 +444,9 @@ fn collect_memory_diagnostics_impl() -> MemoryDiagnostics {
         gpu_mb: 0.0,
         process_count: 0,
         processes: Vec::new(),
+        main_sleep_state: power.main_sleep_state,
+        quick_capture_sleep_state: power.quick_capture_sleep_state,
+        suspend_blockers: power.suspend_blockers,
     }
 }
 

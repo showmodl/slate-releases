@@ -622,7 +622,7 @@ pub fn push_system_notification(
 
     SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
-    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) || !win.is_visible().unwrap_or(false) {
         let rect =
             compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
         show_window_noactivate_rect(&win, rect);
@@ -673,7 +673,7 @@ pub fn push_notification_internal(
         return Ok(());
     };
 
-    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+    if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) || !win.is_visible().unwrap_or(false) {
         if is_interactive {
             capture_prev_foreground_hwnd(app);
         }

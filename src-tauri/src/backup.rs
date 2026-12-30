@@ -258,6 +258,7 @@ pub async fn export_full_backup(
     local_storage: BTreeMap<String, String>,
     include_clipboard: bool,
 ) -> Result<BackupExportResult, String> {
+    let _suspend_guard = crate::power_mem::acquire_suspend_blocker("backup_export");
     let lang = settings::app_effective_language(&app);
     let title = match lang.as_str() {
         "en" => "Export Slate backup",
@@ -365,6 +366,7 @@ pub async fn apply_full_backup(
     file_path: String,
     current_local_storage: BTreeMap<String, String>,
 ) -> Result<BackupImportResult, String> {
+    let _suspend_guard = crate::power_mem::acquire_suspend_blocker("backup_import");
     let path_buf = PathBuf::from(file_path.trim());
     let backup =
         tauri::async_runtime::spawn_blocking(move || read_and_validate_backup_file(&path_buf))

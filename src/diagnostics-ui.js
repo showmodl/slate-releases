@@ -89,13 +89,15 @@ export function mountDiagnosticsSection({
   memRefreshBtn.type = 'button';
   memHead.append(memHeading, memRefreshBtn);
   const memGrid = el('div', 'slate-diag-grid');
+  const memBlockersEl = el('div', 'slate-diag-mem-blockers');
+  memBlockersEl.hidden = true;
   const memToggle = el('button', 'slate-storage-toggle');
   memToggle.type = 'button';
   const memToggleLbl = el('span');
   memToggle.append(createChromeIconSvg('chevron-right', 12), memToggleLbl);
   const memList = el('div', 'slate-diag-mem-list');
   memList.hidden = true;
-  memRowWrap.append(memHead, memGrid, memToggle, memList);
+  memRowWrap.append(memHead, memGrid, memBlockersEl, memToggle, memList);
 
   const audioRowWrap = el('div', 'settings-row is-stacked');
   audioRowWrap.dataset.settingsItem = '1';
@@ -247,12 +249,30 @@ export function mountDiagnosticsSection({
         makeKv(t('diagnostics.memoryPanelsWv'), '—'),
         makeKv(t('diagnostics.memoryGpu'), '—'),
         makeKv(t('diagnostics.memoryProcesses'), '—'),
+        makeKv(t('diagnostics.memorySleepState'), '—'),
       );
+      memBlockersEl.hidden = true;
       memToggleLbl.textContent = t('diagnostics.memoryProcessesToggle', { count: 0 });
       memToggle.classList.toggle('is-open', memExpanded);
       memList.hidden = !memExpanded;
       memList.replaceChildren();
       return;
+    }
+
+    const localizeSleep = (raw) => {
+      if (raw === 'Suspended') return t('diagnostics.sleepStateSuspended');
+      if (raw === 'Low') return t('diagnostics.sleepStateLow');
+      return t('diagnostics.sleepStateActive');
+    };
+    const mainState = localizeSleep(lastMemory.mainSleepState);
+    const qcState = localizeSleep(lastMemory.quickCaptureSleepState);
+    const sleepText = t('diagnostics.memorySleepSummary', { main: mainState, qc: qcState });
+    const blockers = Array.isArray(lastMemory.suspendBlockers) ? lastMemory.suspendBlockers : [];
+    memBlockersEl.hidden = blockers.length === 0;
+    if (blockers.length > 0) {
+      memBlockersEl.textContent = t('diagnostics.memorySuspendBlockers', {
+        list: blockers.join(', '),
+      });
     }
 
     const panelsMb = Number(lastMemory.webviewPanelsTreeMb) || 0;
@@ -267,6 +287,7 @@ export function mountDiagnosticsSection({
       makeKv(t('diagnostics.memoryPanelsWv'), panelsText, panelsCls),
       makeKv(t('diagnostics.memoryGpu'), fmtMb(lastMemory.gpuMb)),
       makeKv(t('diagnostics.memoryProcesses'), String(lastMemory.processCount ?? procs.length)),
+      makeKv(t('diagnostics.memorySleepState'), sleepText),
     );
 
     memToggleLbl.textContent = t('diagnostics.memoryProcessesToggle', { count: procs.length });

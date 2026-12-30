@@ -5846,6 +5846,44 @@ body.slate-sleeping *::after {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  scrollbar-width: thin;
+}
+
+.slate-diag-mem-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.slate-diag-mem-list::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.slate-diag-mem-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.slate-diag-mem-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+.slate-diag-mem-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.slate-diag-mem-blockers {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.26);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.slate-diag-mem-blockers[hidden] {
+  display: none !important;
 }
 
 .slate-diag-mem-list[hidden] {

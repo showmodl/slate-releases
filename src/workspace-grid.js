@@ -5295,7 +5295,11 @@ function bindClipperEvents() {
     found?.state?.webClipUiMap?.get(widgetId)?.syncReplayState?.();
   });
 
+  let lastMainWakeSyncAt = 0;
   const handleMainWindowWake = () => {
+    const now = Date.now();
+    if (now - lastMainWakeSyncAt < 150) return;
+    lastMainWakeSyncAt = now;
     panelCache.clear();
     scheduleWebPanelsSync();
   };
@@ -5366,6 +5370,10 @@ function bindClipperEvents() {
       state.checklistAppendMap?.get(widget.id)?.(item);
       saveWidgets(state.spaceId, state.widgets);
     }
+
+    Promise.resolve(window.__slateFlushStorage?.()).finally(() => {
+      window.__TAURI__?.core?.invoke?.('confirm_silent_dispatch')?.catch?.(() => {});
+    });
   });
 }
 

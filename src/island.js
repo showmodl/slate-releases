@@ -19,7 +19,6 @@ initDiagnosticsLogger({ windowLabel: 'dynamic_island' });
 const AUTO_HIDE_MS = 3500;
 const HIDE_ANIM_MS = 240;
 const ACCORDION_MS = 280;
-const POLL_MS = 850;
 const RECENT_AUDIBLE_MS = 15000;
 const ISLAND_WIDTH = 452;
 const BASE_ISLAND_HEIGHT = 104;
@@ -122,7 +121,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const sysVideoPlayEl = document.getElementById('island-sys-video-play');
   const sysProgressEl = document.getElementById('island-sys-progress');
 
-  let pollTimer = null;
   let hideTimer = null;
   let hidingAnimTimer = null;
   let windowShrinkTimer = null;
@@ -375,10 +373,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const clearTimers = () => {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
     clearAutoHideTimer();
     if (hidingAnimTimer !== null) {
       clearTimeout(hidingAnimTimer);
@@ -684,13 +678,6 @@ document.addEventListener('DOMContentLoaded', () => {
       toastRafId = null;
     }
     stopPowerWarningTick();
-  };
-
-  const stopPollTimer = () => {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
   };
 
   const syncToastWindowHeight = () => {
@@ -1047,7 +1034,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const showToastItem = (item) => {
-    stopPollTimer();
     clearAutoHideTimer();
     stopToastTimer();
     if (hidingAnimTimer !== null) {
@@ -1507,7 +1493,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const showSystemNotification = (item) => {
-    stopPollTimer();
     clearAutoHideTimer();
     stopToastTimer();
     if (hidingAnimTimer !== null) {
@@ -1723,7 +1708,6 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (activeLayer === 'media' && !islandSleeping && isVisible) {
-      stopPollTimer();
       clearAutoHideTimer();
       returnToMediaAfterToast = true;
     }
@@ -1942,7 +1926,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
       if (activeLayer === 'media' && !islandSleeping && isVisible) {
-        stopPollTimer();
         clearAutoHideTimer();
         returnToMediaAfterToast = true;
         showToastItem(item);
@@ -1956,7 +1939,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (activeLayer === 'media' && !islandSleeping && isVisible) {
       if (item.urgency === 'critical') {
-        stopPollTimer();
         clearAutoHideTimer();
         returnToMediaAfterToast = true;
         showToastItem(item);
@@ -2768,31 +2750,45 @@ document.addEventListener('DOMContentLoaded', () => {
     devicesListEl.replaceChildren(...rows);
   };
 
+  const applyUnifiedAudioPayload = (payload) => {
+    if (!payload || typeof payload !== 'object' || islandSleeping || !isVisible) return;
+    if (Array.isArray(payload.mediaSessions)) {
+      lastMediaSessions = payload.mediaSessions;
+    }
+    if (payload.media) {
+      const nextSig =
+        payload.media.hasSession && payload.media.title
+          ? `${payload.media.title}::${payload.media.artist || ''}`
+          : '';
+      if (lastTrackSig !== null && nextSig && nextSig !== lastTrackSig) {
+        armAutoHideTimer();
+      }
+      lastTrackSig = nextSig;
+      lastMediaState = payload.media;
+    }
+    if (payload.mixer) lastMixerState = payload.mixer;
+    if (lastKeepAwakeState.active) applyKeepAwakeState();
+    renderCombined();
+  };
+
   const refreshMedia = async () => {
     if (islandSleeping || !isVisible || inFlight) return;
     inFlight = true;
     const seq = wakeSessionSeq;
     try {
+      const snap = await invoke('get_audio_media_snapshot').catch(() => null);
+      if (islandSleeping || !isVisible || seq !== wakeSessionSeq) return;
+      if (snap && typeof snap === 'object') {
+        applyUnifiedAudioPayload(snap);
+        return;
+      }
       const [media, mixer, sessions] = await Promise.all([
         invoke('get_media_state'),
         invoke('get_audio_sessions'),
         invoke('get_media_sessions').catch(() => null),
       ]);
       if (islandSleeping || !isVisible || seq !== wakeSessionSeq) return;
-      if (Array.isArray(sessions)) {
-        lastMediaSessions = sessions;
-      }
-      if (media) {
-        const nextSig = media.hasSession && media.title ? `${media.title}::${media.artist || ''}` : '';
-        if (lastTrackSig !== null && nextSig && nextSig !== lastTrackSig) {
-          armAutoHideTimer();
-        }
-        lastTrackSig = nextSig;
-        lastMediaState = media;
-      }
-      if (mixer) lastMixerState = mixer;
-      if (lastKeepAwakeState.active) applyKeepAwakeState();
-      renderCombined();
+      applyUnifiedAudioPayload({ media, mixer, mediaSessions: sessions });
     } catch {
       // ignore transient error
     } finally {
@@ -2862,9 +2858,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function wakeIsland() {
     syncAccentFromStorage();
     if (!islandSleeping && isVisible && activeLayer === 'media') {
-      if (pollTimer === null && document.visibilityState === 'visible') {
-        pollTimer = setInterval(refreshMedia, POLL_MS);
-      }
+      refreshMedia();
       refreshMicStatus();
       armAutoHideTimer();
       return;
@@ -2933,7 +2927,6 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshOutputs();
     refreshMicStatus();
     refreshKeepAwake();
-    pollTimer = setInterval(refreshMedia, POLL_MS);
     armAutoHideTimer();
   }
 
@@ -3175,12 +3168,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      stopPollTimer();
       clearRafs();
     } else if (!islandSleeping && isVisible && activeLayer === 'media') {
-      stopPollTimer();
       refreshMedia();
-      pollTimer = setInterval(refreshMedia, POLL_MS);
       armAutoHideTimer();
     } else if (!islandSleeping && isVisible && activeLayer === 'toast' && activeToast && !toastClosing) {
       toastLastTick = 0;
@@ -3194,6 +3184,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Keep Tauri listeners alive permanently during sleep so wake, notify & blacklist sync work instantly.
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen === 'function') {
+    listen('slate:audio-media-updated', (ev) => {
+      if (!islandSleeping && isVisible && ev?.payload) {
+        applyUnifiedAudioPayload(ev.payload);
+      }
+    });
     listen('slate://island-sleep', () => {
       if (notificationQueue.length > 0 && activeLayer === 'media') {
         const next = notificationQueue.shift();

@@ -1,6 +1,5 @@
 import { t } from '../i18n.js';
 import {
-  pad2,
   toLocalDateKey,
   dayIndexMon1,
   getCounterValue,
@@ -12,9 +11,8 @@ import {
 } from './model.js';
 
 const REMINDERS_SENT_KEY = 'slate_habit_reminders_sent';
-const REMINDER_INTERVAL_MS = 45_000;
 
-let reminderTimerId = null;
+let remindersInitialized = false;
 
 function readSentReminders(todayKey) {
   try {
@@ -40,80 +38,127 @@ function writeSentReminders(map) {
   }
 }
 
-export function initHabitReminders(options = {}) {
-  if (reminderTimerId !== null) return;
-  const isSleeping = typeof options.isSleeping === 'function' ? options.isSleeping : () => false;
+function shouldRemindHabitOnDate(h, dateObj, dateKey) {
+  const dow = dayIndexMon1(dateObj);
+  if (h.type === 'quit') {
+    return !isDayRelapse(h, dateKey);
+  }
+  if (h.scheduleType === 'weekly_target') {
+    return (
+      !computeWeekProgress(h, dateObj, dateKey).met &&
+      !isDayDone(h, dateKey, dateKey) &&
+      !isDaySkip(h, dateKey)
+    );
+  }
+  return (
+    h.days.includes(dow) &&
+    !isDayDone(h, dateKey, dateKey) &&
+    !isDaySkip(h, dateKey)
+  );
+}
 
-  const check = () => {
-    if (isSleeping()) return;
-    const items = loadHabits();
-    const withReminder = items.filter((h) => !h.archived && h.reminderTime);
-    if (withReminder.length === 0) return;
+function buildHabitSubtitle(h, dateKey) {
+  if (h.note) return h.note;
+  if (h.type === 'counter') {
+    const curVal = getCounterValue(h, dateKey);
+    return `${curVal} / ${h.target}${h.unit ? ` ${h.unit}` : ''}`;
+  }
+  return t('habits.reminderToastSub');
+}
 
-    const now = new Date();
-    const todayKey = toLocalDateKey(now);
-    const todayDow = dayIndexMon1(now);
-    const nowHm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-    const sent = readSentReminders(todayKey);
-    let dirty = false;
+function parseHmTodayOrTomorrow(hm, baseDate) {
+  const parts = String(hm || '').split(':');
+  const hh = Number(parts[0]);
+  const mm = Number(parts[1]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate(), hh, mm, 0, 0);
+  return d;
+}
 
-    for (const h of withReminder) {
-      if (nowHm < h.reminderTime) continue;
-      const dedupeKey = `${h.id}:${todayKey}`;
-      if (sent[dedupeKey]) continue;
+export function syncHabitBackgroundAlarms() {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke !== 'function') return;
 
-      let shouldFire = false;
-      if (h.type === 'quit') {
-        shouldFire = !isDayRelapse(h, todayKey);
-      } else if (h.scheduleType === 'weekly_target') {
-        shouldFire =
-          !computeWeekProgress(h, now, todayKey).met &&
-          !isDayDone(h, todayKey, todayKey) &&
-          !isDaySkip(h, todayKey);
-      } else {
-        shouldFire =
-          h.days.includes(todayDow) &&
-          !isDayDone(h, todayKey, todayKey) &&
-          !isDaySkip(h, todayKey);
-      }
+  const items = loadHabits();
+  const withReminder = items.filter((h) => !h.archived && h.reminderTime);
+  if (withReminder.length === 0) {
+    invoke('sync_background_alarms', { kind: 'habit', alarms: [] }).catch(() => {});
+    return;
+  }
 
-      if (!shouldFire) continue;
-      sent[dedupeKey] = true;
-      dirty = true;
+  const now = new Date();
+  const nowMs = now.getTime();
+  const todayKey = toLocalDateKey(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowKey = toLocalDateKey(tomorrow);
+  const sent = readSentReminders(todayKey);
+  const alarms = [];
 
-      const curVal = h.type === 'counter' ? getCounterValue(h, todayKey) : 0;
-      const subtitle =
-        h.note ||
-        (h.type === 'counter'
-          ? `${curVal} / ${h.target}${h.unit ? ` ${h.unit}` : ''}`
-          : t('habits.reminderToastSub'));
+  for (const h of withReminder) {
+    const todayFire = parseHmTodayOrTomorrow(h.reminderTime, now);
+    if (!todayFire) continue;
+    const todayDedupe = `${h.id}:${todayKey}`;
 
-      window.__TAURI__?.core
-        ?.invoke?.('push_island_notification', {
-          payload: {
-            id: `habit-rem-${h.id}-${todayKey}`,
-            kind: 'info',
-            title: h.title,
-            subtitle,
-            urgency: 'normal',
-            durationMs: 5500,
-            sound: 'normal',
-            interactive: false,
-            actions: [],
-          },
-        })
-        ?.catch?.(() => {});
+    if (!sent[todayDedupe] && shouldRemindHabitOnDate(h, now, todayKey)) {
+      const fireAt = todayFire.getTime() <= nowMs ? nowMs + 1_500 : todayFire.getTime();
+      alarms.push({
+        id: todayDedupe,
+        kind: 'habit',
+        fireAtEpochMs: Math.round(fireAt),
+        title: String(h.title || '').trim() || t('habits.title'),
+        body: String(buildHabitSubtitle(h, todayKey) || '').trim() || t('habits.reminderToastSub'),
+        payload: { habitId: h.id, dateKey: todayKey },
+      });
+      continue;
     }
 
-    if (dirty) writeSentReminders(sent);
-  };
+    const tomorrowFire = parseHmTodayOrTomorrow(h.reminderTime, tomorrow);
+    if (tomorrowFire && shouldRemindHabitOnDate(h, tomorrow, tomorrowKey)) {
+      alarms.push({
+        id: `${h.id}:${tomorrowKey}`,
+        kind: 'habit',
+        fireAtEpochMs: Math.round(tomorrowFire.getTime()),
+        title: String(h.title || '').trim() || t('habits.title'),
+        body: String(buildHabitSubtitle(h, tomorrowKey) || '').trim() || t('habits.reminderToastSub'),
+        payload: { habitId: h.id, dateKey: tomorrowKey },
+      });
+    }
+  }
 
-  setTimeout(check, 4_000);
-  reminderTimerId = setInterval(check, REMINDER_INTERVAL_MS);
+  invoke('sync_background_alarms', { kind: 'habit', alarms }).catch(() => {});
+}
+
+export function applyFiredHabitAlarms(records) {
+  if (!Array.isArray(records) || records.length === 0) return;
+  const todayKey = toLocalDateKey(new Date());
+  const sent = readSentReminders(todayKey);
+  let dirty = false;
+  for (const rec of records) {
+    if (!rec || rec.kind !== 'habit') continue;
+    const habitId = rec.payload?.habitId;
+    const dateKey = rec.payload?.dateKey;
+    if (habitId && dateKey) {
+      sent[`${habitId}:${dateKey}`] = true;
+      dirty = true;
+    }
+  }
+  if (dirty) writeSentReminders(sent);
+  syncHabitBackgroundAlarms();
+}
+
+export function initHabitReminders() {
+  if (remindersInitialized) return;
+  remindersInitialized = true;
+
+  setTimeout(syncHabitBackgroundAlarms, 2_500);
+  window.addEventListener('slate:habits-updated', syncHabitBackgroundAlarms);
+  window.addEventListener('slate:module-data-changed', (e) => {
+    if (e.detail?.module === 'habits') syncHabitBackgroundAlarms();
+  });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') check();
+    if (document.visibilityState === 'visible') syncHabitBackgroundAlarms();
   });
   window.addEventListener('slate:sleep-changed', (e) => {
-    if (!e.detail?.sleeping) check();
+    if (!e.detail?.sleeping) syncHabitBackgroundAlarms();
   });
 }

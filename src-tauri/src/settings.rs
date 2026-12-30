@@ -1448,6 +1448,7 @@ pub fn close_main_window(
         crate::system_app::hide_main_window_to_tray(&app);
     } else {
         tray_state.is_quitting.store(true, Ordering::SeqCst);
+        crate::power_mem::resume_all_for_exit(&app);
         crate::system_app::cleanup_tray(&app);
         app.exit(0);
     }

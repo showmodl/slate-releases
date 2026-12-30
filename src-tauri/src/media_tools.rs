@@ -1852,6 +1852,7 @@ pub async fn img_convert_batch(
     let app_clone = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _suspend_guard = crate::power_mem::acquire_suspend_blocker("img_convert_batch");
         if req.paths.is_empty() {
             return Err("No images selected".to_string());
         }
@@ -2113,6 +2114,7 @@ pub async fn media_convert_batch(
     let app_clone = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _suspend_guard = crate::power_mem::acquire_suspend_blocker("media_convert_batch");
         if paths.is_empty() {
             return Err("No images selected".to_string());
         }
@@ -2474,6 +2476,7 @@ pub async fn pdf_images_to_pdf(
     let app_clone = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _suspend_guard = crate::power_mem::acquire_suspend_blocker("pdf_images_to_pdf");
         let paths: Vec<PathBuf> = req
             .paths
             .into_iter()
@@ -2543,6 +2546,7 @@ pub async fn pdf_merge(
     let app_clone = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _suspend_guard = crate::power_mem::acquire_suspend_blocker("pdf_merge");
         let src_paths: Vec<PathBuf> = paths
             .into_iter()
             .map(|s| PathBuf::from(s.trim()))
@@ -2611,6 +2615,7 @@ pub async fn pdf_extract_pages(
     let app_clone = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _suspend_guard = crate::power_mem::acquire_suspend_blocker("pdf_extract_pages");
         let src_path = PathBuf::from(path.trim());
         if !src_path.is_file() {
             return Err("PDF file not found".to_string());

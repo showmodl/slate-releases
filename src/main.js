@@ -25,7 +25,7 @@ import {
   createSettingsGroup,
   createSettingsRow,
 } from './settings-ui.js';
-import { initHabitReminders } from './habits/reminders.js';
+import { initHabitReminders, applyFiredHabitAlarms } from './habits/reminders.js';
 const SCHEDULE_STORAGE_KEY = 'slate_schedule_v1';
 const HABITS_STORAGE_KEY = 'slate_habits_v1';
 const LINKS_STORAGE_KEY = 'slate_links_v1';
@@ -38,6 +38,8 @@ import {
   formatDeadlineCountdown,
   evaluateDeadlineScheduleItem,
   loadDeadlineNotifyDefaults,
+  getDeadlineTimestamp,
+  applyFiredPomodoroAlarms,
 } from './widgets-extra.js';
 import { openOnboarding, isTourOverlayOpen } from './onboarding.js';
 import {
@@ -234,8 +236,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let isMainSleeping = false;
   let clockIntervalId = null;
-  let topMediaIntervalId = null;
-  let topAudioSessionsIntervalId = null;
   let lastUpdateCheckAt = Date.now();
 
   // --- Индивидуальные обои и акцентный цвет (инициализируем ДО первого рендера вкладок) ---
@@ -1056,8 +1056,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // --- Живой медиаплеер SMTC, системный звук и Динамический остров ----------
   let isDraggingTopVol = false;
-  let mediaPollInFlight = false;
-  let audioSessionsPollInFlight = false;
+  let audioSnapshotInFlight = false;
+  let audioSnapshotQueued = false;
   let isMixerOpen = false;
   let mixerHideTimer = null;
   let isDraggingMasterMixer = false;
@@ -1821,42 +1821,82 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncTopIslandAudioUi();
   };
 
-  const refreshTopMedia = async () => {
-    if (isMainSleeping || document.visibilityState !== 'visible' || mediaPollInFlight) return;
-    mediaPollInFlight = true;
-    try {
-      const targetProcess = topAudioMode === 'pinned' ? pinnedAudioProcess : null;
-      const [state, sessions] = await Promise.all([
-        tauriInvoke('get_media_state', { targetProcess }),
-        tauriInvoke('get_media_sessions').catch(() => null),
-      ]);
-      if (Array.isArray(sessions)) {
-        lastMediaSessions = sessions;
+  const applyUnifiedAudioPayload = (payload) => {
+    if (!payload || typeof payload !== 'object' || isMainSleeping) {
+      return;
+    }
+    if (Array.isArray(payload.mediaSessions)) {
+      lastMediaSessions = payload.mediaSessions;
+    }
+    if (payload.mixer) {
+      lastAudioMixerState = payload.mixer;
+      if (isMixerOpen) renderAudioMixer(payload.mixer);
+    }
+    if (payload.media) {
+      let nextMedia = payload.media;
+      if (topAudioMode === 'pinned' && pinnedAudioProcess && Array.isArray(payload.mixer?.sessions)) {
+        const pinnedLow = String(pinnedAudioProcess).toLowerCase();
+        const sess = payload.mixer.sessions.find((s) => String(s.processName || '').toLowerCase() === pinnedLow);
+        if (sess) {
+          nextMedia = {
+            ...payload.media,
+            volume: sess.volume,
+            muted: sess.muted,
+            volumeTarget: sess.displayName,
+            isAppVolume: true,
+          };
+        } else {
+          nextMedia = {
+            ...payload.media,
+            volume: payload.media.systemVolume,
+            muted: payload.media.systemMuted,
+            volumeTarget: t('audio.system'),
+            isAppVolume: false,
+          };
+        }
       }
-      applyMediaState(state);
-    } catch {
-      // ignore transient error
-    } finally {
-      mediaPollInFlight = false;
+      applyMediaState(nextMedia);
+    } else if (payload.mixer) {
+      syncTopIslandAudioUi();
     }
   };
 
-  const pollTopAudioSessions = async () => {
-    if (isMainSleeping || document.visibilityState !== 'visible' || audioSessionsPollInFlight) return;
-    audioSessionsPollInFlight = true;
+  const refreshTopAudioSnapshot = async ({ force = false } = {}) => {
+    if (isMainSleeping) return;
+    if (!force && document.visibilityState !== 'visible') return;
+    if (audioSnapshotInFlight) {
+      if (force) audioSnapshotQueued = true;
+      return;
+    }
+    audioSnapshotInFlight = true;
     try {
-      const mixer = await tauriInvoke('get_audio_sessions');
-      if (mixer) {
-        lastAudioMixerState = mixer;
-        syncTopIslandAudioUi();
-        if (isMixerOpen) renderAudioMixer(mixer);
+      const targetProcess = topAudioMode === 'pinned' ? pinnedAudioProcess : null;
+      const snap = await tauriInvoke('get_audio_media_snapshot', { targetProcess }).catch(() => null);
+      if (snap && typeof snap === 'object') {
+        applyUnifiedAudioPayload(snap);
+        return;
+      }
+      const [media, mixer, mediaSessions] = await Promise.all([
+        tauriInvoke('get_media_state', { targetProcess }).catch(() => null),
+        tauriInvoke('get_audio_sessions').catch(() => null),
+        tauriInvoke('get_media_sessions').catch(() => null),
+      ]);
+      if (media || mixer || Array.isArray(mediaSessions)) {
+        applyUnifiedAudioPayload({ media, mixer, mediaSessions });
       }
     } catch {
       // ignore transient error
     } finally {
-      audioSessionsPollInFlight = false;
+      audioSnapshotInFlight = false;
+      if (audioSnapshotQueued) {
+        audioSnapshotQueued = false;
+        refreshTopAudioSnapshot({ force: true });
+      }
     }
   };
+
+  const refreshTopMedia = () => refreshTopAudioSnapshot({ force: true });
+  const pollTopAudioSessions = () => refreshTopAudioSnapshot({ force: true });
 
   const markPausedToggle = (procName, wasPlaying) => {
     if (!procName) return;
@@ -2672,9 +2712,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 280);
   });
 
+  let lastWindowRestoreAt = 0;
+  let windowRestoreSettleTimer = null;
   const handleWindowRestore = () => {
-    window.dispatchEvent(new CustomEvent('slate:layout-changed'));
-    setTimeout(() => {
+    const now = Date.now();
+    if (now - lastWindowRestoreAt >= 80) {
+      lastWindowRestoreAt = now;
+      window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+    }
+    if (windowRestoreSettleTimer !== null) clearTimeout(windowRestoreSettleTimer);
+    windowRestoreSettleTimer = setTimeout(() => {
+      windowRestoreSettleTimer = null;
       window.dispatchEvent(new CustomEvent('slate:layout-changed'));
     }, 120);
   };
@@ -5907,6 +5955,61 @@ document.addEventListener('DOMContentLoaded', async () => {
   const DEADLINE_MAX_TIMEOUT_MS = 600_000;
   const DEADLINE_MIN_TIMEOUT_MS = 1_000;
 
+  const applyFiredDeadlineAlarms = (records) => {
+    if (!Array.isArray(records) || records.length === 0) return;
+    const targets = records.filter((r) => r && r.kind === 'deadline' && r.payload?.widgetId && r.payload?.itemId);
+    if (targets.length === 0) return;
+
+    const byKey = new Map();
+    for (const r of targets) {
+      byKey.set(`${r.payload.widgetId}::${r.payload.itemId}`, r);
+    }
+
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('slate_workspace_')) continue;
+      let widgets;
+      try {
+        widgets = JSON.parse(localStorage.getItem(key) || 'null');
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(widgets)) continue;
+      let dirty = false;
+      for (const w of widgets) {
+        if (!w || w.type !== 'deadlines' || !Array.isArray(w.data?.items)) continue;
+        for (const item of w.data.items) {
+          const rec = item ? byKey.get(`${w.id}::${item.id}`) : null;
+          if (!rec) continue;
+          if (rec.payload?.toastKind === 'deadline_expired') {
+            item.expiredNotified = true;
+            dirty = true;
+            window.dispatchEvent(
+              new CustomEvent('slate:deadlines-fired', {
+                detail: { widgetId: w.id, itemId: item.id, expiredNotified: true },
+              }),
+            );
+          } else {
+            item.lastRemindedAt = Number(rec.firedAtEpochMs) || Date.now();
+            dirty = true;
+            window.dispatchEvent(
+              new CustomEvent('slate:deadlines-fired', {
+                detail: { widgetId: w.id, itemId: item.id, lastRemindedAt: item.lastRemindedAt },
+              }),
+            );
+          }
+        }
+      }
+      if (dirty) {
+        try {
+          localStorage.setItem(key, JSON.stringify(widgets));
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
   const scheduleNextDeadlineCheck = () => {
     if (deadlineScheduleTimerId !== null) {
       clearTimeout(deadlineScheduleTimerId);
@@ -5914,6 +6017,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     const now = Date.now();
+    const bgAlarms = [];
     let nearestNextAt = null;
 
     for (let i = 0; i < localStorage.length; i += 1) {
@@ -5935,37 +6039,60 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!item || item.done) continue;
           const res = evaluateDeadlineScheduleItem(item, now, deadlineDefaults);
 
-          if (res.action === 'expired') {
-            item.expiredNotified = true;
-            storageDirty = true;
-            window.dispatchEvent(
-              new CustomEvent('slate:deadlines-fired', {
-                detail: { widgetId: w.id, itemId: item.id, expiredNotified: true },
-              }),
-            );
-            tauriInvoke('push_deadline_toast', {
-              kind: 'deadline_expired',
-              title: t('deadlines.expiredToastTitle'),
-              subtitle: item.title,
-            }).catch(() => {});
-          } else if (res.action === 'remind') {
-            item.lastRemindedAt = now;
-            storageDirty = true;
-            window.dispatchEvent(
-              new CustomEvent('slate:deadlines-fired', {
-                detail: { widgetId: w.id, itemId: item.id, lastRemindedAt: now },
-              }),
-            );
-            tauriInvoke('push_deadline_toast', {
-              kind: 'deadline_reminder',
-              title: item.title,
-              subtitle: t('toast.deadlineRemaining', { time: formatDeadlineCountdown(res.msLeft) }),
-            }).catch(() => {});
+          if (!isMainSleeping && document.visibilityState === 'visible') {
+            if (res.action === 'expired') {
+              item.expiredNotified = true;
+              storageDirty = true;
+              window.dispatchEvent(
+                new CustomEvent('slate:deadlines-fired', {
+                  detail: { widgetId: w.id, itemId: item.id, expiredNotified: true },
+                }),
+              );
+              tauriInvoke('push_deadline_toast', {
+                kind: 'deadline_expired',
+                title: t('deadlines.expiredToastTitle'),
+                subtitle: item.title,
+              }).catch(() => {});
+            } else if (res.action === 'remind') {
+              item.lastRemindedAt = now;
+              storageDirty = true;
+              window.dispatchEvent(
+                new CustomEvent('slate:deadlines-fired', {
+                  detail: { widgetId: w.id, itemId: item.id, lastRemindedAt: now },
+                }),
+              );
+              tauriInvoke('push_deadline_toast', {
+                kind: 'deadline_reminder',
+                title: item.title,
+                subtitle: t('toast.deadlineRemaining', { time: formatDeadlineCountdown(res.msLeft) }),
+              }).catch(() => {});
+            }
           }
 
           if (res.nextCheckAt !== null && Number.isFinite(res.nextCheckAt)) {
             nearestNextAt =
               nearestNextAt === null ? res.nextCheckAt : Math.min(nearestNextAt, res.nextCheckAt);
+            if (res.nextCheckAt > now && res.nextCheckAt - now <= 7 * 86_400_000) {
+              const dueTs = getDeadlineTimestamp(item);
+              const isExpireTick = Number.isFinite(dueTs) && Math.abs(res.nextCheckAt - dueTs) <= 2_000;
+              const safeItemTitle = String(item.title || '').trim() || t('deadlines.expiredToastTitle');
+              bgAlarms.push({
+                id: `${w.id}:${item.id}:${isExpireTick ? 'exp' : 'rem'}`,
+                kind: 'deadline',
+                fireAtEpochMs: Math.round(res.nextCheckAt),
+                title: isExpireTick ? t('deadlines.expiredToastTitle') : safeItemTitle,
+                body: isExpireTick
+                  ? safeItemTitle
+                  : t('toast.deadlineRemaining', {
+                      time: formatDeadlineCountdown(Math.max(0, (Number.isFinite(dueTs) ? dueTs : res.nextCheckAt) - res.nextCheckAt)),
+                    }),
+                payload: {
+                  widgetId: w.id,
+                  itemId: item.id,
+                  toastKind: isExpireTick ? 'deadline_expired' : 'deadline_reminder',
+                },
+              });
+            }
           }
         }
       }
@@ -5979,10 +6106,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    if (nearestNextAt !== null) {
+    bgAlarms.sort((a, b) => a.fireAtEpochMs - b.fireAtEpochMs);
+    tauriInvoke('sync_background_alarms', {
+      kind: 'deadline',
+      alarms: bgAlarms.slice(0, 32),
+    }).catch(() => {});
+
+    if (nearestNextAt !== null && !isMainSleeping && document.visibilityState === 'visible') {
+      const hasTauri = typeof window.__TAURI__?.core?.invoke === 'function';
+      const bgGraceMs =
+        hasTauri && bgAlarms.some((a) => Math.abs(a.fireAtEpochMs - nearestNextAt) <= 1_000)
+          ? 1_500
+          : 0;
       const waitMs = Math.max(
         DEADLINE_MIN_TIMEOUT_MS,
-        Math.min(DEADLINE_MAX_TIMEOUT_MS, nearestNextAt - Date.now()),
+        Math.min(DEADLINE_MAX_TIMEOUT_MS, nearestNextAt - Date.now() + bgGraceMs),
       );
       deadlineScheduleTimerId = setTimeout(scheduleNextDeadlineCheck, waitMs);
     }
@@ -6055,26 +6193,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (clockIntervalId === null) {
       clockIntervalId = setInterval(updateClock, 1000);
     }
-    if (topMediaIntervalId === null) {
-      topMediaIntervalId = setInterval(refreshTopMedia, 1500);
-    }
-    if (topAudioSessionsIntervalId === null) {
-      topAudioSessionsIntervalId = setInterval(pollTopAudioSessions, 700);
-    }
   };
 
   const stopMainActiveTimers = () => {
     if (clockIntervalId !== null) {
       clearInterval(clockIntervalId);
       clockIntervalId = null;
-    }
-    if (topMediaIntervalId !== null) {
-      clearInterval(topMediaIntervalId);
-      topMediaIntervalId = null;
-    }
-    if (topAudioSessionsIntervalId !== null) {
-      clearInterval(topAudioSessionsIntervalId);
-      topAudioSessionsIntervalId = null;
     }
   };
 
@@ -6167,21 +6291,33 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isMoreMenuOpen) closeMoreMenu(true);
       window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: true } }));
     } else {
-      window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: false } }));
-      updateClock();
-      checkAllWorkspaceDeadlines();
-      if (isPureGamesSpace(getSpaceById(activeSpaceId))) {
-        ensureGamesInitialized(document.getElementById(`grid-${activeSpaceId}`));
-      }
+      const safeWakeStep = (fn) => {
+        try {
+          fn();
+        } catch (err) {
+          console.error('Slate: wake step failed:', err);
+        }
+      };
+      safeWakeStep(() =>
+        window.dispatchEvent(new CustomEvent('slate:sleep-changed', { detail: { sleeping: false } })),
+      );
+      safeWakeStep(updateClock);
+      safeWakeStep(scheduleNextDeadlineCheck);
+      safeWakeStep(() => {
+        if (isPureGamesSpace(getSpaceById(activeSpaceId))) {
+          ensureGamesInitialized(document.getElementById(`grid-${activeSpaceId}`));
+        }
+      });
       if (document.visibilityState === 'visible') {
-        startMainActiveTimers();
-        scheduleStartupTour();
+        safeWakeStep(startMainActiveTimers);
+        safeWakeStep(scheduleStartupTour);
       }
-      refreshTopMedia();
-      pollTopAudioSessions();
-      if (Date.now() - lastUpdateCheckAt >= UPDATE_CHECK_INTERVAL_MS) {
-        runUpdateCheck({ silent: true });
-      }
+      safeWakeStep(() => refreshTopAudioSnapshot({ force: true }));
+      safeWakeStep(() => {
+        if (Date.now() - lastUpdateCheckAt >= UPDATE_CHECK_INTERVAL_MS) {
+          runUpdateCheck({ silent: true });
+        }
+      });
     }
   };
 
@@ -6322,8 +6458,41 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   window.__TAURI__?.event?.listen?.('slate://main-wake', () => {
     setMainSleeping(false);
+    refreshTopAudioSnapshot({ force: true });
     renderKeepAwakeTopUi();
     refreshTopMicStatus();
+  });
+  window.__TAURI__?.event?.listen?.('slate:audio-media-updated', (ev) => {
+    if (!isMainSleeping && ev?.payload) {
+      applyUnifiedAudioPayload(ev.payload);
+    }
+  });
+  window.__TAURI__?.event?.listen?.('slate:bg-alarm-fired', (ev) => {
+    const rec = ev?.payload;
+    if (!rec) return;
+    if (rec.kind === 'pomodoro') applyFiredPomodoroAlarms([rec]);
+    else if (rec.kind === 'habit') applyFiredHabitAlarms([rec]);
+    else if (rec.kind === 'deadline') {
+      applyFiredDeadlineAlarms([rec]);
+      scheduleNextDeadlineCheck();
+    }
+  });
+  window.__TAURI__?.event?.listen?.('slate:sync-state', (ev) => {
+    const data = ev?.payload;
+    if (!data || typeof data !== 'object') return;
+    if (Array.isArray(data.firedAlarms) && data.firedAlarms.length > 0) {
+      applyFiredPomodoroAlarms(data.firedAlarms);
+      applyFiredHabitAlarms(data.firedAlarms);
+      applyFiredDeadlineAlarms(data.firedAlarms);
+      scheduleNextDeadlineCheck();
+    }
+    if (data.audio) {
+      applyUnifiedAudioPayload(data.audio);
+    } else {
+      refreshTopAudioSnapshot({ force: true });
+    }
+    updateClock();
+    window.dispatchEvent(new CustomEvent('slate:sync-state', { detail: data }));
   });
   window.__TAURI__?.event?.listen?.('slate://mic-mute-changed', (ev) => {
     if (ev?.payload) applyTopMicStatus(ev.payload);
@@ -6431,8 +6600,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (isMainSleeping) setMainSleeping(false);
       updateClock();
       startMainActiveTimers();
-      refreshTopMedia();
-      pollTopAudioSessions();
+      refreshTopAudioSnapshot({ force: true });
       scheduleStartupTour();
     }
   });
@@ -6447,14 +6615,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         setMainSleeping(true);
       } else {
         if (isMainSleeping) setMainSleeping(false);
-        refreshTopMedia();
-        pollTopAudioSessions();
+        refreshTopAudioSnapshot({ force: true });
         scheduleStartupTour();
       }
     })
     .catch(() => {
-      refreshTopMedia();
-      pollTopAudioSessions();
+      refreshTopAudioSnapshot({ force: true });
       scheduleStartupTour();
     });
 });

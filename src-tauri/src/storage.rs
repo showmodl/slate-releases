@@ -677,6 +677,7 @@ pub fn storage_save(
     entries: HashMap<String, String>,
     updated_at_ms: u64,
 ) -> Result<StorageStats, String> {
+    let _suspend_guard = crate::power_mem::acquire_suspend_blocker("storage_save");
     let _guard = lock_storage();
     let (dir, _) = resolve_active_dir(&app)?;
     let (today, _) = local_date_and_stamp();
@@ -702,6 +703,7 @@ pub fn storage_restore_backup(
     app: tauri::AppHandle,
     filename: String,
 ) -> Result<HashMap<String, String>, String> {
+    let _suspend_guard = crate::power_mem::acquire_suspend_blocker("storage_restore");
     let _guard = lock_storage();
     let (dir, _) = resolve_active_dir(&app)?;
     let (_, stamp) = local_date_and_stamp();

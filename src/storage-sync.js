@@ -193,6 +193,21 @@ function installStorageHooks() {
   window.addEventListener('beforeunload', () => {
     if (debounceTimerId !== null) flushStorageSync();
   });
+
+  window.__TAURI__?.event?.listen?.('slate:before-suspend', async (ev) => {
+    const token = Number(ev?.payload?.token) || 0;
+    try {
+      await flushStorageSync();
+    } finally {
+      if (token > 0) {
+        invokeTauri('confirm_before_suspend_flushed', { token }).catch(() => {});
+      }
+    }
+  });
+}
+
+export function hasPendingStorageSync() {
+  return debounceTimerId !== null || flushInFlight || pendingFlush;
 }
 
 export function getStorageSyncMeta() {

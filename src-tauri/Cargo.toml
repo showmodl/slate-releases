@@ -39,6 +39,8 @@ getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.58"
+webview2-com = "0.39"
+wv2-windows-core = { package = "windows-core", version = "0.62" }
 windows = { version = "0.58", features = [
     "Foundation",
     "Foundation_Collections",

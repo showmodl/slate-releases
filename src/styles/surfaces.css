@@ -4039,6 +4039,20 @@
   color: #6b4f1d;
 }
 
+:root[data-surface="soft-paper"] .slate-diag-mem-blockers {
+  background: rgba(180, 120, 20, 0.1);
+  border-color: rgba(146, 98, 20, 0.28);
+  color: #6b4f1d;
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-list::-webkit-scrollbar-thumb {
+  background: rgba(38, 35, 31, 0.2);
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(38, 35, 31, 0.34);
+}
+
 :root[data-surface="soft-paper"] :is(.ai-webhost-sleep, .web-sleep-state) {
   background: var(--paper-card);
   color: var(--paper-ink);

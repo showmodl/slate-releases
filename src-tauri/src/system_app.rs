@@ -80,6 +80,7 @@ pub fn show_main_window(app: &tauri::AppHandle) {
             let already_visible = main_win.is_visible().unwrap_or(false)
                 && !main_win.is_minimized().unwrap_or(false);
             if already_visible {
+                crate::surface::sync_main_window_corners(&main_win);
                 let _ = main_win.set_focus();
                 crate::power_mem::emit_main_sync_state(app);
                 return;

@@ -943,6 +943,40 @@ fn set_window_physical_bounds(
 ) {
     let _ = window.set_position(Position::Physical(pos));
     let _ = window.set_size(Size::Physical(size));
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+            SWP_NOZORDER,
+        };
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0);
+            let target_right = pos.x.saturating_add(size.width as i32);
+            let target_bottom = pos.y.saturating_add(size.height as i32);
+            let mut rect = RECT::default();
+            let needs_snap = unsafe {
+                GetWindowRect(hwnd, &mut rect).is_ok()
+                    && (rect.left != pos.x
+                        || rect.top != pos.y
+                        || rect.right != target_right
+                        || rect.bottom != target_bottom)
+            };
+            if needs_snap {
+                unsafe {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        pos.x,
+                        pos.y,
+                        size.width as i32,
+                        size.height as i32,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+                    );
+                }
+            }
+        }
+    }
 }
 
 pub fn force_apply_borderless_bounds(window: &tauri::Window, target_monitor: Option<&str>) {
@@ -955,6 +989,7 @@ pub fn force_apply_borderless_bounds(window: &tauri::Window, target_monitor: Opt
         let _ = window.unminimize();
     }
     set_window_physical_bounds(window, pos, size);
+    crate::surface::sync_main_window_corners(window);
 }
 
 pub fn apply_borderless_bounds(window: &tauri::Window, target_monitor: Option<&str>) {
@@ -967,11 +1002,13 @@ pub fn apply_borderless_bounds(window: &tauri::Window, target_monitor: Option<&s
         return;
     }
     let cur_pos = window.outer_position().ok();
-    let cur_size = window.inner_size().ok();
-    if cur_pos != Some(pos) || cur_size != Some(size) {
+    let cur_outer = window.outer_size().ok();
+    let cur_inner = window.inner_size().ok();
+    if cur_pos != Some(pos) || cur_outer != Some(size) || cur_inner != Some(size) {
         set_window_physical_bounds(window, pos, size);
         let _ = window.emit("slate:layout-changed", ());
     }
+    crate::surface::sync_main_window_corners(window);
 }
 
 struct SettleGuard;
@@ -1024,8 +1061,10 @@ mod display_hook {
     use tauri::Manager;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, HTCLIENT, HTCLOSE,
-        HTMAXBUTTON, HTMINBUTTON, HTSYSMENU, WM_DISPLAYCHANGE, WM_NCHITTEST, WNDPROC,
+        CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, HTBORDER, HTBOTTOM,
+        HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON,
+        HTMINBUTTON, HTRIGHT, HTSYSMENU, HTTOP, HTTOPLEFT, HTTOPRIGHT, WM_DISPLAYCHANGE,
+        WM_NCHITTEST, WNDPROC,
     };
 
     static MAIN_APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -1048,6 +1087,23 @@ mod display_hook {
         if msg == WM_NCHITTEST {
             let hit = result.0 as u32;
             if hit == HTCLOSE || hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTSYSMENU {
+                return LRESULT(HTCLIENT as isize);
+            }
+            if crate::surface::is_main_corner_square()
+                && matches!(
+                    hit,
+                    HTCAPTION
+                        | HTBORDER
+                        | HTLEFT
+                        | HTRIGHT
+                        | HTTOP
+                        | HTTOPLEFT
+                        | HTTOPRIGHT
+                        | HTBOTTOM
+                        | HTBOTTOMLEFT
+                        | HTBOTTOMRIGHT
+                )
+            {
                 return LRESULT(HTCLIENT as isize);
             }
         }

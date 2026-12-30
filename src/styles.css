@@ -671,6 +671,44 @@ body, html {
   transform: scale(0.92);
 }
 
+/* Maximized / borderless-fullscreen: square corners, opaque top bar, Fitts's Law corner close hit-area */
+:root.window-maximized,
+:root[data-window-maximized="true"],
+:root.window-maximized body,
+:root[data-window-maximized="true"] body,
+:root.window-maximized .app-shell,
+:root[data-window-maximized="true"] .app-shell,
+:root.window-maximized .top-bar,
+:root[data-window-maximized="true"] .top-bar,
+:root.window-maximized .workspace-wallpaper-layer,
+:root[data-window-maximized="true"] .workspace-wallpaper-layer,
+:root.window-maximized .workspace-wallpaper-dim,
+:root[data-window-maximized="true"] .workspace-wallpaper-dim {
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+
+:root.window-maximized .top-bar,
+:root[data-window-maximized="true"] .top-bar {
+  background: #0f1118;
+  pointer-events: auto;
+}
+
+:root.window-maximized .top-close-btn,
+:root[data-window-maximized="true"] .top-close-btn {
+  position: relative;
+}
+
+:root.window-maximized .top-close-btn::after,
+:root[data-window-maximized="true"] .top-close-btn::after {
+  content: "";
+  position: absolute;
+  top: -18px;
+  right: -18px;
+  bottom: 0;
+  left: 0;
+}
+
 @media (max-width: 1480px) {
   .top-bar {
     gap: 10px;

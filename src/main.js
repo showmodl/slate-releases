@@ -2050,9 +2050,85 @@ document.addEventListener('DOMContentLoaded', async () => {
         : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ai-drawer-offset')) || 0;
     document.documentElement.style.setProperty('--slate-ai-inset', `${raw}px`);
   };
+  const applyWindowMaximizedAttr = (isMax) => {
+    const val = Boolean(isMax);
+    document.documentElement.classList.toggle('window-maximized', val);
+    document.documentElement.setAttribute('data-window-maximized', val ? 'true' : 'false');
+  };
+
+  let winMaxSyncInFlight = false;
+  let winMaxSyncPending = false;
+  let winMaxResizeTimer = null;
+  const syncWindowMaximizedState = async () => {
+    if (winMaxSyncInFlight) {
+      winMaxSyncPending = true;
+      return;
+    }
+    winMaxSyncInFlight = true;
+    try {
+      const fromRust = await tauriInvoke('get_main_window_maximized');
+      if (typeof fromRust === 'boolean') {
+        applyWindowMaximizedAttr(fromRust);
+        return;
+      }
+      const appWin = window.__TAURI__?.window?.getCurrentWindow?.();
+      if (!appWin) return;
+      if (await appWin.isMaximized?.()) {
+        applyWindowMaximizedAttr(true);
+        return;
+      }
+      const [outerPos, outerSize, monitor] = await Promise.all([
+        appWin.outerPosition?.(),
+        appWin.outerSize?.(),
+        window.__TAURI__?.window?.currentMonitor?.(),
+      ]);
+      if (outerPos && outerSize && monitor?.position && monitor?.size) {
+        const tol = 2;
+        const matches = (ax, ay, aw, ah) =>
+          Math.abs(outerPos.x - ax) <= tol &&
+          Math.abs(outerPos.y - ay) <= tol &&
+          Math.abs(outerPos.x + outerSize.width - (ax + aw)) <= tol &&
+          Math.abs(outerPos.y + outerSize.height - (ay + ah)) <= tol;
+        const wa = monitor.workArea;
+        const expanded =
+          matches(monitor.position.x, monitor.position.y, monitor.size.width, monitor.size.height) ||
+          (wa?.position &&
+            wa?.size &&
+            matches(wa.position.x, wa.position.y, wa.size.width, wa.size.height));
+        applyWindowMaximizedAttr(Boolean(expanded));
+      } else {
+        applyWindowMaximizedAttr(false);
+      }
+    } catch {
+      // ignore transient window query errors
+    } finally {
+      winMaxSyncInFlight = false;
+      if (winMaxSyncPending) {
+        winMaxSyncPending = false;
+        syncWindowMaximizedState();
+      }
+    }
+  };
+  const scheduleWindowMaximizedSync = () => {
+    if (winMaxResizeTimer !== null) clearTimeout(winMaxResizeTimer);
+    winMaxResizeTimer = setTimeout(() => {
+      winMaxResizeTimer = null;
+      syncWindowMaximizedState();
+    }, 60);
+  };
+
   syncTopbarHeightVar();
   syncAiInsetVar();
-  window.addEventListener('resize', syncTopbarHeightVar);
+  syncWindowMaximizedState();
+  window.addEventListener('resize', () => {
+    syncTopbarHeightVar();
+    scheduleWindowMaximizedSync();
+  });
+  window.addEventListener('slate:layout-changed', scheduleWindowMaximizedSync);
+  window.__TAURI__?.window?.getCurrentWindow?.()?.onResized?.(scheduleWindowMaximizedSync)?.catch?.(() => {});
+  window.__TAURI__?.event?.listen?.('slate:window-maximized-changed', (ev) => {
+    applyWindowMaximizedAttr(Boolean(ev?.payload));
+  });
   window.addEventListener('slate:ai-drawer-changed', (e) => syncAiInsetVar(e.detail));
   window.addEventListener('slate:layout-drag', (e) => {
     document.body.classList.toggle(

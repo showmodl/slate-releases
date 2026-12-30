@@ -2,8 +2,46 @@
 //! transparent backdrop hacks), and strictly off-UI-thread Material You color extraction.
 
 use serde::Serialize;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
+
+/// Tracks last applied corner state for `"main"`: 0 = unknown, 1 = square (expanded), 2 = rounded.
+static LAST_MAIN_CORNER_STATE: AtomicU8 = AtomicU8::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PhysicalRectI32 {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+fn rect_from_pos_size(x: i32, y: i32, w: u32, h: u32) -> PhysicalRectI32 {
+    PhysicalRectI32 {
+        left: x,
+        top: y,
+        right: x.saturating_add(w as i32),
+        bottom: y.saturating_add(h as i32),
+    }
+}
+
+fn rect_matches_area(win: PhysicalRectI32, area: PhysicalRectI32, tolerance: i32) -> bool {
+    (win.left - area.left).abs() <= tolerance
+        && (win.top - area.top).abs() <= tolerance
+        && (win.right - area.right).abs() <= tolerance
+        && (win.bottom - area.bottom).abs() <= tolerance
+}
+
+fn is_rect_expanded_for_monitor(
+    win: PhysicalRectI32,
+    monitor_full: PhysicalRectI32,
+    monitor_work: PhysicalRectI32,
+) -> bool {
+    const TOLERANCE_PX: i32 = 2;
+    rect_matches_area(win, monitor_full, TOLERANCE_PX)
+        || rect_matches_area(win, monitor_work, TOLERANCE_PX)
+}
 
 use crate::settings::{save_settings_atomic, AppSettings, SettingsState};
 
@@ -313,12 +351,16 @@ mod win_surface {
         ExifOrientationMode,
     };
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
-    use windows::Win32::Foundation::{S_FALSE, S_OK};
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+    use windows::Win32::Foundation::{RECT, S_FALSE, S_OK};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWINDOWATTRIBUTE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWM_WINDOW_CORNER_PREFERENCE,
+    };
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     use windows::Win32::UI::WindowsAndMessaging::{
-        SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        GetWindowRect, SystemParametersInfoW, SPI_GETDESKWALLPAPER,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     };
 
     const DWMWA_USE_IMMERSIVE_DARK_MODE_ID: i32 = 20;
@@ -363,6 +405,39 @@ mod win_surface {
                 eprintln!("Slate surface: DWM dark mode skipped ({err})");
             }
         }
+    }
+
+    pub fn apply_window_corner_preference(win: &tauri::Window, square: bool) {
+        let Ok(raw_hwnd) = win.hwnd() else {
+            return;
+        };
+        let hwnd = windows::Win32::Foundation::HWND(raw_hwnd.0);
+        let pref: DWM_WINDOW_CORNER_PREFERENCE = if square {
+            DWMWCP_DONOTROUND
+        } else {
+            DWMWCP_ROUND
+        };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&pref as *const DWM_WINDOW_CORNER_PREFERENCE).cast::<c_void>(),
+                std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+            );
+        }
+    }
+
+    pub fn get_window_outer_rect(win: &tauri::Window) -> Option<super::PhysicalRectI32> {
+        let raw_hwnd = win.hwnd().ok()?;
+        let hwnd = windows::Win32::Foundation::HWND(raw_hwnd.0);
+        let mut rect = RECT::default();
+        let ok = unsafe { GetWindowRect(hwnd, &mut rect).is_ok() };
+        ok.then_some(super::PhysicalRectI32 {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        })
     }
 
     fn read_wallpaper_path() -> Option<PathBuf> {
@@ -498,6 +573,12 @@ mod win_surface {
     use std::time::Duration;
 
     pub fn apply_window_dark_mode(_win: &tauri::WebviewWindow, _shell: &str) {}
+
+    pub fn apply_window_corner_preference(_win: &tauri::Window, _square: bool) {}
+
+    pub fn get_window_outer_rect(_win: &tauri::Window) -> Option<super::PhysicalRectI32> {
+        None
+    }
 
     pub fn read_windows_accent_or_default() -> (String, &'static str) {
         (DEFAULT_FALLBACK_SEED.to_string(), "default")
@@ -637,6 +718,67 @@ pub fn apply_initial_surface(app: &tauri::AppHandle, settings: &AppSettings) {
                 let _ = app_bg.emit("surface-changed", &payload);
             });
     }
+}
+
+/// Returns true if the `"main"` window is maximized, fullscreen, or fills its monitor/work area
+/// within 2 physical pixels (borderless fullscreen mode).
+pub fn is_main_window_expanded(window: &tauri::Window) -> bool {
+    if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        return true;
+    }
+    let Some(win_rect) = window
+        .outer_position()
+        .ok()
+        .zip(window.outer_size().ok())
+        .map(|(p, s)| rect_from_pos_size(p.x, p.y, s.width, s.height))
+        .or_else(|| win_surface::get_window_outer_rect(window))
+    else {
+        return false;
+    };
+    let Some(monitor) = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+    else {
+        return false;
+    };
+    let mp = monitor.position();
+    let ms = monitor.size();
+    let wa = monitor.work_area();
+    let full = rect_from_pos_size(mp.x, mp.y, ms.width, ms.height);
+    let work = rect_from_pos_size(wa.position.x, wa.position.y, wa.size.width, wa.size.height);
+    is_rect_expanded_for_monitor(win_rect, full, work)
+}
+
+pub fn is_main_corner_square() -> bool {
+    LAST_MAIN_CORNER_STATE.load(Ordering::Relaxed) == 1
+}
+
+/// Syncs Win11 DWM corner rounding (`DWMWCP_DONOTROUND` when expanded, `DWMWCP_ROUND` when floating),
+/// enforces opaque WebView2 background when entering expanded mode, and notifies frontend.
+pub fn sync_main_window_corners(window: &tauri::Window) -> bool {
+    let expanded = is_main_window_expanded(window);
+    win_surface::apply_window_corner_preference(window, expanded);
+    let next_state = if expanded { 1u8 } else { 2u8 };
+    let prev = LAST_MAIN_CORNER_STATE.swap(next_state, Ordering::SeqCst);
+    if expanded && prev != 1 {
+        let app = window.app_handle();
+        crate::power_mem::apply_main_webview_bg_color(app, current_main_bg_rgb(app));
+    }
+    if prev != next_state {
+        let _ = window
+            .app_handle()
+            .emit_to("main", "slate:window-maximized-changed", expanded);
+    }
+    expanded
+}
+
+#[tauri::command]
+pub fn get_main_window_maximized(app: tauri::AppHandle) -> bool {
+    app.get_window("main")
+        .map(|w| is_main_window_expanded(&w))
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -1021,5 +1163,43 @@ mod tests {
         let _ = std::fs::remove_file(&corrupt);
         assert!(normalize_hex_color(&hex_corrupt).is_some());
         assert_ne!(src_corrupt, "wallpaper");
+    }
+
+    #[test]
+    fn test_rect_fills_monitor_or_work_area_with_tolerance() {
+        let full = super::rect_from_pos_size(0, 0, 1920, 1080);
+        let work = super::rect_from_pos_size(0, 0, 1920, 1032);
+
+        assert!(super::is_rect_expanded_for_monitor(full, full, work));
+        assert!(super::is_rect_expanded_for_monitor(work, full, work));
+
+        let within_tol = super::PhysicalRectI32 {
+            left: 1,
+            top: 0,
+            right: 1918,
+            bottom: 1034,
+        };
+        assert!(super::is_rect_expanded_for_monitor(within_tol, full, work));
+
+        let gap_3px = super::PhysicalRectI32 {
+            left: 3,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert!(!super::is_rect_expanded_for_monitor(gap_3px, full, work));
+
+        // Negative-origin secondary monitor
+        let left_full = super::rect_from_pos_size(-1920, 0, 1920, 1080);
+        let left_work = super::rect_from_pos_size(-1920, 0, 1920, 1040);
+        assert!(super::is_rect_expanded_for_monitor(
+            super::rect_from_pos_size(-1920, 0, 1920, 1040),
+            left_full,
+            left_work
+        ));
+
+        // Floating window must keep rounded corners
+        let floating = super::rect_from_pos_size(120, 80, 1280, 720);
+        assert!(!super::is_rect_expanded_for_monitor(floating, full, work));
     }
 }

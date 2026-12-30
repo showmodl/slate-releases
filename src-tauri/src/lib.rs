@@ -232,6 +232,7 @@ pub fn run() {
 
             if let Some(main_win) = app.get_window("main") {
                 settings::install_display_change_hook(app.handle(), &main_win);
+                surface::sync_main_window_corners(&main_win);
             }
 
             let is_minimized = std::env::args().any(|a| a == "--minimized");
@@ -272,6 +273,11 @@ pub fn run() {
                     let target = window.state::<settings::SettingsState>().target_monitor();
                     settings::apply_borderless_bounds(window, target.as_deref());
                     settings::schedule_borderless_settle(window.app_handle().clone());
+                }
+            }
+            tauri::WindowEvent::Resized(_) => {
+                if window.label() == "main" {
+                    surface::sync_main_window_corners(window);
                 }
             }
             tauri::WindowEvent::ScaleFactorChanged { .. } => {
@@ -511,6 +517,7 @@ pub fn run() {
             surface::surface_set_shell,
             surface::surface_apply_runtime,
             surface::surface_refresh_wallpaper_color,
+            surface::get_main_window_maximized,
             drop_studio::generate_qr_svg,
             drop_studio::drop_server_start,
             drop_studio::drop_server_stop,

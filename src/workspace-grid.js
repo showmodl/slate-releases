@@ -164,6 +164,11 @@ const webClipSettingsOpenSet = new Set();
 const webPanelStatusMap = new Map();
 const webPanelReplayMap = new Map();
 const webClipLogOpenSet = new Set();
+const webPanelSleepingSet = new Set();
+const webPanelHiddenSinceMap = new Map();
+let autoSleepWebPanels = Boolean(window.__slateAutoSleepWebPanels);
+let webPanelAutoSleepTimer = null;
+const WEB_PANEL_AUTO_SLEEP_MS = 30 * 60 * 1000;
 let panelRetryTimer = null;
 
 let isLayoutDragging = false;
@@ -373,6 +378,40 @@ function scheduleDeferredPanelRetry(delayMs = 180) {
   }, delayMs);
 }
 
+function syncWebPanelAutoSleepTimer() {
+  if (!autoSleepWebPanels || createdPanels.size === 0) {
+    if (webPanelAutoSleepTimer !== null) {
+      clearInterval(webPanelAutoSleepTimer);
+      webPanelAutoSleepTimer = null;
+    }
+    return;
+  }
+  if (webPanelAutoSleepTimer !== null) return;
+  webPanelAutoSleepTimer = setInterval(() => {
+    if (!autoSleepWebPanels || createdPanels.size === 0) {
+      syncWebPanelAutoSleepTimer();
+      return;
+    }
+    const now = Date.now();
+    for (const [widgetId, since] of Array.from(webPanelHiddenSinceMap.entries())) {
+      const panelId = getWebPanelId(widgetId);
+      if (!createdPanels.has(panelId)) {
+        webPanelHiddenSinceMap.delete(widgetId);
+        continue;
+      }
+      if (now - since >= WEB_PANEL_AUTO_SLEEP_MS) {
+        webPanelSleepingSet.add(widgetId);
+        removeWebPanel(widgetId);
+        for (const st of spaces.values()) {
+          const ui = st.webClipUiMap?.get(widgetId);
+          if (ui?.updatePlaceholder) ui.updatePlaceholder();
+        }
+      }
+    }
+    syncWebPanelAutoSleepTimer();
+  }, 60_000);
+}
+
 function removeWebPanel(widgetId) {
   if (!widgetId) return;
   const panelId = getWebPanelId(widgetId);
@@ -385,6 +424,8 @@ function removeWebPanel(widgetId) {
   webPanelStatusMap.delete(widgetId);
   webPanelReplayMap.delete(widgetId);
   webClipLogOpenSet.delete(widgetId);
+  webPanelHiddenSinceMap.delete(widgetId);
+  syncWebPanelAutoSleepTimer();
   queuePanelInvoke('remove_web_panel', { id: panelId });
 }
 
@@ -671,6 +712,14 @@ function syncAllWebPanels() {
         cardEl?.classList.contains('is-entering') || cardEl?.classList.contains('is-animating-bounds')
       );
 
+      if (isWebClipWidget && webPanelSleepingSet.has(widget.id)) {
+        if (occludedEl) occludedEl.hidden = true;
+        if (createdPanels.has(panelId) || panelCache.has(panelId)) {
+          removeWebPanel(widget.id);
+        }
+        continue;
+      }
+
       if (!url) {
         if (occludedEl) occludedEl.hidden = true;
         if (createdPanels.has(panelId) || panelCache.has(panelId)) {
@@ -724,6 +773,7 @@ function syncAllWebPanels() {
           rect.width >= MIN_PANEL_VISIBLE_PX &&
           rect.height >= MIN_PANEL_VISIBLE_PX
         ) {
+          webPanelHiddenSinceMap.delete(widget.id);
           syncPanelVisibility(
             panelId,
             {
@@ -741,6 +791,7 @@ function syncAllWebPanels() {
             },
             isWebClipWidget ? widget.id : null
           );
+          syncWebPanelAutoSleepTimer();
           continue;
         }
         if (rect.width < MIN_PANEL_VISIBLE_PX || rect.height < MIN_PANEL_VISIBLE_PX) {
@@ -749,6 +800,9 @@ function syncAllWebPanels() {
       }
 
       if (createdPanels.has(panelId) || panelCache.get(panelId)?.visible) {
+        if (!webPanelHiddenSinceMap.has(widget.id)) {
+          webPanelHiddenSinceMap.set(widget.id, Date.now());
+        }
         syncPanelVisibility(
           panelId,
           {
@@ -2437,6 +2491,13 @@ function renderWebClipBody(bodyEl, widget, state) {
   addTabBtn.className = 'webclip-tab-add';
   addTabBtn.textContent = '+';
 
+  const sleepBtn = document.createElement('button');
+  sleepBtn.type = 'button';
+  sleepBtn.className = 'webclip-tool-btn';
+  sleepBtn.appendChild(
+    makeWebClipSvg([['path', { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' }]])
+  );
+
   const reloadBtn = document.createElement('button');
   reloadBtn.type = 'button';
   reloadBtn.className = 'webclip-tool-btn';
@@ -2462,7 +2523,7 @@ function renderWebClipBody(bodyEl, widget, state) {
     ])
   );
 
-  actionsEl.append(addTabBtn, reloadBtn, settingsBtn);
+  actionsEl.append(addTabBtn, sleepBtn, reloadBtn, settingsBtn);
   toolbar.append(tabsStrip, actionsEl);
 
   // In-flow settings drawer sitting ABOVE the native WebView2 viewport (never occluded).
@@ -2727,8 +2788,25 @@ function renderWebClipBody(bodyEl, widget, state) {
     presetsEl.appendChild(chip);
   }
 
+  const sleepEl = document.createElement('div');
+  sleepEl.className = 'web-sleep-state';
+  sleepEl.hidden = true;
+  const sleepIcon = document.createElement('div');
+  sleepIcon.className = 'web-sleep-icon';
+  sleepIcon.appendChild(
+    makeWebClipSvg([['path', { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' }]], 22)
+  );
+  const sleepTitleEl = document.createElement('div');
+  sleepTitleEl.className = 'web-sleep-title';
+  const sleepDescEl = document.createElement('div');
+  sleepDescEl.className = 'web-sleep-desc';
+  const sleepWakeBtn = document.createElement('button');
+  sleepWakeBtn.type = 'button';
+  sleepWakeBtn.className = 'slate-btn slate-btn-sm slate-btn-primary';
+  sleepEl.append(sleepIcon, sleepTitleEl, sleepDescEl, sleepWakeBtn);
+
   setupEl.append(setupTitle, setupDesc, setupForm, presetsEl);
-  webHostEl.append(loadingEl, errorEl, setupEl, occludedBtn);
+  webHostEl.append(loadingEl, errorEl, sleepEl, setupEl, occludedBtn);
   viewportShell.appendChild(webHostEl);
 
   state.webHostMap.set(widget.id, webHostEl);
@@ -2776,11 +2854,13 @@ function renderWebClipBody(bodyEl, widget, state) {
   const syncLoadState = () => {
     const hasUrl = Boolean(widget.data.url);
     const isAdding = !hasUrl || webClipAddingTabSet.has(widget.id);
+    const isSleeping = !isAdding && hasUrl && webPanelSleepingSet.has(widget.id);
     const ls = webPanelStatusMap.get(widget.id);
-    const isError = !isAdding && hasUrl && ls?.status === 'error';
-    const isLoading = !isAdding && hasUrl && !isError && ls?.status === 'loading';
+    const isError = !isAdding && !isSleeping && hasUrl && ls?.status === 'error';
+    const isLoading = !isAdding && !isSleeping && hasUrl && !isError && ls?.status === 'loading';
 
-    loadingEl.hidden = isAdding || isError;
+    sleepEl.hidden = !isSleeping;
+    loadingEl.hidden = isAdding || isSleeping || isError;
     loadingLabel.textContent = widget.data.selector
       ? t('webclip.placeholderLoadingClip')
       : t('webclip.loadingSite');
@@ -2798,6 +2878,8 @@ function renderWebClipBody(bodyEl, widget, state) {
     addTabBtn.title = atLimit ? t('webclip.maxTabsReached') : t('webclip.addTabTitle');
     addTabBtn.setAttribute('aria-label', addTabBtn.title);
 
+    sleepBtn.disabled = !hasUrl;
+    sleepBtn.classList.toggle('is-active', hasUrl && webPanelSleepingSet.has(widget.id));
     reloadBtn.disabled = !hasUrl;
     settingsBtn.disabled = false;
     settingsBtn.classList.toggle('active', webClipSettingsOpenSet.has(widget.id));
@@ -2980,6 +3062,7 @@ function renderWebClipBody(bodyEl, widget, state) {
         syncActiveWebTabMirror(widget);
         webClipAddingTabSet.delete(widget.id);
         webClipEditingSet.delete(widget.id);
+        webPanelSleepingSet.delete(widget.id);
         webPanelStatusMap.delete(widget.id);
         state.changeDotMap?.get(widget.id)?.classList.toggle('is-active', Boolean(widget.data.hasChanges));
         lastRefreshAt.set(widget.id, Date.now());
@@ -3086,6 +3169,7 @@ function renderWebClipBody(bodyEl, widget, state) {
     drawerUrlInput.value = normalized;
     webClipAddingTabSet.delete(widget.id);
     webClipEditingSet.delete(widget.id);
+    webPanelSleepingSet.delete(widget.id);
     panelCache.delete(getWebPanelId(widget.id));
     saveWidgets(state.spaceId, state.widgets);
     renderTabs();
@@ -3124,6 +3208,11 @@ function renderWebClipBody(bodyEl, widget, state) {
     errorTitle.textContent = t('webclip.loadErrorTitle');
     errorRetryBtn.textContent = t('webclip.retryBtn');
     errorOpenExtBtn.textContent = t('webclip.openInBrowserBtn');
+    sleepBtn.title = t('webclip.sleepTitle');
+    sleepBtn.setAttribute('aria-label', t('webclip.sleepTitle'));
+    sleepTitleEl.textContent = t('webclip.sleepPlaceholderTitle');
+    sleepDescEl.textContent = t('webclip.sleepPlaceholderDesc');
+    sleepWakeBtn.textContent = t('webclip.wakeBtn');
     reloadBtn.title = t('webclip.reloadBlockTitle');
     reloadBtn.setAttribute('aria-label', t('webclip.reloadBlockTitle'));
     settingsBtn.title = t('webclip.settingsTitle');
@@ -3177,9 +3266,42 @@ function renderWebClipBody(bodyEl, widget, state) {
   });
   drawerUrlInput.addEventListener('input', () => drawerUrlInput.classList.remove('is-invalid'));
 
+  const wakeWebClip = () => {
+    if (!webPanelSleepingSet.has(widget.id)) return;
+    webPanelSleepingSet.delete(widget.id);
+    webPanelHiddenSinceMap.delete(widget.id);
+    updatePlaceholder();
+    scheduleWebPanelsSync();
+  };
+
+  sleepBtn.addEventListener('click', () => {
+    if (!widget.data.url) return;
+    if (webPanelSleepingSet.has(widget.id)) {
+      wakeWebClip();
+      return;
+    }
+    webPanelSleepingSet.add(widget.id);
+    webPanelHiddenSinceMap.delete(widget.id);
+    removeWebPanel(widget.id);
+    updatePlaceholder();
+  });
+
+  sleepWakeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    wakeWebClip();
+  });
+
+  sleepEl.addEventListener('click', () => {
+    wakeWebClip();
+  });
+
   reloadBtn.addEventListener('click', () => {
     clearWebClipChanges(widget, state);
     lastRefreshAt.set(widget.id, Date.now());
+    if (webPanelSleepingSet.has(widget.id)) {
+      wakeWebClip();
+      return;
+    }
     const panelId = getWebPanelId(widget.id);
     if (!createdPanels.has(panelId)) {
       retryLoad();
@@ -5173,7 +5295,11 @@ function bindClipperEvents() {
     found?.state?.webClipUiMap?.get(widgetId)?.syncReplayState?.();
   });
 
+  let lastMainWakeSyncAt = 0;
   const handleMainWindowWake = () => {
+    const now = Date.now();
+    if (now - lastMainWakeSyncAt < 150) return;
+    lastMainWakeSyncAt = now;
     panelCache.clear();
     scheduleWebPanelsSync();
   };
@@ -5244,6 +5370,10 @@ function bindClipperEvents() {
       state.checklistAppendMap?.get(widget.id)?.(item);
       saveWidgets(state.spaceId, state.widgets);
     }
+
+    Promise.resolve(window.__slateFlushStorage?.()).finally(() => {
+      window.__TAURI__?.core?.invoke?.('confirm_silent_dispatch')?.catch?.(() => {});
+    });
   });
 }
 
@@ -5445,8 +5575,13 @@ window.addEventListener('slate:layout-changed', () => {
   applyRuntimeStageClamp();
 });
 document.addEventListener('visibilitychange', () => {
-  scheduleWebPanelsSync();
-  syncAutoRefreshLoop();
+  if (document.visibilityState === 'visible' && !document.body.classList.contains('slate-sleeping')) {
+    scheduleWebPanelsSync();
+    syncAutoRefreshLoop();
+  } else if (document.visibilityState !== 'visible') {
+    scheduleWebPanelsSync();
+    syncAutoRefreshLoop();
+  }
 });
 onLanguageChange(() => {
   for (const state of spaces.values()) {
@@ -5486,6 +5621,11 @@ onLanguageChange(() => {
     dispatchLayoutEvent('slate:windows-updated', { spaceId: state.spaceId });
   }
 });
+window.addEventListener('slate:auto-sleep-panels-changed', (e) => {
+  autoSleepWebPanels = Boolean(e.detail?.enabled);
+  syncWebPanelAutoSleepTimer();
+});
+
 window.addEventListener('slate:sleep-changed', (e) => {
   if (e.detail?.sleeping) {
     for (const spState of spaces.values()) {

@@ -19,7 +19,6 @@ initDiagnosticsLogger({ windowLabel: 'dynamic_island' });
 const AUTO_HIDE_MS = 3500;
 const HIDE_ANIM_MS = 240;
 const ACCORDION_MS = 280;
-const POLL_MS = 850;
 const RECENT_AUDIBLE_MS = 15000;
 const ISLAND_WIDTH = 452;
 const BASE_ISLAND_HEIGHT = 104;
@@ -63,7 +62,7 @@ function syncAccentFromStorage(overrideHex = null) {
   rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   const capsule = document.getElementById('island-capsule');
   const mainEl = document.getElementById('island-main');
   const dotEl = document.getElementById('island-dot');
@@ -122,7 +121,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const sysVideoPlayEl = document.getElementById('island-sys-video-play');
   const sysProgressEl = document.getElementById('island-sys-progress');
 
-  let pollTimer = null;
   let hideTimer = null;
   let hidingAnimTimer = null;
   let windowShrinkTimer = null;
@@ -142,8 +140,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeSysNotif = null;
   let sysNotifExpanded = false;
   let suppressedChat = null;
-  let fgWatchTimer = null;
-  let fgPollInFlight = false;
+  let lastForegroundInfo = null;
+  let suppressGraceTimer = null;
   let activeToast = null;
   let toastDurationMs = 4500;
   let toastRemainingMs = 4500;
@@ -375,10 +373,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const clearTimers = () => {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
     clearAutoHideTimer();
     if (hidingAnimTimer !== null) {
       clearTimeout(hidingAnimTimer);
@@ -684,13 +678,6 @@ document.addEventListener('DOMContentLoaded', () => {
       toastRafId = null;
     }
     stopPowerWarningTick();
-  };
-
-  const stopPollTimer = () => {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
   };
 
   const syncToastWindowHeight = () => {
@@ -1047,7 +1034,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const showToastItem = (item) => {
-    stopPollTimer();
     clearAutoHideTimer();
     stopToastTimer();
     if (hidingAnimTimer !== null) {
@@ -1166,7 +1152,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const SUPPRESS_GRACE_MS = 2500;
-  const FG_WATCH_INTERVAL_MS = 450;
 
   const APP_PROCESS_ALIASES = {
     telegram: ['telegram', 'ayugram', 'kotatogram', 'unigram'],
@@ -1299,28 +1284,36 @@ document.addEventListener('DOMContentLoaded', () => {
       : Boolean(suppressedChat.appKey) && normalizeNotifAppKey(item) === suppressedChat.appKey;
   };
 
-  const needsForegroundWatch = () =>
-    Boolean(suppressedChat)
-    || (activeLayer === 'sys-notif' && Boolean(activeSysNotif) && !toastClosing)
-    || sysNotifQueue.length > 0;
-
-  const stopForegroundWatcher = () => {
-    if (fgWatchTimer !== null) {
-      clearInterval(fgWatchTimer);
-      fgWatchTimer = null;
+  const clearSuppressGraceTimer = () => {
+    if (suppressGraceTimer !== null) {
+      clearTimeout(suppressGraceTimer);
+      suppressGraceTimer = null;
     }
+  };
+
+  const armSuppressGraceTimer = () => {
+    clearSuppressGraceTimer();
+    suppressGraceTimer = setTimeout(() => {
+      suppressGraceTimer = null;
+      if (suppressedChat && !suppressedChat.appFocusedOnce) {
+        suppressedChat = null;
+      }
+    }, SUPPRESS_GRACE_MS);
   };
 
   const handleForegroundWindowSnapshot = (fgInfo) => {
     if (!fgInfo || typeof fgInfo !== 'object') return;
+    lastForegroundInfo = fgInfo;
     if (suppressedChat) {
       if (matchesApp(fgInfo, suppressedChat)) {
         suppressedChat.appFocusedOnce = true;
+        clearSuppressGraceTimer();
       } else if (
         suppressedChat.appFocusedOnce
         || Date.now() - suppressedChat.startedAt >= SUPPRESS_GRACE_MS
       ) {
         suppressedChat = null;
+        clearSuppressGraceTimer();
       }
     }
 
@@ -1351,33 +1344,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (queueChanged) {
       updateSysQueueBadge();
-    }
-  };
-
-  const pollForegroundWindow = async () => {
-    if (fgPollInFlight || !needsForegroundWatch()) {
-      if (!needsForegroundWatch()) stopForegroundWatcher();
-      return;
-    }
-    fgPollInFlight = true;
-    try {
-      const fgInfo = await invoke('get_foreground_window_info');
-      if (fgInfo) handleForegroundWindowSnapshot(fgInfo);
-    } catch {
-      // ignore transient Win32 errors
-    } finally {
-      fgPollInFlight = false;
-      syncForegroundWatcher();
-    }
-  };
-
-  const syncForegroundWatcher = () => {
-    if (needsForegroundWatch()) {
-      if (fgWatchTimer === null) {
-        fgWatchTimer = setInterval(pollForegroundWindow, FG_WATCH_INTERVAL_MS);
-      }
-    } else {
-      stopForegroundWatcher();
     }
   };
 
@@ -1416,7 +1382,6 @@ document.addEventListener('DOMContentLoaded', () => {
       completeSystemNotification({ restoreFocus: false });
       return;
     }
-    syncForegroundWatcher();
   };
 
   const computeSysBatchSkipInfo = (current, queue) => {
@@ -1507,7 +1472,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const showSystemNotification = (item) => {
-    stopPollTimer();
     clearAutoHideTimer();
     stopToastTimer();
     if (hidingAnimTimer !== null) {
@@ -1649,7 +1613,6 @@ document.addEventListener('DOMContentLoaded', () => {
         toastRafId = requestAnimationFrame(tickSysNotif);
       }
     });
-    syncForegroundWatcher();
   };
 
   const completeSystemNotification = ({ restoreFocus = true } = {}) => {
@@ -1688,24 +1651,25 @@ document.addEventListener('DOMContentLoaded', () => {
       enterIslandSleep();
       invoke('hide_dynamic_island_after_toast', { restoreFocus }).catch(() => {});
     }, delay);
-    syncForegroundWatcher();
   };
 
   const enqueueSystemNotification = async (payload) => {
     if (!payload || typeof payload !== 'object') return;
     if (!isTestNotification(payload)) {
-      const fgInfo = await invoke('get_foreground_window_info').catch(() => null);
+      let fgInfo = lastForegroundInfo;
+      if (!fgInfo) {
+        fgInfo = await invoke('get_foreground_window_info').catch(() => null);
+        if (fgInfo) lastForegroundInfo = fgInfo;
+      }
       if (fgInfo) {
         handleForegroundWindowSnapshot(fgInfo);
         if (isChatInForeground(fgInfo, payload)) {
           purgeQueueByNotifKeys(normalizeNotifSenderKey(payload), normalizeNotifAppKey(payload));
           updateSysQueueBadge();
-          syncForegroundWatcher();
           return;
         }
       }
       if (isSuppressedByClick(payload)) {
-        syncForegroundWatcher();
         return;
       }
     }
@@ -1713,22 +1677,18 @@ document.addEventListener('DOMContentLoaded', () => {
       if (sysNotifQueue.length >= 10) sysNotifQueue.shift();
       sysNotifQueue.push(payload);
       updateSysQueueBadge();
-      syncForegroundWatcher();
       return;
     }
     if (activeLayer === 'toast' && activeToast && !toastClosing) {
       if (sysNotifQueue.length >= 10) sysNotifQueue.shift();
       sysNotifQueue.push(payload);
-      syncForegroundWatcher();
       return;
     }
     if (activeLayer === 'media' && !islandSleeping && isVisible) {
-      stopPollTimer();
       clearAutoHideTimer();
       returnToMediaAfterToast = true;
     }
     showSystemNotification(payload);
-    syncForegroundWatcher();
   };
 
   sysBodyEl?.addEventListener('scroll', updateSysScrollFade);
@@ -1763,7 +1723,7 @@ document.addEventListener('DOMContentLoaded', () => {
         startedAt: Date.now(),
         appFocusedOnce: false,
       };
-      syncForegroundWatcher();
+      armSuppressGraceTimer();
     }
     invoke('activate_notification', { id }).catch(() => {});
     completeSystemNotification({ restoreFocus: false });
@@ -1942,7 +1902,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
       if (activeLayer === 'media' && !islandSleeping && isVisible) {
-        stopPollTimer();
         clearAutoHideTimer();
         returnToMediaAfterToast = true;
         showToastItem(item);
@@ -1956,7 +1915,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (activeLayer === 'media' && !islandSleeping && isVisible) {
       if (item.urgency === 'critical') {
-        stopPollTimer();
         clearAutoHideTimer();
         returnToMediaAfterToast = true;
         showToastItem(item);
@@ -2768,31 +2726,45 @@ document.addEventListener('DOMContentLoaded', () => {
     devicesListEl.replaceChildren(...rows);
   };
 
+  const applyUnifiedAudioPayload = (payload) => {
+    if (!payload || typeof payload !== 'object' || islandSleeping || !isVisible) return;
+    if (Array.isArray(payload.mediaSessions)) {
+      lastMediaSessions = payload.mediaSessions;
+    }
+    if (payload.media) {
+      const nextSig =
+        payload.media.hasSession && payload.media.title
+          ? `${payload.media.title}::${payload.media.artist || ''}`
+          : '';
+      if (lastTrackSig !== null && nextSig && nextSig !== lastTrackSig) {
+        armAutoHideTimer();
+      }
+      lastTrackSig = nextSig;
+      lastMediaState = payload.media;
+    }
+    if (payload.mixer) lastMixerState = payload.mixer;
+    if (lastKeepAwakeState.active) applyKeepAwakeState();
+    renderCombined();
+  };
+
   const refreshMedia = async () => {
     if (islandSleeping || !isVisible || inFlight) return;
     inFlight = true;
     const seq = wakeSessionSeq;
     try {
+      const snap = await invoke('get_audio_media_snapshot').catch(() => null);
+      if (islandSleeping || !isVisible || seq !== wakeSessionSeq) return;
+      if (snap && typeof snap === 'object') {
+        applyUnifiedAudioPayload(snap);
+        return;
+      }
       const [media, mixer, sessions] = await Promise.all([
         invoke('get_media_state'),
         invoke('get_audio_sessions'),
         invoke('get_media_sessions').catch(() => null),
       ]);
       if (islandSleeping || !isVisible || seq !== wakeSessionSeq) return;
-      if (Array.isArray(sessions)) {
-        lastMediaSessions = sessions;
-      }
-      if (media) {
-        const nextSig = media.hasSession && media.title ? `${media.title}::${media.artist || ''}` : '';
-        if (lastTrackSig !== null && nextSig && nextSig !== lastTrackSig) {
-          armAutoHideTimer();
-        }
-        lastTrackSig = nextSig;
-        lastMediaState = media;
-      }
-      if (mixer) lastMixerState = mixer;
-      if (lastKeepAwakeState.active) applyKeepAwakeState();
-      renderCombined();
+      applyUnifiedAudioPayload({ media, mixer, mediaSessions: sessions });
     } catch {
       // ignore transient error
     } finally {
@@ -2835,7 +2807,6 @@ document.addEventListener('DOMContentLoaded', () => {
     stopToastTimer();
     clearTimers();
     clearUnfreezeTimer();
-    syncForegroundWatcher();
     setLayerDom('none');
     document.body.classList.add('slate-sleeping');
     dotEl?.classList.remove('is-playing');
@@ -2862,9 +2833,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function wakeIsland() {
     syncAccentFromStorage();
     if (!islandSleeping && isVisible && activeLayer === 'media') {
-      if (pollTimer === null && document.visibilityState === 'visible') {
-        pollTimer = setInterval(refreshMedia, POLL_MS);
-      }
+      refreshMedia();
       refreshMicStatus();
       armAutoHideTimer();
       return;
@@ -2933,7 +2902,6 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshOutputs();
     refreshMicStatus();
     refreshKeepAwake();
-    pollTimer = setInterval(refreshMedia, POLL_MS);
     armAutoHideTimer();
   }
 
@@ -3175,12 +3143,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      stopPollTimer();
       clearRafs();
     } else if (!islandSleeping && isVisible && activeLayer === 'media') {
-      stopPollTimer();
       refreshMedia();
-      pollTimer = setInterval(refreshMedia, POLL_MS);
       armAutoHideTimer();
     } else if (!islandSleeping && isVisible && activeLayer === 'toast' && activeToast && !toastClosing) {
       toastLastTick = 0;
@@ -3194,6 +3159,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Keep Tauri listeners alive permanently during sleep so wake, notify & blacklist sync work instantly.
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen === 'function') {
+    listen('slate:audio-media-updated', (ev) => {
+      if (!islandSleeping && isVisible && ev?.payload) {
+        applyUnifiedAudioPayload(ev.payload);
+      }
+    });
     listen('slate://island-sleep', () => {
       if (notificationQueue.length > 0 && activeLayer === 'media') {
         const next = notificationQueue.shift();
@@ -3206,6 +3176,9 @@ document.addEventListener('DOMContentLoaded', () => {
     listen('slate://island-wake', () => wakeIsland());
     listen('slate://island-notify', (event) => enqueueNotification(event?.payload));
     listen('slate://island-sys-notify', (event) => enqueueSystemNotification(event?.payload));
+    listen('slate:foreground-changed', (event) => {
+      if (event?.payload) handleForegroundWindowSnapshot(event.payload);
+    });
     listen('island-notifications-removed', (event) => handleSystemNotificationsRemoved(event?.payload));
     listen('slate://power-timer-changed', (event) => {
       const payload = event?.payload;
@@ -3272,8 +3245,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   enterIslandSleep();
 
+  await initI18n();
   applyTranslations(document);
-  initI18n();
   syncAccentFromStorage();
   initSurface({ windowKind: 'island' });
   onLanguageChange(() => {
@@ -3314,6 +3287,12 @@ document.addEventListener('DOMContentLoaded', () => {
     .catch(() => {});
 
   refreshKeepAwake();
+
+  invoke('get_foreground_window_info')
+    .then((fg) => {
+      if (fg && typeof fg === 'object') lastForegroundInfo = fg;
+    })
+    .catch(() => {});
 
   invoke('get_dynamic_island_visible')
     .then((visible) => {

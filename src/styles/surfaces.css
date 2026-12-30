@@ -3991,27 +3991,90 @@
 }
 
 /* --- 16. Diagnostics & Lazy Skeleton (all 4 shells) ---------------------- */
-:root[data-surface="slate-noir"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+:root[data-surface="slate-noir"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box, .slate-diag-mem-row) {
   background: #121218;
   border-color: rgba(255, 255, 255, 0.08);
 }
 
-:root[data-surface="material-you"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+:root[data-surface="material-you"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box, .slate-diag-mem-row) {
   background: var(--my-surface-high, #252b37);
   border-color: transparent;
   border-radius: 12px;
 }
 
-:root[data-surface="native-fluent"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+:root[data-surface="native-fluent"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box, .slate-diag-mem-row) {
   background: #323236;
   border-color: rgba(255, 255, 255, 0.09);
   border-radius: 8px;
 }
 
-:root[data-surface="soft-paper"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box) {
+:root[data-surface="soft-paper"] :is(.slate-diag-kv, .slate-diag-hk-row, .slate-diag-log-box, .slate-diag-mem-row) {
   background: var(--paper-elev);
   border-color: var(--paper-border);
   color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-meta {
+  color: var(--paper-muted);
+  opacity: 0.9;
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-badge {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-badge.is-rust {
+  background: rgba(47, 84, 64, 0.14);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-badge.is-main {
+  background: rgba(47, 78, 120, 0.14);
+  color: #2f4e78;
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-badge.is-panels {
+  background: rgba(138, 90, 25, 0.14);
+  color: #6b4f1d;
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-blockers {
+  background: rgba(180, 120, 20, 0.1);
+  border-color: rgba(146, 98, 20, 0.28);
+  color: #6b4f1d;
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-list::-webkit-scrollbar-thumb {
+  background: rgba(38, 35, 31, 0.2);
+}
+
+:root[data-surface="soft-paper"] .slate-diag-mem-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(38, 35, 31, 0.34);
+}
+
+:root[data-surface="soft-paper"] :is(.ai-webhost-sleep, .web-sleep-state) {
+  background: var(--paper-card);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .web-sleep-icon {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .web-sleep-desc {
+  color: var(--paper-muted);
+  opacity: 1;
+}
+
+:root[data-surface="material-you"] :is(.ai-webhost-sleep, .web-sleep-state) {
+  background: var(--my-surface, #1b202a);
+}
+
+:root[data-surface="native-fluent"] :is(.ai-webhost-sleep, .web-sleep-state) {
+  background: #27272a;
 }
 
 :root[data-surface="soft-paper"] :is(.slate-diag-k, .slate-diag-subhead, .slate-diag-hk-sc) {

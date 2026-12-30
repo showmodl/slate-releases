@@ -17,6 +17,41 @@ let draggingShelfItem = null;
 let closeActiveShelfOverlay = null;
 const hydratedIconPaths = new Set();
 
+function syncPomodoroBackgroundAlarms() {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (typeof invoke !== 'function') return;
+  const alarms = [];
+  const now = Date.now();
+  for (const [widgetId, ctrl] of pomoControllers.entries()) {
+    if (!ctrl || !ctrl.running || !ctrl.endTime || ctrl.endTime <= now) continue;
+    if (typeof ctrl.buildAlarmMeta !== 'function') continue;
+    const meta = ctrl.buildAlarmMeta();
+    const safeTitle = String(meta?.title || '').trim() || t('pomodoro.toastFocusDoneTitle');
+    const safeBody = String(meta?.body || '').trim() || safeTitle;
+    alarms.push({
+      id: `pomo-${widgetId}`,
+      kind: 'pomodoro',
+      fireAtEpochMs: Math.round(ctrl.endTime),
+      title: safeTitle,
+      body: safeBody,
+      payload: { widgetId, phase: meta.phase },
+    });
+  }
+  invoke('sync_background_alarms', { kind: 'pomodoro', alarms }).catch(() => {});
+}
+
+export function applyFiredPomodoroAlarms(records) {
+  if (!Array.isArray(records) || records.length === 0) return;
+  for (const rec of records) {
+    if (!rec || rec.kind !== 'pomodoro') continue;
+    const widgetId = rec.payload?.widgetId;
+    const ctrl = widgetId ? pomoControllers.get(widgetId) : null;
+    if (ctrl && typeof ctrl.completeFromBackground === 'function') {
+      ctrl.completeFromBackground();
+    }
+  }
+}
+
 const DOC_EXTS = new Set([
   'pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'odt'
 ]);
@@ -1850,22 +1885,51 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     }
   };
 
+  const buildNextPhaseMeta = () => {
+    const finishedMode = widget.data.mode;
+    if (finishedMode === 'focus') {
+      const nextCount = widget.data.completedSessions + 1;
+      const nextMode = nextCount % 4 === 0 ? 'long' : 'short';
+      const nextMin = getModeDurationMin(nextMode);
+      return {
+        phase: finishedMode,
+        title: t('pomodoro.toastFocusDoneTitle'),
+        body: t(
+          nextMode === 'long' ? 'pomodoro.toastNextLongSub' : 'pomodoro.toastNextShortSub',
+          { min: nextMin },
+        ),
+      };
+    }
+    const focusMin = getModeDurationMin('focus');
+    return {
+      phase: finishedMode,
+      title: t(
+        finishedMode === 'long' ? 'pomodoro.toastLongDoneTitle' : 'pomodoro.toastBreakDoneTitle',
+      ),
+      body: t('pomodoro.toastNextFocusSub', { min: focusMin }),
+    };
+  };
+  ctrl.buildAlarmMeta = buildNextPhaseMeta;
+
   const switchMode = (nextMode) => {
     closeInlineEdit(false);
     stopInterval();
     ctrl.running = false;
+    ctrl.endTime = 0;
     widget.data.mode = nextMode;
     ctrl.totalSec = getModeDurationSec(nextMode);
     ctrl.remainingSec = ctrl.totalSec;
     helpers.save();
+    syncPomodoroBackgroundAlarms();
     syncUi();
   };
 
-  const onIntervalComplete = () => {
+  const onIntervalComplete = ({ suppressToast = false } = {}) => {
     const wasRunning = ctrl.running;
     stopInterval();
     if (!wasRunning) return;
     ctrl.running = false;
+    ctrl.endTime = 0;
 
     const finishedMode = widget.data.mode;
     let toastTitle = '';
@@ -1890,13 +1954,24 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
       switchMode('focus');
     }
 
-    window.__TAURI__?.core
-      ?.invoke?.('push_pomodoro_toast', {
-        phase: finishedMode,
-        title: toastTitle,
-        subtitle: toastSub,
-      })
-      ?.catch?.(() => {});
+    syncPomodoroBackgroundAlarms();
+
+    if (!suppressToast) {
+      window.__TAURI__?.core
+        ?.invoke?.('push_pomodoro_toast', {
+          phase: finishedMode,
+          title: toastTitle,
+          subtitle: toastSub,
+        })
+        ?.catch?.(() => {});
+    }
+  };
+  ctrl.completeFromBackground = () => {
+    if (ctrl.running) {
+      ctrl.remainingSec = 0;
+      syncUi();
+      onIntervalComplete({ suppressToast: true });
+    }
   };
 
   for (const [modeId, btn] of modeBtns.entries()) {
@@ -1907,6 +1982,37 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     });
   }
 
+  const startUiTickTimers = () => {
+    stopInterval();
+    if (!ctrl.running || document.body.classList.contains('slate-sleeping') || document.visibilityState === 'hidden') {
+      return;
+    }
+    const bgGraceMs = typeof window.__TAURI__?.core?.invoke === 'function' ? 1200 : 200;
+    ctrl.completeTimeoutId = setTimeout(() => {
+      ctrl.completeTimeoutId = null;
+      if (ctrl.running && Date.now() >= ctrl.endTime) {
+        ctrl.remainingSec = 0;
+        syncUi();
+        onIntervalComplete({ suppressToast: false });
+      }
+    }, Math.max(50, ctrl.endTime - Date.now() + bgGraceMs));
+    ctrl.intervalId = setInterval(() => {
+      const left = Math.ceil((ctrl.endTime - Date.now()) / 1000);
+      if (left <= 0) {
+        if (ctrl.remainingSec !== 0) {
+          ctrl.remainingSec = 0;
+          syncUi();
+        }
+        if (Date.now() >= ctrl.endTime + bgGraceMs) {
+          onIntervalComplete({ suppressToast: false });
+        }
+      } else if (left !== ctrl.remainingSec) {
+        ctrl.remainingSec = left;
+        syncUi();
+      }
+    }, 250);
+  };
+
   const beginTimer = () => {
     closeInlineEdit(true);
     if (ctrl.remainingSec <= 0) {
@@ -1916,38 +2022,23 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     ctrl.running = true;
     ctrl.endTime = Date.now() + ctrl.remainingSec * 1000;
     syncUi();
-
-    stopInterval();
-    ctrl.completeTimeoutId = setTimeout(() => {
-      ctrl.completeTimeoutId = null;
-      if (ctrl.running && Date.now() >= ctrl.endTime) {
-        ctrl.remainingSec = 0;
-        syncUi();
-        onIntervalComplete();
-      }
-    }, Math.max(50, ctrl.endTime - Date.now() + 20));
-    ctrl.intervalId = setInterval(() => {
-      const left = Math.ceil((ctrl.endTime - Date.now()) / 1000);
-      if (left <= 0) {
-        ctrl.remainingSec = 0;
-        syncUi();
-        onIntervalComplete();
-      } else if (left !== ctrl.remainingSec) {
-        ctrl.remainingSec = left;
-        if (!document.body.classList.contains('slate-sleeping')) {
-          syncUi();
-        }
-      }
-    }, 250);
+    syncPomodoroBackgroundAlarms();
+    startUiTickTimers();
   };
 
   ctrl.onSleepChanged = (e) => {
-    if (!e.detail?.sleeping && ctrl.running) {
+    if (e.detail?.sleeping) {
+      stopInterval();
+      return;
+    }
+    if (ctrl.running) {
       const left = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
       ctrl.remainingSec = left;
       syncUi();
       if (left <= 0) {
-        onIntervalComplete();
+        onIntervalComplete({ suppressToast: true });
+      } else {
+        startUiTickTimers();
       }
     }
   };
@@ -1966,7 +2057,9 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     if (ctrl.running) {
       ctrl.remainingSec = Math.max(0, Math.ceil((ctrl.endTime - Date.now()) / 1000));
       ctrl.running = false;
+      ctrl.endTime = 0;
       stopInterval();
+      syncPomodoroBackgroundAlarms();
       syncUi();
       return;
     }
@@ -1977,8 +2070,10 @@ export function renderPomodoroBody(bodyEl, widget, state, helpers) {
     closeInlineEdit(false);
     stopInterval();
     ctrl.running = false;
+    ctrl.endTime = 0;
     ctrl.totalSec = getModeDurationSec(widget.data.mode);
     ctrl.remainingSec = ctrl.totalSec;
+    syncPomodoroBackgroundAlarms();
     syncUi();
   });
 
@@ -2990,4 +3085,5 @@ export function cleanupWidgetResources(widgetId) {
   }
   ctrl.running = false;
   pomoControllers.delete(widgetId);
+  syncPomodoroBackgroundAlarms();
 }

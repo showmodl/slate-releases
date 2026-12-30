@@ -2297,6 +2297,7 @@ pub fn upsert_web_panel(
     if !visible
         || maybe_bounds.is_none()
         || !crate::media_audio::is_main_window_visible()
+        || crate::power_mem::is_main_cloaked()
         || !window.is_visible().unwrap_or(false)
     {
         if let Some(wv) = app.get_webview(&id) {
@@ -2473,6 +2474,9 @@ pub fn set_web_panel_visible(
 ) -> Result<(), String> {
     if let Some(wv) = app.get_webview(&id) {
         if visible {
+            if crate::power_mem::is_main_cloaked() {
+                return Ok(());
+            }
             let saved_bounds = state
                 .lock_entries()
                 .ok()

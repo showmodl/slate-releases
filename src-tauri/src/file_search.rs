@@ -1,21 +1,24 @@
-//! All-drives compact BFS file & folder search with atomic binary disk cache (`file_index_v2.bin`),
+//! All-drives compact BFS file & folder search with atomic binary disk cache (`file_index_v3.bin`),
 //! reveal-in-Explorer, and native Win32 OLE Drag-and-Drop (`DoDragDrop` + `CF_HDROP`) for Command
-//! Palette (`Alt + Space`). Zero background watchers or idle CPU: index loads from cache at startup,
-//! refreshes once in a `THREAD_PRIORITY_BELOW_NORMAL` thread when stale, writes atomically, and exits.
+//! Palette (`Alt + Space`). Strictly lazy: index is NOT loaded at startup; loads from disk on first
+//! search query, refreshes in a `THREAD_PRIORITY_BELOW_NORMAL` thread when stale, and evicts itself
+//! from RAM after 5 minutes of inactivity.
 
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
-const CACHE_MAGIC: &[u8; 8] = b"SLFI0002";
-const CACHE_FILE_NAME: &str = "file_index_v2.bin";
+const CACHE_MAGIC: &[u8; 8] = b"SLFI0003";
+const CACHE_FILE_NAME: &str = "file_index_v3.bin";
+const LEGACY_CACHE_FILE_NAME: &str = "file_index_v2.bin";
 const INDEX_CACHE_TTL_SECS: u64 = 1_200; // 20 minutes
+const INDEX_IDLE_UNLOAD_SECS: u64 = 300; // 5 minutes
 const MAX_GLOBAL_ENTRIES: usize = 300_000;
 const MIN_DRIVE_CAP: usize = 75_000;
 const MAX_BFS_DEPTH: usize = 12;
@@ -91,7 +94,6 @@ pub struct FileSearchItem {
 pub struct CompactEntry {
     pub dir_idx: u32,
     pub name: String,
-    pub name_lower: String,
     pub is_dir: bool,
     pub size_bytes: u64,
     pub modified_ms: u64,
@@ -101,7 +103,6 @@ pub struct CompactEntry {
 pub struct FileIndex {
     pub built_epoch_sec: u64,
     pub dirs: Vec<String>,
-    pub dirs_lower: Vec<String>,
     pub entries: Vec<CompactEntry>,
 }
 
@@ -109,6 +110,8 @@ pub struct FileSearchInner {
     index: RwLock<Arc<FileIndex>>,
     is_indexing: AtomicBool,
     last_built_at: Mutex<Option<Instant>>,
+    last_used_epoch_sec: AtomicU64,
+    evict_thread_active: AtomicBool,
     done_signal: (Mutex<u64>, Condvar),
 }
 
@@ -118,6 +121,8 @@ impl Default for FileSearchInner {
             index: RwLock::new(Arc::new(FileIndex::default())),
             is_indexing: AtomicBool::new(false),
             last_built_at: Mutex::new(None),
+            last_used_epoch_sec: AtomicU64::new(0),
+            evict_thread_active: AtomicBool::new(false),
             done_signal: (Mutex::new(0), Condvar::new()),
         }
     }
@@ -324,10 +329,8 @@ pub fn load_index_from_cache_path(path: &Path) -> Option<FileIndex> {
 
     let mut scratch = Vec::with_capacity(256);
     let mut dirs = Vec::with_capacity(dirs_count as usize);
-    let mut dirs_lower = Vec::with_capacity(dirs_count as usize);
     for _ in 0..dirs_count {
         let d = read_len_prefixed_utf8(&mut r, &mut scratch)?;
-        dirs_lower.push(d.to_lowercase());
         dirs.push(d);
     }
 
@@ -348,11 +351,9 @@ pub fn load_index_from_cache_path(path: &Path) -> Option<FileIndex> {
         let size_bytes = read_u64_le(&mut r)?;
         let modified_ms = read_u64_le(&mut r)?;
         let name = read_len_prefixed_utf8(&mut r, &mut scratch)?;
-        let name_lower = name.to_lowercase();
         entries.push(CompactEntry {
             dir_idx,
             name,
-            name_lower,
             is_dir,
             size_bytes,
             modified_ms,
@@ -362,7 +363,6 @@ pub fn load_index_from_cache_path(path: &Path) -> Option<FileIndex> {
     Some(FileIndex {
         built_epoch_sec,
         dirs,
-        dirs_lower,
         entries,
     })
 }
@@ -530,7 +530,6 @@ fn scan_single_drive(
                                     });
                                     entries.push(CompactEntry {
                                         dir_idx: d_idx,
-                                        name_lower: name.to_lowercase(),
                                         name,
                                         is_dir: true,
                                         size_bytes: 0,
@@ -562,7 +561,6 @@ fn scan_single_drive(
                                 });
                                 entries.push(CompactEntry {
                                     dir_idx: d_idx,
-                                    name_lower: name.to_lowercase(),
                                     name,
                                     is_dir: false,
                                     size_bytes,
@@ -639,11 +637,9 @@ fn build_full_file_index() -> FileIndex {
         }
     }
 
-    let dirs_lower: Vec<String> = dirs.iter().map(|d| d.to_lowercase()).collect();
     FileIndex {
         built_epoch_sec: now_epoch_sec(),
         dirs,
-        dirs_lower,
         entries,
     }
 }
@@ -711,6 +707,12 @@ fn rebuild_and_persist_sync(app: &tauri::AppHandle, inner: &Arc<FileSearchInner>
     let count = built.entries.len();
     if let Ok(cache_path) = cache_file_path(app) {
         let _ = save_index_to_cache_path(&cache_path, &built);
+        if let Some(parent) = cache_path.parent() {
+            let legacy = parent.join(LEGACY_CACHE_FILE_NAME);
+            if legacy.is_file() {
+                let _ = fs::remove_file(legacy);
+            }
+        }
     }
     if let Ok(mut g) = inner.index.write() {
         *g = Arc::new(built);
@@ -765,34 +767,109 @@ fn trigger_background_refresh(app: &tauri::AppHandle, inner: &Arc<FileSearchInne
     }
 }
 
-pub fn warmup_index_async(app: tauri::AppHandle) {
-    let inner = app.state::<FileSearchState>().0.clone();
-    std::thread::Builder::new()
-        .name("slate-file-idx-warmup".to_string())
+fn touch_last_used(inner: &FileSearchInner) {
+    inner.last_used_epoch_sec.store(now_epoch_sec(), Ordering::Relaxed);
+}
+
+fn evict_index_if_idle(inner: &FileSearchInner, now_sec: u64, idle_secs: u64) -> bool {
+    if inner.is_indexing.load(Ordering::SeqCst) {
+        return false;
+    }
+    let last_used = inner.last_used_epoch_sec.load(Ordering::Relaxed);
+    if now_sec.saturating_sub(last_used) < idle_secs {
+        return false;
+    }
+    if let Ok(mut g) = inner.index.write() {
+        if g.entries.is_empty() {
+            return false;
+        }
+        *g = Arc::new(FileIndex::default());
+    }
+    if let Ok(mut ts) = inner.last_built_at.lock() {
+        *ts = None;
+    }
+    true
+}
+
+fn ensure_idle_eviction_watcher(inner: &Arc<FileSearchInner>) {
+    if inner
+        .evict_thread_active
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let weak = Arc::downgrade(inner);
+    let spawned = std::thread::Builder::new()
+        .name("slate-file-idx-evict".to_string())
         .spawn(move || {
             lower_current_thread_priority();
-            if let Some((_, fresh)) = try_load_disk_cache(&app, &inner) {
-                if fresh {
-                    return;
+            loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let Some(arc) = weak.upgrade() else {
+                    break;
+                };
+                let is_empty = arc
+                    .index
+                    .read()
+                    .map(|g| g.entries.is_empty())
+                    .unwrap_or(true);
+                if is_empty && !arc.is_indexing.load(Ordering::SeqCst) {
+                    arc.evict_thread_active.store(false, Ordering::SeqCst);
+                    break;
+                }
+                if evict_index_if_idle(&arc, now_epoch_sec(), INDEX_IDLE_UNLOAD_SECS) {
+                    arc.evict_thread_active.store(false, Ordering::SeqCst);
+                    break;
                 }
             }
-            std::thread::sleep(Duration::from_secs(3));
-            if is_index_fresh(&inner) {
-                return;
+        });
+    if spawned.is_err() {
+        inner.evict_thread_active.store(false, Ordering::SeqCst);
+    }
+}
+
+#[inline]
+fn lowercase_into(src: &str, buf: &mut String) {
+    buf.clear();
+    if src.is_ascii() {
+        buf.push_str(src);
+        buf.make_ascii_lowercase();
+    } else {
+        buf.reserve(src.len());
+        for ch in src.chars() {
+            for lc in ch.to_lowercase() {
+                buf.push(lc);
             }
-            if inner
-                .is_indexing
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
-                return;
+        }
+    }
+}
+
+#[inline]
+fn contains_ascii_icase(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_lower.len() > haystack.len() {
+        return false;
+    }
+    let first = needle_lower[0];
+    let last_start = haystack.len() - needle_lower.len();
+    for i in 0..=last_start {
+        if haystack[i].to_ascii_lowercase() == first {
+            let mut ok = true;
+            for j in 1..needle_lower.len() {
+                if haystack[i + j].to_ascii_lowercase() != needle_lower[j] {
+                    ok = false;
+                    break;
+                }
             }
-            let _guard = IndexingGuard {
-                inner: inner.clone(),
-            };
-            let _ = rebuild_and_persist_sync(&app, &inner);
-        })
-        .ok();
+            if ok {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn shorten_parent_display(dir: &str) -> String {
@@ -838,6 +915,7 @@ fn has_word_boundary_prefix(text: &str, token: &str) -> bool {
 
 pub fn score_entry(
     entry: &CompactEntry,
+    name_lower: &str,
     dir_lower: &str,
     q_full: &str,
     tokens: &[&str],
@@ -847,7 +925,6 @@ pub fn score_entry(
         return 0;
     }
 
-    let name_lower = entry.name_lower.as_str();
     let all_in_name: bool;
     let first_name_tok: &str;
 
@@ -982,16 +1059,38 @@ pub fn search_in_index(
         .unwrap_or_default();
 
     let mut scored: Vec<(i64, usize)> = Vec::new();
+    let mut name_buf = String::with_capacity(128);
+    let mut dir_buf = String::with_capacity(256);
+    let single_ascii_fast =
+        alt_norm.is_none() && tokens.len() == 1 && tokens[0].is_ascii();
+    let single_ascii_needle = if single_ascii_fast {
+        tokens[0].as_bytes()
+    } else {
+        &[]
+    };
+    let mut cached_dir_idx: u32 = u32::MAX;
+
     for (idx, entry) in index.entries.iter().enumerate() {
-        let dir_lower = index
-            .dirs_lower
-            .get(entry.dir_idx as usize)
-            .map(String::as_str)
-            .unwrap_or("");
-        let mut best = score_entry(entry, dir_lower, &q_norm, &tokens, now_ms);
+        if single_ascii_fast
+            && entry.name.is_ascii()
+            && !contains_ascii_icase(entry.name.as_bytes(), single_ascii_needle)
+        {
+            continue;
+        }
+        lowercase_into(&entry.name, &mut name_buf);
+        if cached_dir_idx != entry.dir_idx {
+            let dir_raw = index
+                .dirs
+                .get(entry.dir_idx as usize)
+                .map(String::as_str)
+                .unwrap_or("");
+            lowercase_into(dir_raw, &mut dir_buf);
+            cached_dir_idx = entry.dir_idx;
+        }
+        let mut best = score_entry(entry, &name_buf, &dir_buf, &q_norm, &tokens, now_ms);
         if let Some(ref alt) = alt_norm {
             if !alt_tokens.is_empty() {
-                let s_alt = score_entry(entry, dir_lower, alt, &alt_tokens, now_ms);
+                let s_alt = score_entry(entry, &name_buf, &dir_buf, alt, &alt_tokens, now_ms);
                 if s_alt > 0 {
                     let adj = s_alt.saturating_sub(10).max(1);
                     if adj > best {
@@ -1006,8 +1105,12 @@ pub fn search_in_index(
     }
 
     scored.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| index.entries[a.1].name_lower.cmp(&index.entries[b.1].name_lower))
+        b.0.cmp(&a.0).then_with(|| {
+            index.entries[a.1]
+                .name
+                .to_lowercase()
+                .cmp(&index.entries[b.1].name.to_lowercase())
+        })
     });
 
     scored
@@ -1293,6 +1396,15 @@ pub async fn search_local_files(
             search_direct_path(&trimmed, alt_query.as_deref(), max_items)
         } else {
             let max_items = limit.unwrap_or(DEFAULT_SEARCH_LIMIT).clamp(1, 40);
+            touch_last_used(&inner);
+            let is_empty_before = inner
+                .index
+                .read()
+                .map(|g| g.entries.is_empty())
+                .unwrap_or(true);
+            if is_empty_before {
+                let _ = try_load_disk_cache(&app, &inner);
+            }
             if !is_index_fresh(&inner) {
                 trigger_background_refresh(&app, &inner, false);
             }
@@ -1312,6 +1424,7 @@ pub async fn search_local_files(
                     );
                 }
             }
+            ensure_idle_eviction_watcher(&inner);
             let idx_arc = inner.index.read().map(|g| g.clone()).unwrap_or_default();
             search_in_index(
                 &idx_arc,
@@ -1357,7 +1470,10 @@ pub async fn refresh_file_search_index(
         let _guard = IndexingGuard {
             inner: inner.clone(),
         };
-        rebuild_and_persist_sync(&app, &inner)
+        touch_last_used(&inner);
+        let count = rebuild_and_persist_sync(&app, &inner);
+        ensure_idle_eviction_watcher(&inner);
+        count
     })
     .await
     .map_err(|e| e.to_string())
@@ -1853,7 +1969,6 @@ mod tests {
         CompactEntry {
             dir_idx,
             name: name.to_string(),
-            name_lower: name.to_lowercase(),
             is_dir,
             size_bytes: size,
             modified_ms: mod_ms,
@@ -1866,11 +1981,9 @@ mod tests {
             r"G:\Универ\2026".to_string(),
             r"C:\Projects\Slate".to_string(),
         ];
-        let dirs_lower = dirs.iter().map(|d| d.to_lowercase()).collect();
         let original = FileIndex {
             built_epoch_sec: 1_735_000_123,
             dirs,
-            dirs_lower,
             entries: vec![
                 make_entry(0, "Отчет_диплом.pdf", false, 2_048_576, 1_735_000_100_000),
                 make_entry(0, "Фото", true, 0, 1_734_999_000_000),
@@ -1879,7 +1992,7 @@ mod tests {
         };
 
         let cache_path = std::env::temp_dir().join(format!(
-            "slate_file_index_v2_test_{}.bin",
+            "slate_file_index_v3_test_{}.bin",
             now_epoch_ms()
         ));
         save_index_to_cache_path(&cache_path, &original).unwrap();
@@ -1897,16 +2010,16 @@ mod tests {
             r"C:\Work\Отчеты".to_string(),
             r"D:\Archive".to_string(),
         ];
-        let dirs_lower = dirs.iter().map(|d| d.to_lowercase()).collect();
         let index = FileIndex {
             built_epoch_sec: now / 1000,
             dirs,
-            dirs_lower,
             entries: vec![
                 make_entry(0, "Отчет_диплом.pdf", false, 500_000, now - 60_000),
                 make_entry(1, "Отчет_квартал.pdf", false, 300_000, now - 60_000),
                 make_entry(2, "диплом.docx", false, 200_000, now - 60_000),
                 make_entry(2, "курсовая.pdf", false, 100_000, now - 60_000),
+                make_entry(2, "Їжак_нотатки.txt", false, 10_000, now - 60_000),
+                make_entry(2, "Cargo.toml", false, 1_000, now - 60_000),
             ],
         };
 
@@ -1918,9 +2031,49 @@ mod tests {
         assert_eq!(by_words.len(), 1);
         assert_eq!(by_words[0].path, r"G:\Универ\2026\Отчет_диплом.pdf");
 
+        let by_upper_cyr = search_in_index(&index, "ДИПЛОМ", None, 10, now);
+        assert_eq!(by_upper_cyr.len(), 2);
+
+        let by_ukr = search_in_index(&index, "їжак", None, 10, now);
+        assert_eq!(by_ukr.len(), 1);
+        assert_eq!(by_ukr[0].name, "Їжак_нотатки.txt");
+
+        let by_ascii = search_in_index(&index, "CARGO", None, 10, now);
+        assert_eq!(by_ascii.len(), 1);
+        assert_eq!(by_ascii[0].name, "Cargo.toml");
+
         // Single-word search only checks filename, not parent directory path.
         let single_dir_only = search_in_index(&index, "универ", None, 10, now);
         assert!(single_dir_only.is_empty());
+    }
+
+    #[test]
+    fn idle_eviction_clears_index_after_timeout_and_preserves_when_recent() {
+        let inner = super::FileSearchInner::default();
+        let sample = FileIndex {
+            built_epoch_sec: 100,
+            dirs: vec![r"C:\Test".to_string()],
+            entries: vec![make_entry(0, "file.txt", false, 10, 1000)],
+        };
+        *inner.index.write().unwrap() = std::sync::Arc::new(sample);
+        inner.last_used_epoch_sec.store(100, std::sync::atomic::Ordering::Relaxed);
+
+        assert!(!super::evict_index_if_idle(&inner, 250, 300));
+        assert_eq!(inner.index.read().unwrap().entries.len(), 1);
+
+        assert!(super::evict_index_if_idle(&inner, 401, 300));
+        assert!(inner.index.read().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn legacy_v2_magic_is_rejected_cleanly() {
+        let path = std::env::temp_dir().join(format!(
+            "slate_file_index_v2_reject_{}.bin",
+            now_epoch_ms()
+        ));
+        fs::write(&path, b"SLFI0002\x00\x00\x00\x00\x00\x00\x00\x00").unwrap();
+        assert!(load_index_from_cache_path(&path).is_none());
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

@@ -317,6 +317,11 @@
             </svg>
           </button>
           <button type="button" id="ai-btn-wide" class="ai-action-btn" title="Width 440px ↔ 640px" data-i18n-title="ai.wideTitle">⤢</button>
+          <button type="button" id="ai-btn-sleep" class="ai-action-btn" title="Sleep tab to free memory" data-i18n-title="ai.sleepTitle" aria-label="Sleep tab to free memory" data-i18n-aria="ai.sleepTitle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
           <button type="button" id="ai-btn-reload" class="ai-action-btn" title="Reload AI panel" data-i18n-title="ai.reloadTitle">↻</button>
           <button type="button" id="ai-btn-close" class="ai-action-btn" title="Collapse panel" data-i18n-title="ai.collapseTitle">✕</button>
         </div>
@@ -325,10 +330,20 @@
       <div id="ai-ocr-hint" class="ai-ocr-hint" hidden></div>
       <div id="ai-drawer-body" class="ai-drawer-body">
         <div id="ai-drawer-webhost" class="ai-drawer-webhost">
-          <div class="ai-webhost-skeleton">
+          <div class="ai-webhost-skeleton" id="ai-webhost-skeleton">
             <div class="ai-skeleton-orbit">✦</div>
             <div class="ai-skeleton-title" id="ai-skeleton-title">Gemini</div>
             <div class="ai-skeleton-sub" id="ai-skeleton-sub" data-i18n="ai.connectingWebPanel">Connecting web panel...</div>
+          </div>
+          <div id="ai-webhost-sleep" class="ai-webhost-sleep" hidden>
+            <div class="web-sleep-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            </div>
+            <div class="web-sleep-title" data-i18n="webclip.sleepPlaceholderTitle">Tab is sleeping</div>
+            <div class="web-sleep-desc" data-i18n="webclip.sleepPlaceholderDesc">Memory freed — click to wake this panel</div>
+            <button type="button" id="ai-btn-wake" class="slate-btn slate-btn-sm slate-btn-primary" data-i18n="webclip.wakeBtn">Wake</button>
           </div>
         </div>
 

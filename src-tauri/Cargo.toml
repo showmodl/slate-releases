@@ -1,6 +1,6 @@
 [package]
 name = "slate"
-version = "2.8.0"
+version = "2.9.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["unstable", "tray-icon"] }
+tauri = { version = "2", features = ["unstable", "tray-icon", "protocol-asset"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -36,9 +36,12 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 sha2 = "0.11"
 getrandom = "0.3"
+tokio = { version = "1", default-features = false, features = ["sync"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.58"
+webview2-com = "0.39"
+wv2-windows-core = { package = "windows-core", version = "0.62" }
 windows = { version = "0.58", features = [
     "Foundation",
     "Foundation_Collections",
@@ -55,6 +58,7 @@ windows = { version = "0.58", features = [
     "Win32_Media_Audio_Endpoints",
     "Win32_Devices_FunctionDiscovery",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_Accessibility",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Notifications",
     "Win32_UI_Shell",
@@ -74,6 +78,9 @@ windows = { version = "0.58", features = [
     "Win32_System_Ole",
     "Win32_System_SystemServices",
     "Win32_System_LibraryLoader",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_ProcessStatus",
     "Win32_Globalization",
     "implement",
 ] }

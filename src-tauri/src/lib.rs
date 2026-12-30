@@ -1,6 +1,7 @@
 mod apps;
 mod audio_diagnostics;
 mod backup;
+mod bg_alarms;
 mod bug_report;
 mod clipboard;
 mod diagnostics;
@@ -8,18 +9,21 @@ mod drop_studio;
 mod file_search;
 mod games;
 mod hotkeys;
+mod image_cache;
 mod island;
 mod keep_awake;
 mod launcher;
 mod local_games;
 mod media_audio;
 mod media_tools;
+mod memory_profiler;
 mod mic_mute;
 mod note_media;
 mod notifications;
 mod notify_sound;
 mod ocr;
 mod pinned_notes;
+mod power_mem;
 mod power_timer;
 mod quick_capture;
 mod routines;
@@ -37,6 +41,7 @@ mod web_clipper;
 mod web_panels;
 mod window_focus;
 mod window_layouts;
+mod window_manager;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -111,6 +116,7 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
+    let _suspend_guard = crate::power_mem::acquire_suspend_blocker("native_dialog");
     let (tx, rx) = std::sync::mpsc::channel::<T>();
     std::thread::Builder::new()
         .name("slate-sta-dialog".to_string())
@@ -186,6 +192,7 @@ pub fn run() {
         .manage(keep_awake::KeepAwakeState::default())
         .manage(sys_monitor::MonitorState::default())
         .manage(system_app::AppTrayState::default())
+        .manage(bg_alarms::BgAlarmsState::default())
         .manage(power_timer::PowerTimerState::default())
         .manage(clipboard::ClipboardState::default())
         .manage(launcher::LauncherState::default())
@@ -213,15 +220,15 @@ pub fn run() {
             system_app::setup_tray(app.handle())?;
             clipboard::init_clipboard_manager(app.handle());
             notifications::start_notification_listener(app.handle(), &initial_settings);
+            window_manager::start_win_event_watcher(app.handle());
             let _ = hotkeys::init_hotkeys(app.handle(), &initial_settings);
 
-            // Load persisted custom games filter immediately, then warm Steam & Epic scan in background.
+            // Load persisted custom games filter immediately, then warm lightweight install-dir filter in background.
             games::init_custom_games_filter_from_disk(app.handle());
             let warmup_app = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let _ = games::scan_games(warmup_app);
+                games::warmup_games_filter(warmup_app);
             });
-            file_search::warmup_index_async(app.handle().clone());
 
             if let Some(main_win) = app.get_window("main") {
                 settings::install_display_change_hook(app.handle(), &main_win);
@@ -233,6 +240,7 @@ pub fn run() {
             if is_minimized || is_legacy_autostart {
                 // Keep main window hidden in the system tray (0% CPU) with no startup greeting toast.
                 media_audio::set_main_visible_flag(false);
+                power_mem::on_main_hidden(app.handle());
             } else if let Some(main_win) = app.get_window("main") {
                 media_audio::set_main_visible_flag(true);
                 settings::force_apply_borderless_bounds(
@@ -244,7 +252,8 @@ pub fn run() {
                 settings::schedule_borderless_settle(app.handle().clone());
                 let _ = app.emit("slate://main-wake", ());
             }
-            media_audio::start_audio_poller();
+            power_mem::on_quick_capture_hidden(app.handle());
+            media_audio::start_audio_poller(app.handle().clone());
             audio_diagnostics::start_device_change_listener();
             diagnostics::record_info(
                 "ui",
@@ -257,7 +266,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            tauri::WindowEvent::Focused(true) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            tauri::WindowEvent::Focused(true) => {
+                if window.label() == "main" && window.is_visible().unwrap_or(false) {
+                    power_mem::on_main_focused(window.app_handle());
+                    let target = window.state::<settings::SettingsState>().target_monitor();
+                    settings::apply_borderless_bounds(window, target.as_deref());
+                    settings::schedule_borderless_settle(window.app_handle().clone());
+                }
+            }
+            tauri::WindowEvent::ScaleFactorChanged { .. } => {
                 if window.label() == "main" && media_audio::is_main_window_visible() {
                     let target = window.state::<settings::SettingsState>().target_monitor();
                     settings::apply_borderless_bounds(window, target.as_deref());
@@ -287,6 +304,7 @@ pub fn run() {
                     if state.is_quitting.load(Ordering::SeqCst)
                         || !state.minimize_to_tray.load(Ordering::SeqCst)
                     {
+                        power_mem::resume_all_for_exit(window.app_handle());
                         system_app::cleanup_tray(window.app_handle());
                         window.app_handle().exit(0);
                     }
@@ -356,6 +374,7 @@ pub fn run() {
             quick_capture::palette_dispatch_bridge,
             media_audio::get_media_state,
             media_audio::get_media_sessions,
+            media_audio::get_audio_media_snapshot,
             media_audio::get_main_sleep_state,
             media_audio::media_control,
             media_audio::media_control_target,
@@ -534,6 +553,14 @@ pub fn run() {
             storage::storage_open_data_dir,
             diagnostics::diagnostics_get_info,
             diagnostics::diagnostics_get_compact_report,
+            memory_profiler::get_memory_diagnostics,
+            bg_alarms::sync_background_alarms,
+            bg_alarms::drain_fired_background_alarms,
+            power_mem::acquire_frontend_suspend_blocker,
+            power_mem::release_frontend_suspend_blocker,
+            power_mem::confirm_before_suspend_flushed,
+            power_mem::confirm_silent_dispatch,
+            power_mem::confirm_main_resume_paint,
             diagnostics::diagnostics_save_full_log,
             diagnostics::diagnostics_log_frontend_error,
             diagnostics::diagnostics_clear_events,
@@ -556,6 +583,7 @@ pub fn run() {
                 }
                 tauri::RunEvent::Exit => {
                     diagnostics::record_info("ui", "Slate shutting down");
+                    window_manager::stop_win_event_watcher();
                     audio_diagnostics::stop_device_change_listener();
                     keep_awake::shutdown_keep_awake(app_handle);
                     notifications::restore_windows_dnd_on_exit(app_handle);

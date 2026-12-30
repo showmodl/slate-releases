@@ -3,7 +3,7 @@ import { initI18n, t, applyTranslations, onLanguageChange } from './i18n.js';
 const OCR_LANG_KEY = 'slate_ocr_lang';
 const MIN_SELECTION_PX = 10;
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   const stage = document.getElementById('ocr-stage');
   const veil = document.getElementById('ocr-veil');
   const selBox = document.getElementById('ocr-selection');
@@ -171,8 +171,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  await initI18n();
   applyTranslations(document);
-  initI18n();
   onLanguageChange(() => {
     applyTranslations(document);
     populateLangSelect(availableLangs);

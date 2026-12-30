@@ -174,6 +174,8 @@
   font-family: inherit;
   cursor: pointer;
   user-select: none;
+  content-visibility: auto;
+  contain-intrinsic-size: 96px 88px;
   transition: background 120ms ease, border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
 }
 

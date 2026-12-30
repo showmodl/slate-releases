@@ -85,6 +85,7 @@ pub async fn check_for_update(app: tauri::AppHandle) -> Result<UpdateInfo, Strin
 
 #[tauri::command]
 pub async fn install_available_update(app: tauri::AppHandle) -> Result<(), String> {
+    let _suspend_guard = crate::power_mem::acquire_suspend_blocker("updater_install");
     let updater = app
         .updater()
         .map_err(|e| humanize_updater_error(&e.to_string()))?;
@@ -154,11 +155,13 @@ pub async fn install_available_update(app: tauri::AppHandle) -> Result<(), Strin
                 }
             },
             move || {
-                // Allow CloseRequested / ExitRequested to close Slate and clear tray icon before NSIS runs.
+                // Allow CloseRequested / ExitRequested to close Slate and release WebView2 locks before NSIS runs.
                 app_for_finish
                     .state::<crate::system_app::AppTrayState>()
                     .is_quitting
                     .store(true, Ordering::SeqCst);
+                crate::power_mem::resume_all_for_exit(&app_for_finish);
+                std::thread::sleep(Duration::from_millis(80));
                 crate::system_app::cleanup_tray(&app_for_finish);
                 let total_bytes = downloaded_for_finish.load(Ordering::SeqCst);
                 let _ = app_for_finish.emit(

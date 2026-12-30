@@ -166,7 +166,7 @@ function renderMessageContent(container, text) {
   if (tail) appendTextSegment(tail.replace(/^\n+/, ''));
 }
 
-export function initAiDrawer() {
+export function initAiDrawer(getActiveSpaceId) {
   const drawerEl = document.getElementById('ai-drawer');
   const edgeTriggerEl = document.getElementById('ai-edge-trigger');
   const toggleBtn = document.getElementById('btn-ai-drawer');
@@ -177,8 +177,12 @@ export function initAiDrawer() {
   const localEl = document.getElementById('ai-drawer-local');
   const pinBtn = document.getElementById('ai-btn-pin');
   const wideBtn = document.getElementById('ai-btn-wide');
+  const sleepBtn = document.getElementById('ai-btn-sleep');
   const reloadBtn = document.getElementById('ai-btn-reload');
   const closeBtn = document.getElementById('ai-btn-close');
+  const skeletonEl = document.getElementById('ai-webhost-skeleton');
+  const sleepOverlayEl = document.getElementById('ai-webhost-sleep');
+  const wakeBtn = document.getElementById('ai-btn-wake');
   const providerTabs = Array.from(document.querySelectorAll('.ai-provider-tab'));
 
   const localDotEl = document.getElementById('ai-local-dot');
@@ -199,9 +203,20 @@ export function initAiDrawer() {
 
   const state = loadDrawerState();
   const createdIds = new Set();
+  const sleptProviders = new Set();
+  const providerHiddenSince = new Map();
+  let autoSleepEnabled = Boolean(window.__slateAutoSleepWebPanels);
+  let autoSleepTimer = null;
+  const AUTO_SLEEP_MS = 30 * 60 * 1000;
   let localHistory = loadLocalHistory();
   let activeModelId = 'local-model';
   let isOpen = false;
+  let restorePinnedAfterGames = false;
+
+  const isAiDisabled = (spaceId) => {
+    const id = spaceId ?? (typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null);
+    return id === 'games';
+  };
   let aiPanelHoldOpen = false;
   let holdOpenAt = 0;
   let ocrInjectTimer = null;
@@ -255,11 +270,92 @@ export function initAiDrawer() {
     );
   };
 
+  const providerKeyById = (id) =>
+    Object.keys(PROVIDERS).find((k) => PROVIDERS[k]?.id === id) || null;
+
+  const syncSleepPlaceholderUi = () => {
+    const isLocal = state.provider === 'local';
+    if (sleepBtn) sleepBtn.hidden = isLocal;
+    if (isLocal) {
+      if (sleepOverlayEl) sleepOverlayEl.hidden = true;
+      if (skeletonEl) skeletonEl.hidden = false;
+      return;
+    }
+    const sleeping = sleptProviders.has(state.provider);
+    if (sleepOverlayEl) sleepOverlayEl.hidden = !sleeping;
+    if (skeletonEl) skeletonEl.hidden = sleeping;
+    sleepBtn?.classList.toggle('is-active', sleeping);
+  };
+
+  const syncAutoSleepTimer = () => {
+    if (!autoSleepEnabled || createdIds.size === 0) {
+      if (autoSleepTimer !== null) {
+        clearInterval(autoSleepTimer);
+        autoSleepTimer = null;
+      }
+      return;
+    }
+    if (autoSleepTimer !== null) return;
+    autoSleepTimer = setInterval(() => {
+      if (!autoSleepEnabled || createdIds.size === 0) {
+        syncAutoSleepTimer();
+        return;
+      }
+      const now = Date.now();
+      for (const [id, since] of Array.from(providerHiddenSince.entries())) {
+        if (!createdIds.has(id)) {
+          providerHiddenSince.delete(id);
+          continue;
+        }
+        if (now - since >= AUTO_SLEEP_MS) {
+          const pKey = providerKeyById(id);
+          if (pKey) unloadCloudProvider(pKey);
+        }
+      }
+      syncSleepPlaceholderUi();
+      syncAutoSleepTimer();
+    }, 60_000);
+  };
+
+  const unloadCloudProvider = (providerKey) => {
+    const prov = PROVIDERS[providerKey];
+    if (!prov?.id) return;
+    if (createdIds.has(prov.id)) {
+      queueAiInvoke('remove_web_panel', { id: prov.id });
+      createdIds.delete(prov.id);
+    }
+    providerHiddenSince.delete(prov.id);
+    sleptProviders.add(providerKey);
+    syncAutoSleepTimer();
+  };
+
+  const sleepAllAiCloudPanels = () => {
+    for (const id of Array.from(createdIds)) {
+      queueAiInvoke('remove_web_panel', { id });
+      const pKey = providerKeyById(id);
+      if (pKey) sleptProviders.add(pKey);
+    }
+    createdIds.clear();
+    providerHiddenSince.clear();
+    if (state.provider !== 'local') sleptProviders.add(state.provider);
+    syncSleepPlaceholderUi();
+    syncAutoSleepTimer();
+  };
+
+  const wakeCurrentProvider = () => {
+    if (state.provider === 'local') return;
+    sleptProviders.delete(state.provider);
+    syncSleepPlaceholderUi();
+    if (isOpen) syncDrawerWebView();
+  };
+
   const hideCloudWebViewsExcept = (keepId = null) => {
+    const now = Date.now();
     for (const id of CLOUD_IDS) {
       if (id === keepId) continue;
       if (createdIds.has(id)) {
         queueAiInvoke('set_web_panel_visible', { id, visible: false });
+        if (!providerHiddenSince.has(id)) providerHiddenSince.set(id, now);
       }
     }
   };
@@ -268,14 +364,17 @@ export function initAiDrawer() {
 
   const syncDrawerWebView = () => {
     if (
+      isAiDisabled() ||
       !isOpen ||
       isModalOpen ||
       isResizing ||
       document.visibilityState !== 'visible' ||
       document.body.classList.contains('slate-sleeping') ||
-      state.provider === 'local'
+      state.provider === 'local' ||
+      sleptProviders.has(state.provider)
     ) {
       hideAllCloudWebViews();
+      syncSleepPlaceholderUi();
       return;
     }
 
@@ -291,6 +390,8 @@ export function initAiDrawer() {
     if (rect.width <= 40 || rect.height <= 40) return;
 
     createdIds.add(prov.id);
+    providerHiddenSince.delete(prov.id);
+    syncAutoSleepTimer();
     queueAiInvoke('upsert_web_panel', {
       id: prov.id,
       url: prov.url,
@@ -337,6 +438,7 @@ export function initAiDrawer() {
     webHostEl.hidden = isLocal;
     localEl.hidden = !isLocal;
     if (!isLocal && portPopoverEl) portPopoverEl.hidden = true;
+    syncSleepPlaceholderUi();
   };
 
   const renderLmStatus = () => {
@@ -403,7 +505,7 @@ export function initAiDrawer() {
   };
 
   const openDrawer = ({ holdOpen = false } = {}) => {
-    if (isModalOpen) return;
+    if (isAiDisabled() || isModalOpen) return;
     clearTimeout(edgeOpenTimer);
     edgeOpenTimer = null;
     clearAutoCloseTimer();
@@ -477,8 +579,67 @@ export function initAiDrawer() {
   };
 
   const toggleDrawer = () => {
+    if (isAiDisabled()) return;
     if (isOpen) closeDrawer();
     else openDrawer();
+  };
+
+  const syncSpaceAvailability = (spaceId) => {
+    const disabled = isAiDisabled(spaceId);
+
+    if (disabled) {
+      if (isOpen && state.pinned) {
+        restorePinnedAfterGames = true;
+      }
+      clearTimeout(edgeOpenTimer);
+      edgeOpenTimer = null;
+      clearAutoCloseTimer();
+      clearOpenSync();
+      if (ocrInjectTimer !== null) {
+        clearTimeout(ocrInjectTimer);
+        ocrInjectTimer = null;
+      }
+      if (ocrHintTimer !== null) {
+        clearTimeout(ocrHintTimer);
+        ocrHintTimer = null;
+      }
+      if (ocrHintEl) ocrHintEl.hidden = true;
+      setHoldOpen(false);
+      hideAllCloudWebViews();
+
+      const wasOpen = isOpen;
+      isOpen = false;
+      drawerEl.classList.remove('is-open');
+      edgeTriggerEl.classList.add('is-hidden');
+      toggleBtn?.classList.remove('is-active');
+
+      if (toggleBtn) toggleBtn.hidden = true;
+      edgeTriggerEl.hidden = true;
+      drawerEl.hidden = true;
+
+      syncCssWidth();
+      emitDrawerState();
+      if (wasOpen) {
+        window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+      }
+      return;
+    }
+
+    if (toggleBtn) toggleBtn.hidden = false;
+    edgeTriggerEl.hidden = false;
+    drawerEl.hidden = false;
+    edgeTriggerEl.classList.toggle('is-hidden', isOpen);
+
+    if (restorePinnedAfterGames) {
+      restorePinnedAfterGames = false;
+      if (state.pinned && !isOpen) {
+        requestAnimationFrame(() => {
+          if (!isAiDisabled() && state.pinned && !isOpen) {
+            openDrawer();
+          }
+        });
+      }
+    }
   };
 
   const setProvider = (nextProvider) => {
@@ -505,7 +666,7 @@ export function initAiDrawer() {
 
   // --- Edge Hover Trigger, Button & Shortcut ------------------------------
   edgeTriggerEl.addEventListener('mouseenter', () => {
-    if (isOpen || isModalOpen || isGridDragging || isResizing) return;
+    if (isAiDisabled() || isOpen || isModalOpen || isGridDragging || isResizing) return;
     clearTimeout(edgeOpenTimer);
     edgeOpenTimer = setTimeout(() => {
       edgeOpenTimer = null;
@@ -576,6 +737,7 @@ export function initAiDrawer() {
     'keydown',
     (e) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyA') {
+        if (isAiDisabled()) return;
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) toggleDrawer();
@@ -623,9 +785,31 @@ export function initAiDrawer() {
     }, 255);
   });
 
+  sleepBtn?.addEventListener('click', () => {
+    if (state.provider === 'local') return;
+    if (sleptProviders.has(state.provider) && !createdIds.size) {
+      wakeCurrentProvider();
+    } else {
+      sleepAllAiCloudPanels();
+    }
+  });
+
+  wakeBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    wakeCurrentProvider();
+  });
+
+  sleepOverlayEl?.addEventListener('click', () => {
+    wakeCurrentProvider();
+  });
+
   reloadBtn?.addEventListener('click', () => {
     if (state.provider === 'local') {
       checkLocalLmStudio();
+      return;
+    }
+    if (sleptProviders.has(state.provider)) {
+      wakeCurrentProvider();
       return;
     }
     const prov = PROVIDERS[state.provider];
@@ -737,6 +921,15 @@ export function initAiDrawer() {
     } else if (isOpen) {
       syncDrawerWebView();
     }
+  });
+
+  window.addEventListener('slate:workspace-changed', (e) => {
+    syncSpaceAvailability(e.detail?.spaceId);
+  });
+
+  window.addEventListener('slate:auto-sleep-panels-changed', (e) => {
+    autoSleepEnabled = Boolean(e.detail?.enabled);
+    syncAutoSleepTimer();
   });
 
   // --- Local LM Studio Chat ----------------------------------------------
@@ -883,6 +1076,7 @@ export function initAiDrawer() {
   // Initial setup — keep AI WebView2 strictly lazy until user explicitly opens the drawer.
   applyProviderUi();
   syncCssWidth();
+  syncSpaceAvailability();
   renderLmStatus();
   renderLocalHistory();
   onLanguageChange(() => {
@@ -904,6 +1098,7 @@ export function initAiDrawer() {
   });
 
   window.__TAURI__?.event?.listen?.('slate:open-ai-with-text', (ev) => {
+    if (isAiDisabled()) return;
     const incomingText = typeof ev?.payload?.text === 'string' ? ev.payload.text.trim() : '';
     openDrawer({ holdOpen: true });
     if (state.provider === 'local' && localInputEl && incomingText) {
@@ -950,6 +1145,7 @@ export function initAiDrawer() {
   });
 
   window.__TAURI__?.event?.listen?.('slate://toggle-ai-panel', (ev) => {
+    if (isAiDisabled()) return;
     const wasHidden = Boolean(ev?.payload?.wasHidden);
     if (wasHidden) {
       openDrawer({ holdOpen: true });

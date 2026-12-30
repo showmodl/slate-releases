@@ -37,6 +37,7 @@ fn miss_cache_lock() -> &'static Mutex<()> {
 struct GameCoverUpdatedPayload {
     game_id: String,
     cover_url: String,
+    cover_mtime_ms: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -119,29 +120,7 @@ fn detect_image_mime(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     None
 }
 
-fn bytes_to_image_data_url(bytes: &[u8]) -> Option<(String, &'static str)> {
-    if bytes.len() < 64 || bytes.len() > MAX_AUTO_COVER_BYTES {
-        return None;
-    }
-    let (mime, ext) = detect_image_mime(bytes)?;
-    let url = format!("data:{mime};base64,{}", crate::system_app::encode_base64(bytes));
-    Some((url, ext))
-}
-
-fn read_local_image_data_url(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    if meta.len() < MIN_LOCAL_COVER_BYTES || meta.len() > MAX_GAME_COVER_BYTES {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
-    let (mime, _) = detect_image_mime(&bytes)?;
-    Some(format!(
-        "data:{mime};base64,{}",
-        crate::system_app::encode_base64(&bytes)
-    ))
-}
-
-fn load_cached_auto_cover(cache_dir: &Path, stem: &str) -> Option<String> {
+fn find_cached_auto_cover(cache_dir: &Path, stem: &str) -> Option<crate::image_cache::AssetFileRef> {
     for ext in ["jpg", "jpeg", "png", "webp"] {
         let cand = cache_dir.join(format!("{stem}.{ext}"));
         if !cand.is_file() {
@@ -153,36 +132,37 @@ fn load_cached_auto_cover(cache_dir: &Path, stem: &str) -> Option<String> {
         if meta.len() < 64 || meta.len() > MAX_AUTO_COVER_BYTES as u64 {
             continue;
         }
-        if let Ok(bytes) = fs::read(&cand)
-            && let Some((data_url, _)) = bytes_to_image_data_url(&bytes)
-        {
-            return Some(data_url);
+        if let Some(asset) = crate::image_cache::asset_ref_for_path(&cand) {
+            return Some(asset);
         }
     }
     None
 }
 
-fn save_cached_auto_cover(cache_dir: &Path, stem: &str, bytes: &[u8]) -> Option<String> {
-    let (data_url, ext) = bytes_to_image_data_url(bytes)?;
-    let _ = fs::create_dir_all(cache_dir);
-    for old_ext in ["jpg", "jpeg", "png", "webp"] {
-        let old = cache_dir.join(format!("{stem}.{old_ext}"));
-        if old_ext != ext && old.is_file() {
-            let _ = fs::remove_file(old);
-        }
+fn cache_steam_local_cover(
+    cache_dir: &Path,
+    stem: &str,
+    src_path: &Path,
+) -> Option<crate::image_cache::AssetFileRef> {
+    let meta = fs::metadata(src_path).ok()?;
+    if meta.len() < MIN_LOCAL_COVER_BYTES || meta.len() > MAX_GAME_COVER_BYTES {
+        return None;
     }
-    let target = cache_dir.join(format!("{stem}.{ext}"));
-    let tmp = cache_dir.join(format!("{stem}.{ext}.tmp"));
-    if let Ok(mut f) = File::create(&tmp)
-        && f.write_all(bytes).is_ok()
-        && f.sync_all().is_ok()
-    {
-        drop(f);
-        let _ = fs::rename(&tmp, &target);
-    } else {
-        let _ = fs::remove_file(&tmp);
+    let bytes = fs::read(src_path).ok()?;
+    detect_image_mime(&bytes)?;
+    crate::image_cache::save_compressed_cover_atomic(cache_dir, stem, &bytes)
+}
+
+fn save_cached_auto_cover(
+    cache_dir: &Path,
+    stem: &str,
+    bytes: &[u8],
+) -> Option<crate::image_cache::AssetFileRef> {
+    if bytes.len() < 64 || bytes.len() > MAX_AUTO_COVER_BYTES {
+        return None;
     }
-    Some(data_url)
+    detect_image_mime(bytes)?;
+    crate::image_cache::save_compressed_cover_atomic(cache_dir, stem, bytes)
 }
 
 fn read_miss_cache(cache_dir: &Path) -> HashMap<String, u64> {
@@ -535,6 +515,8 @@ pub struct GameInfo {
     pub platform: String,
     pub launch_uri: String,
     pub cover_url: String,
+    #[serde(default)]
+    pub cover_mtime_ms: u64,
     pub icon_url: String,
     pub exe_path: String,
 }
@@ -890,23 +872,37 @@ fn scan_steam_games_with_dirs(cache_dir: Option<&Path>) -> (Vec<GameInfo>, Vec<S
 
             let local_hit = find_steam_local_cover(&librarycache_dir, &appid);
             let mut cover_url = String::new();
+            let mut cover_mtime_ms: u64 = 0;
             let mut icon_url = String::new();
 
             match local_hit {
                 Some((path, prio)) if prio <= 2 => {
-                    if let Some(data_url) = read_local_image_data_url(&path) {
-                        cover_url = data_url;
+                    if let Some(cdir) = cache_dir {
+                        if let Some(cached) = find_cached_auto_cover(cdir, &cache_stem) {
+                            cover_url = cached.path;
+                            cover_mtime_ms = cached.mtime_ms;
+                        } else if let Some(cached) = cache_steam_local_cover(cdir, &cache_stem, &path) {
+                            cover_url = cached.path;
+                            cover_mtime_ms = cached.mtime_ms;
+                        }
                     }
                 }
                 _ => {
                     if let Some(cdir) = cache_dir
-                        && let Some(cached) = load_cached_auto_cover(cdir, &cache_stem)
+                        && let Some(cached) = find_cached_auto_cover(cdir, &cache_stem)
                     {
-                        cover_url = cached;
+                        cover_url = cached.path;
+                        cover_mtime_ms = cached.mtime_ms;
                     } else if let Some((path, _)) = local_hit
-                        && let Some(data_url) = read_local_image_data_url(&path)
+                        && let Some(cdir) = cache_dir
+                        && let Some(cached) = cache_steam_local_cover(
+                            cdir,
+                            &format!("{cache_stem}_hdr"),
+                            &path,
+                        )
                     {
-                        cover_url = data_url;
+                        cover_url = cached.path;
+                        cover_mtime_ms = cached.mtime_ms;
                         cover_jobs.push(CoverFetchJob::Steam {
                             game_id: game_id.clone(),
                             cache_stem,
@@ -942,6 +938,7 @@ fn scan_steam_games_with_dirs(cache_dir: Option<&Path>) -> (Vec<GameInfo>, Vec<S
                 platform: "Steam".to_string(),
                 launch_uri: format!("steam://rungameid/{}", appid),
                 cover_url,
+                cover_mtime_ms,
                 icon_url,
                 exe_path,
             });
@@ -1552,6 +1549,7 @@ fn parse_epic_manifest_value(
         platform: "Epic".to_string(),
         launch_uri: build_epic_launch_uri(namespace, item_id, app_name),
         cover_url,
+        cover_mtime_ms: 0,
         icon_url,
         exe_path,
     };
@@ -1877,6 +1875,7 @@ fn parse_eglv2_installations_jsonl_with_stats(
                 platform: "Epic".to_string(),
                 launch_uri: build_epic_launch_uri(namespace, item_id, artifact_id),
                 cover_url,
+                cover_mtime_ms: 0,
                 icon_url,
                 exe_path,
             },
@@ -2008,6 +2007,7 @@ fn parse_launcher_installed_value_with_stats(
                 platform: "Epic".to_string(),
                 launch_uri: build_epic_launch_uri(namespace, item_id, app_name),
                 cover_url,
+                cover_mtime_ms: 0,
                 icon_url,
                 exe_path,
             },
@@ -2249,9 +2249,10 @@ fn scan_epic_games_with_dirs(cache_dir: Option<&Path>) -> (Vec<GameInfo>, Vec<St
         let raw_artifact = game.id.strip_prefix("epic_").unwrap_or(&game.id);
         let cache_stem = format!("epic_{}", sanitize_cover_cache_stem(raw_artifact));
         if let Some(cdir) = cache_dir
-            && let Some(cached) = load_cached_auto_cover(cdir, &cache_stem)
+            && let Some(cached) = find_cached_auto_cover(cdir, &cache_stem)
         {
-            game.cover_url = cached;
+            game.cover_url = cached.path;
+            game.cover_mtime_ms = cached.mtime_ms;
             continue;
         }
         if game.cover_url.starts_with("http://") || game.cover_url.starts_with("https://") {
@@ -2404,7 +2405,7 @@ async fn execute_cover_job(
     client: &reqwest::Client,
     cache_dir: &Path,
     job: CoverFetchJob,
-) -> Option<(String, String)> {
+) -> Option<(String, crate::image_cache::AssetFileRef)> {
     match job {
         CoverFetchJob::Steam {
             game_id,
@@ -2421,9 +2422,9 @@ async fn execute_cover_job(
             for url in &vertical_urls {
                 match download_cover_bytes(client, url).await {
                     DownloadOutcome::Bytes(bytes) => {
-                        if let Some(data_url) = save_cached_auto_cover(cache_dir, &cache_stem, &bytes) {
+                        if let Some(asset) = save_cached_auto_cover(cache_dir, &cache_stem, &bytes) {
                             clear_cover_miss(cache_dir, &game_id);
-                            return Some((game_id, data_url));
+                            return Some((game_id, asset));
                         }
                     }
                     DownloadOutcome::NotFound => {}
@@ -2442,11 +2443,11 @@ async fn execute_cover_job(
                             for img_url in parse_steam_appdetails_image_urls(&text, &appid) {
                                 match download_cover_bytes(client, &img_url).await {
                                     DownloadOutcome::Bytes(bytes) => {
-                                        if let Some(data_url) =
+                                        if let Some(asset) =
                                             save_cached_auto_cover(cache_dir, &cache_stem, &bytes)
                                         {
                                             clear_cover_miss(cache_dir, &game_id);
-                                            return Some((game_id, data_url));
+                                            return Some((game_id, asset));
                                         }
                                     }
                                     DownloadOutcome::NotFound => {}
@@ -2476,9 +2477,9 @@ async fn execute_cover_job(
             url,
         } => match download_cover_bytes(client, &url).await {
             DownloadOutcome::Bytes(bytes) => {
-                if let Some(data_url) = save_cached_auto_cover(cache_dir, &cache_stem, &bytes) {
+                if let Some(asset) = save_cached_auto_cover(cache_dir, &cache_stem, &bytes) {
                     clear_cover_miss(cache_dir, &game_id);
-                    return Some((game_id, data_url));
+                    return Some((game_id, asset));
                 }
                 None
             }
@@ -2515,11 +2516,11 @@ async fn execute_cover_job(
                         {
                             match download_cover_bytes(client, &img_url).await {
                                 DownloadOutcome::Bytes(bytes) => {
-                                    if let Some(data_url) =
+                                    if let Some(asset) =
                                         save_cached_auto_cover(cache_dir, &cache_stem, &bytes)
                                     {
                                         clear_cover_miss(cache_dir, &game_id);
-                                        return Some((game_id, data_url));
+                                        return Some((game_id, asset));
                                     }
                                 }
                                 DownloadOutcome::NotFound => {}
@@ -2565,11 +2566,11 @@ async fn execute_cover_job(
                     if !img_url.is_empty() {
                         match download_cover_bytes(client, &img_url).await {
                             DownloadOutcome::Bytes(bytes) => {
-                                if let Some(data_url) =
+                                if let Some(asset) =
                                     save_cached_auto_cover(cache_dir, &cache_stem, &bytes)
                                 {
                                     clear_cover_miss(cache_dir, &game_id);
-                                    return Some((game_id, data_url));
+                                    return Some((game_id, asset));
                                 }
                             }
                             DownloadOutcome::NotFound => {}
@@ -2646,10 +2647,14 @@ fn spawn_cover_fetch_jobs(app: tauri::AppHandle, cache_dir: PathBuf, jobs: Vec<C
                     | CoverFetchJob::EpicDownloadUrl { game_id, .. }
                     | CoverFetchJob::EpicLookup { game_id, .. } => game_id.clone(),
                 };
-                if let Some((game_id, cover_url)) = execute_cover_job(&cli_c, &dir_c, job).await {
+                if let Some((game_id, asset)) = execute_cover_job(&cli_c, &dir_c, job).await {
                     let _ = app_c.emit(
                         "game-cover-updated",
-                        GameCoverUpdatedPayload { game_id, cover_url },
+                        GameCoverUpdatedPayload {
+                            game_id,
+                            cover_url: asset.path,
+                            cover_mtime_ms: asset.mtime_ms,
+                        },
                     );
                 }
                 let mut inflight = in_flight_covers().lock().unwrap_or_else(|e| e.into_inner());
@@ -2657,6 +2662,62 @@ fn spawn_cover_fetch_jobs(app: tauri::AppHandle, cache_dir: PathBuf, jobs: Vec<C
             }
         });
     }
+}
+
+/// Lightweight startup scan collecting ONLY game install dirs & exe paths for the
+/// fullscreen hotkey guard (ZERO cover reading, resizing, icon extraction, or HTTP requests).
+pub fn warmup_games_filter(_app: tauri::AppHandle) {
+    let mut install_dirs = Vec::new();
+    let mut exe_names = Vec::new();
+
+    if let Some(steam_path) = steam_base_path() {
+        for library in collect_library_folders(&steam_path) {
+            let steamapps = library.join("steamapps");
+            let Ok(entries) = fs::read_dir(&steamapps) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let manifest = entry.path();
+                let Some(file_name) = manifest.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if !file_name.starts_with("appmanifest_") || !file_name.ends_with(".acf") {
+                    continue;
+                }
+                let Ok(text) = fs::read_to_string(&manifest) else {
+                    continue;
+                };
+                let mut appid: Option<String> = None;
+                let mut installdir: Option<String> = None;
+                for line in text.lines() {
+                    if appid.is_none() {
+                        appid = extract_acf_value(line, "appid");
+                    }
+                    if installdir.is_none() {
+                        installdir = extract_acf_value(line, "installdir");
+                    }
+                }
+                if appid.as_deref() == Some("228980") {
+                    continue;
+                }
+                if let Some(dir_name) = installdir.filter(|s| !s.trim().is_empty()) {
+                    let full_dir = steamapps.join("common").join(dir_name.trim());
+                    install_dirs.push(full_dir.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+
+    let (epic_games, epic_dirs, _) = scan_epic_games_with_dirs(None);
+    install_dirs.extend(epic_dirs);
+    for g in &epic_games {
+        if !g.exe_path.is_empty() {
+            exe_names.push(g.exe_path.clone());
+            install_dirs.extend(extract_candidate_dirs_from_exe_path(&g.exe_path));
+        }
+    }
+
+    update_scanned_games_filter(exe_names, install_dirs);
 }
 
 #[tauri::command]
@@ -2687,6 +2748,7 @@ pub fn scan_games(app: tauri::AppHandle) -> Vec<GameInfo> {
     games.retain(|game| seen_ids.insert(game.id.clone()));
 
     if let Some(dir) = cache_dir {
+        crate::image_cache::spawn_lazy_cover_cache_compaction(dir.clone());
         spawn_cover_fetch_jobs(app, dir, cover_jobs);
     }
 
@@ -2925,18 +2987,6 @@ fn remove_existing_game_covers(dir: &Path, safe_id: &str) {
     }
 }
 
-fn cover_file_to_data_url(path: &Path, mime: &str) -> Result<String, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("Не удалось прочитать обложку: {e}"))?;
-    if meta.len() > MAX_GAME_COVER_BYTES {
-        return Err("Файл обложки слишком большой (максимум 15 МБ)".to_string());
-    }
-    let bytes = fs::read(path).map_err(|e| format!("Не удалось прочитать обложку: {e}"))?;
-    Ok(format!(
-        "data:{mime};base64,{}",
-        crate::system_app::encode_base64(&bytes)
-    ))
-}
-
 fn should_keep_lnk_path(target_path: &str) -> bool {
     let trimmed = target_path.trim().trim_matches('"');
     if trimmed.is_empty() {
@@ -3143,7 +3193,7 @@ pub async fn pick_custom_game_exe(app: tauri::AppHandle) -> Result<Option<Custom
 pub async fn pick_game_cover(
     app: tauri::AppHandle,
     game_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let safe_id = validate_game_id(&game_id)?.to_string();
 
     let lang = crate::settings::app_effective_language(&app);
@@ -3173,7 +3223,7 @@ pub async fn pick_game_cover(
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    let mime = crate::system_app::mime_for_ext(&ext)
+    let _mime = crate::system_app::mime_for_ext(&ext)
         .ok_or_else(|| "Поддерживаются только PNG, JPG, JPEG и WEBP".to_string())?;
 
     let meta = fs::metadata(&src_path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
@@ -3182,23 +3232,31 @@ pub async fn pick_game_cover(
     }
 
     let dir = game_covers_dir(&app)?;
-    remove_existing_game_covers(&dir, &safe_id);
-
-    let dest = dir.join(format!("{safe_id}.{ext}"));
-    fs::copy(&src_path, &dest).map_err(|e| format!("Не удалось сохранить обложку: {e}"))?;
-    cover_file_to_data_url(&dest, mime).map(Some)
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fs::read(&src_path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+        remove_existing_game_covers(&dir, &safe_id);
+        let asset = crate::image_cache::save_compressed_cover_atomic(&dir, &safe_id, &bytes)
+            .ok_or_else(|| "Не удалось сохранить обложку".to_string())?;
+        Ok(Some(asset))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn load_game_cover(app: tauri::AppHandle, game_id: String) -> Result<Option<String>, String> {
+pub fn load_game_cover(
+    app: tauri::AppHandle,
+    game_id: String,
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let safe_id = validate_game_id(&game_id)?;
     let dir = game_covers_dir(&app)?;
     for ext in ALLOWED_COVER_EXTS {
         let candidate = dir.join(format!("{safe_id}.{ext}"));
         if candidate.is_file()
-            && let Some(mime) = crate::system_app::mime_for_ext(ext)
+            && crate::system_app::mime_for_ext(ext).is_some()
+            && let Some(asset) = crate::image_cache::asset_ref_for_path(&candidate)
         {
-            return cover_file_to_data_url(&candidate, mime).map(Some);
+            return Ok(Some(asset));
         }
     }
     Ok(None)

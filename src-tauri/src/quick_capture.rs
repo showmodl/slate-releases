@@ -33,6 +33,7 @@ pub fn hide_after_file_drop(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
         let _ = win.hide();
     }
+    crate::power_mem::on_quick_capture_hidden(app);
 }
 
 #[derive(Clone, Serialize)]
@@ -146,6 +147,7 @@ fn hide_internal(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
         win.hide().map_err(|e| e.to_string())?;
     }
+    crate::power_mem::on_quick_capture_hidden(app);
     Ok(())
 }
 
@@ -285,6 +287,7 @@ pub fn hide_and_paste_to_previous(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
         let _ = win.hide();
     }
+    crate::power_mem::on_quick_capture_hidden(app);
     // Restore foreground immediately while Slate still owns foreground transition permission.
     focus_target_hwnd_best_effort(target_raw);
     std::thread::Builder::new()
@@ -306,6 +309,7 @@ pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> R
 
     apply_panel_size(&win, resolved, !already_visible);
     LAST_CAPTURE_SHOWN_MS.store(now_ms(), Ordering::Relaxed);
+    crate::power_mem::on_quick_capture_shown(app);
     let _ = win.show();
     let _ = win.set_focus();
     let _ = app.emit_to(
@@ -365,6 +369,7 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
             if elapsed >= FOCUS_GRACE_MS {
                 LAST_EXTERNAL_HWND.store(0, Ordering::SeqCst);
                 let _ = win_for_events.hide();
+                crate::power_mem::on_quick_capture_hidden(win_for_events.app_handle());
             }
         }
     });
@@ -402,20 +407,20 @@ pub fn submit_quick_capture(
     text: String,
 ) -> Result<(), String> {
     let clean_text = text.trim();
+    hide_internal(&app)?;
     if !clean_text.is_empty() {
-        app.emit_to(
-            "main",
+        crate::power_mem::dispatch_to_main_silent(
+            &app,
             "slate:quick-capture",
             QuickCapturePayload {
                 space_id,
                 target_type,
                 text: clean_text.to_string(),
             },
-        )
-        .map_err(|e| e.to_string())?;
+        );
     }
 
-    hide_internal(&app)
+    Ok(())
 }
 
 #[tauri::command]
@@ -437,10 +442,23 @@ pub fn palette_dispatch_bridge(
     show_main: bool,
 ) -> Result<(), String> {
     hide_internal(&app)?;
+    if payload.get("action").and_then(|v| v.as_str()) == Some("applyWindowLayout")
+        && let Some(raw_slots) = payload.get("slots").or_else(|| payload.get("layout"))
+        && let Ok(slots) = serde_json::from_value::<Vec<crate::window_layouts::WindowLayoutSlot>>(raw_slots.clone())
+    {
+        let hide_after = payload.get("hideMainAfter").and_then(|v| v.as_bool());
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::window_layouts::apply_window_layout(app_clone, slots, hide_after).await;
+        });
+        return Ok(());
+    }
     if show_main {
         crate::system_app::show_main_window(&app);
+        app.emit_to("main", "slate:module-bridge", payload)
+            .map_err(|e| e.to_string())?;
+    } else {
+        crate::power_mem::dispatch_to_main_silent(&app, "slate:module-bridge", payload);
     }
-    app.emit_to("main", "slate:module-bridge", payload)
-        .map_err(|e| e.to_string())?;
     Ok(())
 }

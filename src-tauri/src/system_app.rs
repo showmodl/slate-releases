@@ -26,6 +26,7 @@ impl Default for AppTrayState {
 }
 
 pub fn hide_main_window_to_tray(app: &tauri::AppHandle) {
+    crate::power_mem::cancel_and_uncloak_main(app);
     crate::media_audio::set_main_visible_flag(false);
     crate::web_panels::hide_all_panels_sync(app);
     let _ = app.emit("slate://main-sleep", ());
@@ -34,31 +35,162 @@ pub fn hide_main_window_to_tray(app: &tauri::AppHandle) {
     } else if let Some(main_wv) = app.get_webview_window("main") {
         let _ = main_wv.hide();
     }
+    crate::power_mem::on_main_hidden(app);
 }
 
-pub fn show_main_window(app: &tauri::AppHandle) {
-    crate::media_audio::set_main_visible_flag(true);
-    let target_monitor = app
-        .try_state::<crate::settings::SettingsState>()
-        .and_then(|s| s.target_monitor());
+fn emit_main_wake_events(app: &tauri::AppHandle) {
+    let _ = app.emit("slate://main-wake", ());
+    let _ = app.emit("slate:main-restored", ());
+    let _ = app.emit("slate:window-restored", ());
+    let _ = app.emit("slate:layout-changed", ());
+    crate::power_mem::emit_main_sync_state(app);
+}
+
+fn finish_show_main_window(app: &tauri::AppHandle, target_monitor: Option<&str>) {
     if let Some(main_win) = app.get_window("main") {
-        crate::settings::force_apply_borderless_bounds(&main_win, target_monitor.as_deref());
+        crate::settings::force_apply_borderless_bounds(&main_win, target_monitor);
         let _ = main_win.unminimize();
         let _ = main_win.show();
         let _ = main_win.set_focus();
         crate::settings::schedule_borderless_settle(app.clone());
-        let _ = app.emit("slate://main-wake", ());
-        let _ = app.emit("slate:main-restored", ());
-        let _ = app.emit("slate:window-restored", ());
-        let _ = app.emit("slate:layout-changed", ());
+        emit_main_wake_events(app);
     } else if let Some(main_wv) = app.get_webview_window("main") {
         let _ = main_wv.unminimize();
         let _ = main_wv.show();
         let _ = main_wv.set_focus();
-        let _ = app.emit("slate://main-wake", ());
-        let _ = app.emit("slate:main-restored", ());
-        let _ = app.emit("slate:window-restored", ());
-        let _ = app.emit("slate:layout-changed", ());
+        emit_main_wake_events(app);
+    }
+}
+
+pub fn show_main_window(app: &tauri::AppHandle) {
+    if crate::power_mem::is_main_wake_in_flight() {
+        return;
+    }
+    let needs_cloak = crate::power_mem::needs_main_cloak_on_wake();
+    let target_monitor = app
+        .try_state::<crate::settings::SettingsState>()
+        .and_then(|s| s.target_monitor());
+
+    if !needs_cloak {
+        if crate::power_mem::is_main_cloaked() {
+            crate::power_mem::set_main_window_cloak(app, false);
+        }
+        let _ = crate::power_mem::on_main_shown(app);
+        if let Some(main_win) = app.get_window("main") {
+            let already_visible = main_win.is_visible().unwrap_or(false)
+                && !main_win.is_minimized().unwrap_or(false);
+            if already_visible {
+                let _ = main_win.set_focus();
+                crate::power_mem::emit_main_sync_state(app);
+                return;
+            }
+        }
+        finish_show_main_window(app, target_monitor.as_deref());
+        return;
+    }
+
+    let wake_gen = crate::power_mem::next_main_wake_seq();
+    let paint_waiter = crate::power_mem::register_resume_paint_waiter(wake_gen);
+    let cloaked = crate::power_mem::set_main_window_cloak(app, true);
+    let (_, resume_barrier) = crate::power_mem::on_main_shown(app);
+
+    if let Some(main_win) = app.get_window("main") {
+        crate::settings::force_apply_borderless_bounds(&main_win, target_monitor.as_deref());
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+    } else if let Some(main_wv) = app.get_webview_window("main") {
+        let _ = main_wv.unminimize();
+        let _ = main_wv.show();
+    }
+
+    if !cloaked {
+        crate::power_mem::unregister_resume_paint_waiter(wake_gen);
+        finish_show_main_window(app, target_monitor.as_deref());
+        return;
+    }
+
+    crate::power_mem::set_main_wake_in_flight(true);
+    let app_clone = app.clone();
+    let spawn_res = std::thread::Builder::new()
+        .name("slate-main-uncloak".to_string())
+        .spawn(move || {
+            struct UncloakGuard {
+                app: tauri::AppHandle,
+                wake_gen: u64,
+            }
+            impl Drop for UncloakGuard {
+                fn drop(&mut self) {
+                    crate::power_mem::unregister_resume_paint_waiter(self.wake_gen);
+                    if crate::power_mem::current_main_wake_seq() == self.wake_gen {
+                        crate::power_mem::set_main_window_cloak(&self.app, false);
+                        crate::power_mem::set_main_wake_in_flight(false);
+                    }
+                }
+            }
+            let guard = UncloakGuard {
+                app: app_clone.clone(),
+                wake_gen,
+            };
+
+            if let Some(barrier) = resume_barrier {
+                let (lock, cvar) = &*barrier;
+                if let Ok(g) = lock.lock() {
+                    let _ = cvar.wait_timeout_while(
+                        g,
+                        std::time::Duration::from_millis(45),
+                        |done| !*done,
+                    );
+                }
+            }
+
+            let _ = app_clone.emit_to(
+                "main",
+                "slate:await-resume-paint",
+                serde_json::json!({ "wakeGen": wake_gen }),
+            );
+
+            let deadline = std::time::Instant::now()
+                + std::time::Duration::from_millis(crate::power_mem::RESUME_PAINT_TIMEOUT_MS);
+            let (lock, cvar) = &*paint_waiter;
+            if let Ok(mut done) = lock.lock() {
+                while !*done {
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        break;
+                    }
+                    let wait_dur = deadline.saturating_duration_since(now);
+                    let (next_guard, res) = match cvar.wait_timeout(done, wait_dur) {
+                        Ok(pair) => pair,
+                        Err(_) => break,
+                    };
+                    done = next_guard;
+                    if res.timed_out() {
+                        break;
+                    }
+                }
+            }
+
+            drop(guard);
+
+            if !crate::media_audio::is_main_window_visible()
+                || crate::power_mem::current_main_wake_seq() != wake_gen
+            {
+                return;
+            }
+            if let Some(main_win) = app_clone.get_window("main") {
+                let _ = main_win.set_focus();
+                crate::settings::schedule_borderless_settle(app_clone.clone());
+            } else if let Some(main_wv) = app_clone.get_webview_window("main") {
+                let _ = main_wv.set_focus();
+            }
+            emit_main_wake_events(&app_clone);
+        });
+
+    if spawn_res.is_err() {
+        crate::power_mem::unregister_resume_paint_waiter(wake_gen);
+        crate::power_mem::set_main_window_cloak(app, false);
+        crate::power_mem::set_main_wake_in_flight(false);
+        finish_show_main_window(app, target_monitor.as_deref());
     }
 }
 
@@ -179,6 +311,7 @@ pub fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Erro
                 app.state::<AppTrayState>()
                     .is_quitting
                     .store(true, Ordering::SeqCst);
+                crate::power_mem::resume_all_for_exit(app);
                 cleanup_tray(app);
                 app.exit(0);
             }
@@ -291,20 +424,11 @@ fn remove_existing_wallpapers(dir: &Path, safe_id: &str) {
     }
 }
 
-fn file_to_data_url(path: &Path, mime: &str) -> Result<String, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("Не удалось прочитать файл обоев: {e}"))?;
-    if meta.len() > MAX_WALLPAPER_BYTES {
-        return Err("Файл обоев слишком большой (максимум 25 МБ)".to_string());
-    }
-    let bytes = fs::read(path).map_err(|e| format!("Не удалось прочитать файл обоев: {e}"))?;
-    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
-}
-
 #[tauri::command]
 pub async fn pick_space_wallpaper(
     app: tauri::AppHandle,
     space_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let safe_id = validate_space_id(&space_id)?.to_string();
     let lang = app
         .try_state::<crate::settings::SettingsState>()
@@ -337,7 +461,7 @@ pub async fn pick_space_wallpaper(
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    let mime = mime_for_ext(&ext)
+    let _mime = mime_for_ext(&ext)
         .ok_or_else(|| "Поддерживаются только изображения PNG, JPG, JPEG и WEBP".to_string())?;
 
     let meta = fs::metadata(&src_path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
@@ -346,28 +470,40 @@ pub async fn pick_space_wallpaper(
     }
 
     let dir = wallpapers_dir(&app)?;
-    remove_existing_wallpapers(&dir, &safe_id);
-
-    let dest_path = dir.join(format!("{safe_id}.{ext}"));
-    fs::copy(&src_path, &dest_path).map_err(|e| format!("Не удалось сохранить обои: {e}"))?;
-
-    let data_url = file_to_data_url(&dest_path, mime)?;
-    Ok(Some(data_url))
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fs::read(&src_path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+        let (out_bytes, out_ext) = crate::image_cache::compress_wallpaper_bytes(&bytes, &ext)?;
+        remove_existing_wallpapers(&dir, &safe_id);
+        let dest_path = dir.join(format!("{safe_id}.{out_ext}"));
+        let tmp_path = dir.join(format!("{safe_id}.{out_ext}.tmp"));
+        fs::write(&tmp_path, &out_bytes).map_err(|e| format!("Не удалось сохранить обои: {e}"))?;
+        if dest_path.exists() {
+            let _ = fs::remove_file(&dest_path);
+        }
+        fs::rename(&tmp_path, &dest_path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            format!("Не удалось сохранить обои: {e}")
+        })?;
+        Ok(crate::image_cache::asset_ref_for_path(&dest_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub fn load_space_wallpaper(
     app: tauri::AppHandle,
     space_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let safe_id = validate_space_id(&space_id)?;
     let dir = wallpapers_dir(&app)?;
     for ext in ALLOWED_EXTS {
         let candidate = dir.join(format!("{safe_id}.{ext}"));
         if candidate.is_file()
-            && let Some(mime) = mime_for_ext(ext)
+            && mime_for_ext(ext).is_some()
+            && let Some(asset) = crate::image_cache::asset_ref_for_path(&candidate)
         {
-            return file_to_data_url(&candidate, mime).map(Some);
+            return Ok(Some(asset));
         }
     }
     Ok(None)
@@ -419,12 +555,12 @@ pub fn copy_space_wallpaper(
     app: tauri::AppHandle,
     from_space_id: String,
     to_space_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let from_id = validate_space_id(&from_space_id)?;
     let to_id = validate_space_id(&to_space_id)?;
     let dir = wallpapers_dir(&app)?;
     match copy_wallpaper_in_dir(&dir, from_id, to_id)? {
-        Some((dest, mime)) => file_to_data_url(&dest, mime).map(Some),
+        Some((dest, _mime)) => Ok(crate::image_cache::asset_ref_for_path(&dest)),
         None => Ok(None),
     }
 }

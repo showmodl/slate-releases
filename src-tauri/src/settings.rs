@@ -270,9 +270,17 @@ pub fn normalize_language(raw: Option<&str>) -> Option<String> {
     }
 }
 
+pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
+
+fn default_settings_schema_version() -> u32 {
+    SETTINGS_SCHEMA_VERSION
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    #[serde(default = "default_settings_schema_version", alias = "schemaVersion")]
+    pub schema_version: u32,
     #[serde(alias = "launchAtStartup")]
     pub launch_at_startup: bool,
     #[serde(alias = "startMinimized")]
@@ -316,6 +324,8 @@ pub struct AppSettings {
     pub surface_lite_in_game_mode: bool,
     #[serde(default, alias = "materialYouSeed")]
     pub material_you_seed: Option<String>,
+    #[serde(default, alias = "autoSleepWebPanels")]
+    pub auto_sleep_web_panels: bool,
 }
 
 pub(crate) fn default_surface_shell() -> String {
@@ -325,6 +335,7 @@ pub(crate) fn default_surface_shell() -> String {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            schema_version: SETTINGS_SCHEMA_VERSION,
             launch_at_startup: false,
             start_minimized: false,
             close_to_tray: true,
@@ -346,6 +357,7 @@ impl Default for AppSettings {
             surface_shell: default_surface_shell(),
             surface_lite_in_game_mode: true,
             material_you_seed: None,
+            auto_sleep_web_panels: false,
         }
     }
 }
@@ -394,6 +406,8 @@ pub struct UpdateAppSettingsInput {
     pub surface_lite_in_game_mode: Option<bool>,
     #[serde(default, alias = "materialYouSeed")]
     pub material_you_seed: Option<String>,
+    #[serde(default, alias = "autoSleepWebPanels")]
+    pub auto_sleep_web_panels: Option<bool>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -419,6 +433,7 @@ impl Default for UpdateAppSettingsInput {
             surface_shell: None,
             surface_lite_in_game_mode: None,
             material_you_seed: None,
+            auto_sleep_web_panels: None,
         }
     }
 }
@@ -580,6 +595,9 @@ pub fn normalize_blocked_sources_list(items: Vec<String>) -> Vec<String> {
 }
 
 pub(crate) fn normalize_settings(settings: &mut AppSettings) {
+    if settings.schema_version == 0 {
+        settings.schema_version = SETTINGS_SCHEMA_VERSION;
+    }
     if settings.toggle_hotkey.trim().is_empty() {
         settings.toggle_hotkey = default_toggle_hotkey();
     } else {
@@ -1196,6 +1214,7 @@ pub fn set_app_language(
 
 pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettingsInput) -> AppSettings {
     let mut full = AppSettings {
+        schema_version: SETTINGS_SCHEMA_VERSION,
         launch_at_startup: settings.launch_at_startup,
         start_minimized: settings.start_minimized,
         close_to_tray: settings.close_to_tray,
@@ -1247,6 +1266,9 @@ pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettings
         material_you_seed: settings
             .material_you_seed
             .or_else(|| prev.material_you_seed.clone()),
+        auto_sleep_web_panels: settings
+            .auto_sleep_web_panels
+            .unwrap_or(prev.auto_sleep_web_panels),
     };
     normalize_settings(&mut full);
     full
@@ -1439,6 +1461,7 @@ pub fn close_main_window(
         crate::system_app::hide_main_window_to_tray(&app);
     } else {
         tray_state.is_quitting.store(true, Ordering::SeqCst);
+        crate::power_mem::resume_all_for_exit(&app);
         crate::system_app::cleanup_tray(&app);
         app.exit(0);
     }
@@ -1455,6 +1478,7 @@ mod tests {
     #[test]
     fn defaults_and_partial_json_deserialize_safely() {
         let def = AppSettings::default();
+        assert_eq!(def.schema_version, super::SETTINGS_SCHEMA_VERSION);
         assert!(!def.launch_at_startup);
         assert!(!def.start_minimized);
         assert!(def.close_to_tray);
@@ -1525,6 +1549,23 @@ mod tests {
         normalize_settings(&mut camel);
         assert!(camel.onboarding_completed);
         assert_eq!(camel.last_seen_version, None);
+    }
+
+    #[test]
+    fn legacy_settings_json_without_schema_version_defaults_to_v1() {
+        let legacy_json = r#"{"launch_at_startup":true,"close_to_tray":false,"language":"ru"}"#;
+        let mut parsed: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.schema_version, super::SETTINGS_SCHEMA_VERSION);
+        assert!(parsed.launch_at_startup);
+        assert!(!parsed.close_to_tray);
+        assert_eq!(parsed.language.as_deref(), Some("ru"));
+
+        parsed.schema_version = 0;
+        normalize_settings(&mut parsed);
+        assert_eq!(parsed.schema_version, 1);
+
+        let saved: serde_json::Value = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(saved["schema_version"], 1);
     }
 
     #[test]
@@ -1730,6 +1771,18 @@ mod tests {
         let merged_empty = super::merge_app_settings(&prev, empty_shell);
         assert_eq!(merged_empty.surface_shell, "soft-paper");
         assert_eq!(merged_empty.material_you_seed.as_deref(), Some("#14B8A6"));
+    }
+
+    #[test]
+    fn auto_sleep_web_panels_defaults_false_and_preserves_on_partial_update() {
+        let mut prev = AppSettings::default();
+        assert!(!prev.auto_sleep_web_panels);
+        prev.auto_sleep_web_panels = true;
+        let omitted = super::UpdateAppSettingsInput::default();
+        assert!(super::merge_app_settings(&prev, omitted).auto_sleep_web_panels);
+        let mut off = super::UpdateAppSettingsInput::default();
+        off.auto_sleep_web_panels = Some(false);
+        assert!(!super::merge_app_settings(&prev, off).auto_sleep_web_panels);
     }
 
     #[test]

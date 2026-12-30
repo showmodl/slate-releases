@@ -1,12 +1,14 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tauri::Emitter;
 
 const POLLER_ACTIVE_INTERVAL: Duration = Duration::from_millis(650);
 const CACHE_MAX_AGE: Duration = Duration::from_millis(1400);
 
 static MAIN_VISIBLE: AtomicBool = AtomicBool::new(false);
+static MAIN_SHOW_SEQ: AtomicU64 = AtomicU64::new(0);
 static ISLAND_VISIBLE: AtomicBool = AtomicBool::new(false);
 static POLLER_STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -48,9 +50,15 @@ pub fn set_main_visible_flag(visible: bool) {
     let wake = poller_wake();
     if let Ok(mut g) = wake.generation.lock() {
         MAIN_VISIBLE.store(visible, Ordering::SeqCst);
+        if visible {
+            MAIN_SHOW_SEQ.fetch_add(1, Ordering::SeqCst);
+        }
         *g = g.wrapping_add(1);
     } else {
         MAIN_VISIBLE.store(visible, Ordering::SeqCst);
+        if visible {
+            MAIN_SHOW_SEQ.fetch_add(1, Ordering::SeqCst);
+        }
     }
     if !visible && !is_any_audio_ui_visible() {
         invalidate_audio_cache();
@@ -144,18 +152,92 @@ fn after_audio_mutation() {
     }
 }
 
-pub fn start_audio_poller() {
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnifiedAudioPayload {
+    pub media: MediaState,
+    pub mixer: AudioMixerState,
+    pub media_sessions: Vec<MediaSessionInfo>,
+}
+
+pub fn get_cached_unified_payload() -> Option<UnifiedAudioPayload> {
+    let guard = audio_cache_slot().lock().ok()?;
+    let snap = guard.as_ref()?;
+    Some(UnifiedAudioPayload {
+        media: snap.media_default.clone(),
+        mixer: snap.mixer.clone(),
+        media_sessions: snap.media_sessions.clone(),
+    })
+}
+
+fn quantize_peak(peak: f32, steps: f32) -> u8 {
+    if !peak.is_finite() {
+        return 0;
+    }
+    (peak.clamp(0.0, 1.0) * steps).round() as u8
+}
+
+pub fn audio_snapshot_changed(
+    prev: Option<&UnifiedAudioPayload>,
+    next: &UnifiedAudioPayload,
+) -> bool {
+    let Some(p) = prev else {
+        return true;
+    };
+    if p.media != next.media || p.media_sessions != next.media_sessions {
+        return true;
+    }
+    if p.mixer.master_volume != next.mixer.master_volume
+        || p.mixer.master_muted != next.mixer.master_muted
+        || p.mixer.active_media_process != next.mixer.active_media_process
+        || quantize_peak(p.mixer.master_peak, 50.0) != quantize_peak(next.mixer.master_peak, 50.0)
+        || p.mixer.sessions.len() != next.mixer.sessions.len()
+    {
+        return true;
+    }
+    for (a, b) in p.mixer.sessions.iter().zip(next.mixer.sessions.iter()) {
+        if a.process_name != b.process_name
+            || a.display_name != b.display_name
+            || a.volume != b.volume
+            || a.muted != b.muted
+            || a.is_active != b.is_active
+            || a.is_state_active != b.is_state_active
+            || a.is_audible != b.is_audible
+            || a.is_registered_game != b.is_registered_game
+            || a.has_media_session != b.has_media_session
+            || a.media_session_id != b.media_session_id
+            || a.media_is_playing != b.media_is_playing
+            || a.media_title != b.media_title
+            || a.media_artist != b.media_artist
+            || quantize_peak(a.peak, 25.0) != quantize_peak(b.peak, 25.0)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn start_audio_poller(app: tauri::AppHandle) {
     if POLLER_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
     let _ = std::thread::Builder::new()
         .name("slate-audio-poller".to_string())
-        .spawn(|| {
+        .spawn(move || {
             let wake = poller_wake();
             let mut seen_gen = 0_u64;
+            let mut last_main_show_seq = MAIN_SHOW_SEQ.load(Ordering::SeqCst);
+            let mut last_emitted_main: Option<UnifiedAudioPayload> = None;
+            let mut last_emitted_island: Option<UnifiedAudioPayload> = None;
+            let mut was_main_vis = false;
+            let mut was_island_vis = false;
             loop {
                 if !is_any_audio_ui_visible() {
                     invalidate_audio_cache();
+                    last_emitted_main = None;
+                    last_emitted_island = None;
+                    was_main_vis = false;
+                    was_island_vis = false;
                     let mut guard = match wake.generation.lock() {
                         Ok(g) => g,
                         Err(p) => p.into_inner(),
@@ -176,7 +258,41 @@ pub fn start_audio_poller() {
                     win_impl::collect_unified_snapshot()
                 {
                     if is_any_audio_ui_visible() {
+                        let payload = UnifiedAudioPayload {
+                            media: media_default.clone(),
+                            mixer: mixer.clone(),
+                            media_sessions: media_sessions.clone(),
+                        };
                         store_audio_cache(mixer, media_default, media_sessions);
+
+                        let main_show_seq = MAIN_SHOW_SEQ.load(Ordering::SeqCst);
+                        if main_show_seq != last_main_show_seq {
+                            last_emitted_main = None;
+                            last_main_show_seq = main_show_seq;
+                        }
+                        let main_vis =
+                            is_main_window_visible() && !crate::power_mem::is_main_suspended();
+                        if !main_vis {
+                            last_emitted_main = None;
+                        } else if !was_main_vis
+                            || audio_snapshot_changed(last_emitted_main.as_ref(), &payload)
+                        {
+                            let _ = app.emit_to("main", "slate:audio-media-updated", &payload);
+                            last_emitted_main = Some(payload.clone());
+                        }
+                        was_main_vis = main_vis;
+
+                        let island_vis = is_island_window_visible();
+                        if !island_vis {
+                            last_emitted_island = None;
+                        } else if !was_island_vis
+                            || audio_snapshot_changed(last_emitted_island.as_ref(), &payload)
+                        {
+                            let _ =
+                                app.emit_to("dynamic_island", "slate:audio-media-updated", &payload);
+                            last_emitted_island = Some(payload);
+                        }
+                        was_island_vis = island_vis;
                     } else {
                         invalidate_audio_cache();
                     }
@@ -232,7 +348,7 @@ pub fn get_main_sleep_state() -> bool {
     !is_main_window_visible()
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaState {
     pub has_session: bool,
@@ -1597,6 +1713,51 @@ mod win_impl {
 }
 
 #[tauri::command]
+pub async fn get_audio_media_snapshot(
+    target_process: Option<String>,
+) -> Result<UnifiedAudioPayload, String> {
+    let mut payload = if let Some(snap) = read_fresh_audio_cache(CACHE_MAX_AGE) {
+        UnifiedAudioPayload {
+            media: snap.media_default,
+            mixer: snap.mixer,
+            media_sessions: snap.media_sessions,
+        }
+    } else {
+        let (mixer, media_default, media_sessions) =
+            tauri::async_runtime::spawn_blocking(win_impl::collect_unified_snapshot)
+                .await
+                .map_err(|e| e.to_string())??;
+        if is_any_audio_ui_visible() {
+            store_audio_cache(mixer.clone(), media_default.clone(), media_sessions.clone());
+        }
+        UnifiedAudioPayload {
+            media: media_default,
+            mixer,
+            media_sessions,
+        }
+    };
+
+    if let Some(target_raw) = target_process.as_deref() {
+        let target = normalize_process_stem(target_raw);
+        if !target.is_empty() {
+            if let Some(s) = payload.mixer.sessions.iter().find(|s| s.process_name == target) {
+                payload.media.volume = u32::from(s.volume);
+                payload.media.muted = s.muted;
+                payload.media.volume_target = s.display_name.clone();
+                payload.media.is_app_volume = true;
+            } else {
+                payload.media.volume = payload.media.system_volume;
+                payload.media.muted = payload.media.system_muted;
+                payload.media.volume_target = "Система".to_string();
+                payload.media.is_app_volume = false;
+            }
+        }
+    }
+
+    Ok(payload)
+}
+
+#[tauri::command]
 pub async fn get_media_state(target_process: Option<String>) -> Result<MediaState, String> {
     if is_any_audio_ui_visible()
         && let Some(snap) = read_fresh_audio_cache(CACHE_MAX_AGE)
@@ -1825,6 +1986,50 @@ mod tests {
         let _com = ComGuard::init().expect("COM init");
         let (vol, _muted, _name) = read_audio_summary();
         assert!(vol <= 100);
+    }
+
+    #[test]
+    fn audio_snapshot_diff_skips_identical_and_detects_track_or_volume_changes() {
+        let base = super::UnifiedAudioPayload {
+            media: super::MediaState {
+                has_session: true,
+                title: "Song A".into(),
+                artist: "Artist".into(),
+                is_playing: true,
+                volume: 50,
+                muted: false,
+                system_volume: 50,
+                system_muted: false,
+                volume_target: "Система".into(),
+                is_app_volume: false,
+                active_media_process: Some("spotify".into()),
+                output_device: "Headphones".into(),
+            },
+            mixer: super::AudioMixerState {
+                master_volume: 50,
+                master_muted: false,
+                master_peak: 0.10,
+                active_media_process: Some("spotify".into()),
+                sessions: Vec::new(),
+            },
+            media_sessions: Vec::new(),
+        };
+
+        assert!(super::audio_snapshot_changed(None, &base));
+        assert!(!super::audio_snapshot_changed(Some(&base), &base));
+
+        // Sub-quantization peak jitter stays silent.
+        let mut tiny_jitter = base.clone();
+        tiny_jitter.mixer.master_peak = 0.105;
+        assert!(!super::audio_snapshot_changed(Some(&base), &tiny_jitter));
+
+        let mut vol_changed = base.clone();
+        vol_changed.media.volume = 55;
+        assert!(super::audio_snapshot_changed(Some(&base), &vol_changed));
+
+        let mut track_changed = base.clone();
+        track_changed.media.title = "Song B".into();
+        assert!(super::audio_snapshot_changed(Some(&base), &track_changed));
     }
 
     #[test]

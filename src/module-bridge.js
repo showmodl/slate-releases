@@ -238,6 +238,11 @@ export function initModuleBridge(deps) {
   listen('slate:module-bridge', (ev) => {
     const payload = ev?.payload;
     if (!payload || typeof payload !== 'object') return;
+    const confirmSilent = () => {
+      Promise.resolve(window.__slateFlushStorage?.()).finally(() => {
+        bridgeDeps?.invoke?.('confirm_silent_dispatch')?.catch?.(() => {});
+      });
+    };
     if (payload.action === 'createNoteFromText') {
       if (payload.focusMain) {
         bridgeDeps?.wakeMain?.();
@@ -254,6 +259,7 @@ export function initModuleBridge(deps) {
         spaceId: targetSpaceId,
         focusMain: Boolean(payload.focusMain),
       });
+      if (!payload.focusMain) confirmSilent();
       return;
     }
     if (payload.action === 'addToShelf' && payload.path) {
@@ -272,7 +278,7 @@ export function initModuleBridge(deps) {
         }
       }).catch((err) => {
         console.error('Slate: addToShelf failed:', err);
-      });
+      }).finally(confirmSilent);
       return;
     }
     if (payload.action === 'addToGames' && payload.path) {
@@ -280,7 +286,7 @@ export function initModuleBridge(deps) {
         showToast: bridgeDeps?.showInfoToast,
       }).catch((err) => {
         console.error('Slate: addToGames failed:', err);
-      });
+      }).finally(confirmSilent);
       return;
     }
     if (payload.action === 'openWithFiles' && payload.target) {

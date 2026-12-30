@@ -607,6 +607,16 @@ fn format_report_body(
         info.storage.backup_count,
         info.storage.last_backup_date.as_deref().unwrap_or("none")
     ));
+    let mem = crate::memory_profiler::collect_memory_diagnostics();
+    lines.push(format!(
+        "Memory: total={:.1} MB (rust={:.1}, main_wv={:.1}, panels_wv={:.1}, gpu={:.1}, procs={})",
+        mem.total_private_mb,
+        mem.rust_mb,
+        mem.webview_main_tree_mb,
+        mem.webview_panels_tree_mb,
+        mem.gpu_mb,
+        mem.process_count
+    ));
 
     lines.push(String::new());
     lines.push("Hotkeys:".to_string());

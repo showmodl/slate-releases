@@ -103,7 +103,6 @@ export default {
     study: 'Study',
     work: 'Work',
     addSpaceTitle: 'Add workspace',
-    renameSpaceHint: 'Double-click to rename',
     deleteSpaceTitle: 'Delete tab',
     spaceNamePlaceholder: 'Name...',
     emptyGames: 'Games workspace — your library will appear here',

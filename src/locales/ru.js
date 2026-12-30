@@ -103,7 +103,6 @@ export default {
     study: 'Учёба',
     work: 'Работа',
     addSpaceTitle: 'Добавить пространство',
-    renameSpaceHint: 'Двойной клик — переименовать',
     deleteSpaceTitle: 'Удалить вкладку',
     spaceNamePlaceholder: 'Название...',
     emptyGames: 'Пространство «Игры» — здесь появится библиотека',

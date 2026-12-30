@@ -3566,7 +3566,10 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
 .top-icon-btn[hidden],
 .topbar-routine-group[hidden],
 #btn-plugins[hidden],
-.widgets-edge-trigger[hidden] {
+.widgets-edge-trigger[hidden],
+.top-ai-btn[hidden],
+.ai-edge-trigger[hidden],
+.ai-drawer[hidden] {
   display: none !important;
 }
 

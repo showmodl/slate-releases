@@ -166,7 +166,7 @@ function renderMessageContent(container, text) {
   if (tail) appendTextSegment(tail.replace(/^\n+/, ''));
 }
 
-export function initAiDrawer() {
+export function initAiDrawer(getActiveSpaceId) {
   const drawerEl = document.getElementById('ai-drawer');
   const edgeTriggerEl = document.getElementById('ai-edge-trigger');
   const toggleBtn = document.getElementById('btn-ai-drawer');
@@ -202,6 +202,12 @@ export function initAiDrawer() {
   let localHistory = loadLocalHistory();
   let activeModelId = 'local-model';
   let isOpen = false;
+  let restorePinnedAfterGames = false;
+
+  const isAiDisabled = (spaceId) => {
+    const id = spaceId ?? (typeof getActiveSpaceId === 'function' ? getActiveSpaceId() : null);
+    return id === 'games';
+  };
   let aiPanelHoldOpen = false;
   let holdOpenAt = 0;
   let ocrInjectTimer = null;
@@ -268,6 +274,7 @@ export function initAiDrawer() {
 
   const syncDrawerWebView = () => {
     if (
+      isAiDisabled() ||
       !isOpen ||
       isModalOpen ||
       isResizing ||
@@ -403,7 +410,7 @@ export function initAiDrawer() {
   };
 
   const openDrawer = ({ holdOpen = false } = {}) => {
-    if (isModalOpen) return;
+    if (isAiDisabled() || isModalOpen) return;
     clearTimeout(edgeOpenTimer);
     edgeOpenTimer = null;
     clearAutoCloseTimer();
@@ -477,8 +484,67 @@ export function initAiDrawer() {
   };
 
   const toggleDrawer = () => {
+    if (isAiDisabled()) return;
     if (isOpen) closeDrawer();
     else openDrawer();
+  };
+
+  const syncSpaceAvailability = (spaceId) => {
+    const disabled = isAiDisabled(spaceId);
+
+    if (disabled) {
+      if (isOpen && state.pinned) {
+        restorePinnedAfterGames = true;
+      }
+      clearTimeout(edgeOpenTimer);
+      edgeOpenTimer = null;
+      clearAutoCloseTimer();
+      clearOpenSync();
+      if (ocrInjectTimer !== null) {
+        clearTimeout(ocrInjectTimer);
+        ocrInjectTimer = null;
+      }
+      if (ocrHintTimer !== null) {
+        clearTimeout(ocrHintTimer);
+        ocrHintTimer = null;
+      }
+      if (ocrHintEl) ocrHintEl.hidden = true;
+      setHoldOpen(false);
+      hideAllCloudWebViews();
+
+      const wasOpen = isOpen;
+      isOpen = false;
+      drawerEl.classList.remove('is-open');
+      edgeTriggerEl.classList.add('is-hidden');
+      toggleBtn?.classList.remove('is-active');
+
+      if (toggleBtn) toggleBtn.hidden = true;
+      edgeTriggerEl.hidden = true;
+      drawerEl.hidden = true;
+
+      syncCssWidth();
+      emitDrawerState();
+      if (wasOpen) {
+        window.dispatchEvent(new CustomEvent('slate:layout-changed'));
+      }
+      return;
+    }
+
+    if (toggleBtn) toggleBtn.hidden = false;
+    edgeTriggerEl.hidden = false;
+    drawerEl.hidden = false;
+    edgeTriggerEl.classList.toggle('is-hidden', isOpen);
+
+    if (restorePinnedAfterGames) {
+      restorePinnedAfterGames = false;
+      if (state.pinned && !isOpen) {
+        requestAnimationFrame(() => {
+          if (!isAiDisabled() && state.pinned && !isOpen) {
+            openDrawer();
+          }
+        });
+      }
+    }
   };
 
   const setProvider = (nextProvider) => {
@@ -505,7 +571,7 @@ export function initAiDrawer() {
 
   // --- Edge Hover Trigger, Button & Shortcut ------------------------------
   edgeTriggerEl.addEventListener('mouseenter', () => {
-    if (isOpen || isModalOpen || isGridDragging || isResizing) return;
+    if (isAiDisabled() || isOpen || isModalOpen || isGridDragging || isResizing) return;
     clearTimeout(edgeOpenTimer);
     edgeOpenTimer = setTimeout(() => {
       edgeOpenTimer = null;
@@ -576,6 +642,7 @@ export function initAiDrawer() {
     'keydown',
     (e) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyA') {
+        if (isAiDisabled()) return;
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) toggleDrawer();
@@ -739,6 +806,10 @@ export function initAiDrawer() {
     }
   });
 
+  window.addEventListener('slate:workspace-changed', (e) => {
+    syncSpaceAvailability(e.detail?.spaceId);
+  });
+
   // --- Local LM Studio Chat ----------------------------------------------
   const scrollMessagesToBottom = () => {
     messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -883,6 +954,7 @@ export function initAiDrawer() {
   // Initial setup — keep AI WebView2 strictly lazy until user explicitly opens the drawer.
   applyProviderUi();
   syncCssWidth();
+  syncSpaceAvailability();
   renderLmStatus();
   renderLocalHistory();
   onLanguageChange(() => {
@@ -904,6 +976,7 @@ export function initAiDrawer() {
   });
 
   window.__TAURI__?.event?.listen?.('slate:open-ai-with-text', (ev) => {
+    if (isAiDisabled()) return;
     const incomingText = typeof ev?.payload?.text === 'string' ? ev.payload.text.trim() : '';
     openDrawer({ holdOpen: true });
     if (state.provider === 'local' && localInputEl && incomingText) {
@@ -950,6 +1023,7 @@ export function initAiDrawer() {
   });
 
   window.__TAURI__?.event?.listen?.('slate://toggle-ai-panel', (ev) => {
+    if (isAiDisabled()) return;
     const wasHidden = Boolean(ev?.payload?.wasHidden);
     if (wasHidden) {
       openDrawer({ holdOpen: true });

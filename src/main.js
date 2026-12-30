@@ -897,15 +897,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       const labelSpan = document.createElement('span');
       labelSpan.className = 'dock-space-name';
       labelSpan.textContent = getSpaceDisplayName(space);
-      labelSpan.title = t('spaces.renameSpaceHint');
 
       btn.append(iconWrap, labelSpan);
-
-      btn.addEventListener('dblclick', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        startInlineRename(space.id);
-      });
 
       btn.addEventListener('contextmenu', (e) => {
         e.preventDefault();
@@ -955,7 +948,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncSpaceViewMode(space, { mountActiveGames: space.id === activeSpaceId });
   });
   renderDockTabs();
-  initAiDrawer();
+  initAiDrawer(() => activeSpaceId);
   markStartupReady();
 
   // Activate resolved initial space
@@ -6355,7 +6348,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (actionType === 'configure-space-widgets') {
       openConfigureWidgetsFlow(activeSpaceId);
     } else if (actionType === 'toggle-ai') {
-      document.getElementById('btn-ai-drawer')?.click();
+      if (activeSpaceId !== 'games') {
+        document.getElementById('btn-ai-drawer')?.click();
+      }
     } else if (actionType === 'open-settings') {
       openSettingsModal();
     }

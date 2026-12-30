@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
+import { toAssetUrl } from './utils/asset-url.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MEDIA_ID_RE = /^[a-zA-Z0-9_-]{1,74}\.(webp|png|jpg|jpeg)$/i;
@@ -384,6 +385,13 @@ function loadMediaBlobUrl(id) {
 
   const p = invokeTauri('load_note_image', { id })
     .then((payload) => {
+      if (payload?.path) {
+        const assetUrl = toAssetUrl(payload.path, payload.mtimeMs);
+        if (assetUrl) {
+          mediaBlobCache.set(id, assetUrl);
+          return assetUrl;
+        }
+      }
       if (!payload?.dataBase64) return null;
       const blob = base64ToBlob(payload.dataBase64, payload.mime);
       const url = URL.createObjectURL(blob);
@@ -891,6 +899,8 @@ export function createRichEditor(container, options = {}) {
     const img = document.createElement('img');
     img.setAttribute('data-slate-img', id);
     img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
     img.title = t('editor.imageZoomHint');
     if (blobUrl) img.src = blobUrl;
 
@@ -944,9 +954,9 @@ export function createRichEditor(container, options = {}) {
       const { blob: compressed, ext } = await compressImageBlob(blob);
       const dataBase64 = await blobToBase64(compressed);
       const id = await invokeTauri('save_note_image', { dataBase64, ext });
-      const url = URL.createObjectURL(compressed);
-      mediaBlobCache.set(id, url);
-      insertImageFigureAtCursor(id, url);
+      const resolved = (await loadMediaBlobUrl(id)) || URL.createObjectURL(compressed);
+      mediaBlobCache.set(id, resolved);
+      insertImageFigureAtCursor(id, resolved);
       setStatus('');
       return id;
     } catch {

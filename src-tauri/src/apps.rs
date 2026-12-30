@@ -958,7 +958,7 @@ pub async fn pick_custom_app_icon(app: tauri::AppHandle) -> Result<Option<String
 pub async fn load_app_icons(
     app: tauri::AppHandle,
     paths: Vec<String>,
-) -> Result<HashMap<String, String>, String> {
+) -> Result<HashMap<String, crate::image_cache::AssetFileRef>, String> {
     let cache_dir = app_icons_cache_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Ok(canon_dir) = fs::canonicalize(&cache_dir) else {
@@ -982,12 +982,8 @@ pub async fn load_app_icons(
             if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CACHED_ICON_BYTES {
                 continue;
             }
-            if let Ok(bytes) = fs::read(&canon) {
-                let data_url = format!(
-                    "data:image/png;base64,{}",
-                    crate::system_app::encode_base64(&bytes)
-                );
-                out.insert(raw, data_url);
+            if let Some(asset) = crate::image_cache::asset_ref_for_path(&canon) {
+                out.insert(raw, asset);
             }
         }
         out

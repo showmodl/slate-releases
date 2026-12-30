@@ -3,6 +3,7 @@ const { invoke } = window.__TAURI__.core;
 import { t, applyTranslations, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
 import { registerExternalDropTarget } from './widgets-extra.js';
+import { toAssetUrl, resolveMediaRef } from './utils/asset-url.js';
 
 const CUSTOM_GAMES_KEY = 'slate_custom_games';
 const LOCAL_GAME_FOLDERS_KEY = 'slate_local_game_folders';
@@ -420,7 +421,7 @@ function buildGamesHost() {
           .then((map) => {
             if (!map || typeof map !== 'object') return;
             for (const [p, ids] of coverPathOwners.entries()) {
-              const url = typeof map[p] === 'string' ? map[p] : '';
+              const url = resolveMediaRef(map[p]);
               for (const id of ids) {
                 if (url) {
                   customCoverCache.set(id, url);
@@ -438,7 +439,7 @@ function buildGamesHost() {
           .then((map) => {
             if (!map || typeof map !== 'object') return;
             for (const [p, ids] of iconPathOwners.entries()) {
-              const url = typeof map[p] === 'string' ? map[p] : '';
+              const url = resolveMediaRef(map[p]);
               for (const id of ids) {
                 if (url) {
                   customIconCache.set(id, url);
@@ -453,9 +454,10 @@ function buildGamesHost() {
     for (const g of legacyLoad) {
       jobs.push(
         invoke('load_game_cover', { gameId: g.id })
-          .then((dataUrl) => {
-            if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
-              customCoverCache.set(g.id, dataUrl);
+          .then((res) => {
+            const url = resolveMediaRef(res);
+            if (url) {
+              customCoverCache.set(g.id, url);
               loadedAny = true;
             } else {
               customCoverCache.set(g.id, null);
@@ -472,7 +474,8 @@ function buildGamesHost() {
   };
 
   const applyAutoMatchResult = (gameId, match, forceOverwrite = false) => {
-    if (!match?.coverPath || !match?.dataUrl) return false;
+    const displayUrl = resolveMediaRef(match);
+    if (!match?.coverPath || !displayUrl) return false;
     const list = loadCustomGames();
     const idx = list.findIndex((g) => g.id === gameId);
     if (idx < 0) return false;
@@ -488,10 +491,10 @@ function buildGamesHost() {
       hasCustomCover: false,
     };
     saveCustomGames(list);
-    customCoverCache.set(gameId, match.dataUrl);
+    customCoverCache.set(gameId, displayUrl);
     updateLiveCardCover(
       gameId,
-      match.dataUrl,
+      displayUrl,
       list[idx].iconDataUrl || customIconCache.get(gameId) || '',
       list[idx].title,
     );
@@ -537,7 +540,7 @@ function buildGamesHost() {
             title: entry.title,
             force: false,
           });
-          if (match?.coverPath && match?.dataUrl) {
+          if (match?.coverPath && resolveMediaRef(match)) {
             applyAutoMatchResult(entry.id, match, false);
           } else {
             recordCoverMiss(entry.id, titleNorm);
@@ -573,7 +576,15 @@ function buildGamesHost() {
       icon_url: g.iconDataUrl || customIconCache.get(g.id) || '',
     }));
 
-    const combined = [...scannedGames.map((g) => ({ ...g, isCustom: false })), ...customList];
+    const combined = [
+      ...scannedGames.map((g) => ({
+        ...g,
+        cover_url: toAssetUrl(g.cover_url, g.cover_mtime_ms),
+        icon_url: toAssetUrl(g.icon_url),
+        isCustom: false,
+      })),
+      ...customList,
+    ];
     combined.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
     return combined;
   };
@@ -737,11 +748,13 @@ function buildGamesHost() {
 
       const iconWrap = document.createElement('div');
       iconWrap.className = 'games-found-icon';
-      const iconUrl = rowItem.cand.iconPath ? iconMap[rowItem.cand.iconPath] : '';
+      const iconUrl = rowItem.cand.iconPath ? resolveMediaRef(iconMap[rowItem.cand.iconPath]) : '';
       if (iconUrl) {
         const img = document.createElement('img');
         img.src = iconUrl;
         img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
         img.draggable = false;
         iconWrap.appendChild(img);
       } else {
@@ -1341,14 +1354,15 @@ function buildGamesHost() {
       statusEl.textContent = '';
       try {
         const picked = await invoke('pick_local_game_cover_file', { gameId });
-        if (picked?.coverPath && picked?.dataUrl) {
+        const pickedUrl = resolveMediaRef(picked);
+        if (picked?.coverPath && pickedUrl) {
           pickedCoverPath = picked.coverPath;
           pickedCoverMode = 'custom';
           hasCoverFile = true;
           removeCoverOnSave = false;
           uploadedNewCoverInModal = true;
-          coverPreviewUrl = picked.dataUrl;
-          customCoverCache.set(gameId, picked.dataUrl);
+          coverPreviewUrl = pickedUrl;
+          customCoverCache.set(gameId, pickedUrl);
           renderPreview();
         }
       } catch (err) {
@@ -1566,7 +1580,8 @@ function buildGamesHost() {
       onClick: async () => {
         try {
           const picked = await invoke('pick_local_game_cover_file', { gameId: target.id });
-          if (!picked?.coverPath || !picked?.dataUrl) return;
+          const pickedUrl = resolveMediaRef(picked);
+          if (!picked?.coverPath || !pickedUrl) return;
           const nextList = loadCustomGames();
           const idx = nextList.findIndex((g) => g.id === target.id);
           if (idx < 0) return;
@@ -1579,10 +1594,10 @@ function buildGamesHost() {
             hasCustomCover: false,
           };
           saveCustomGames(nextList);
-          customCoverCache.set(target.id, picked.dataUrl);
+          customCoverCache.set(target.id, pickedUrl);
           updateLiveCardCover(
             target.id,
-            picked.dataUrl,
+            pickedUrl,
             nextList[idx].iconDataUrl || customIconCache.get(target.id) || '',
             nextList[idx].title,
           );
@@ -1626,7 +1641,7 @@ function buildGamesHost() {
         const titleNorm = normalizeTitleForMiss(target.title);
         try {
           const match = await invoke('match_local_game_cover', { title: target.title, force: true });
-          if (match?.coverPath && match?.dataUrl) {
+          if (match?.coverPath && resolveMediaRef(match)) {
             applyAutoMatchResult(target.id, match, true);
             emitGamesToast(t('games.coverMatchedToast', { name: target.title }));
           } else {
@@ -1701,10 +1716,13 @@ function buildGamesHost() {
   window.addEventListener('slate:session-restored', () => loadGames());
   if (typeof window.__TAURI__?.event?.listen === 'function') {
     window.__TAURI__.event.listen('game-cover-updated', (ev) => {
-      const { gameId, coverUrl } = ev?.payload || {};
+      const { gameId, coverUrl, coverMtimeMs } = ev?.payload || {};
       if (!gameId || !coverUrl) return;
       const entry = scannedGames.find((g) => g.id === gameId);
-      if (entry) entry.cover_url = coverUrl;
+      if (entry) {
+        entry.cover_url = coverUrl;
+        entry.cover_mtime_ms = Number(coverMtimeMs) || 0;
+      }
       const cardEl = Array.from(cards.querySelectorAll('.game-card')).find(
         (el) => el.dataset.gameId === gameId,
       );
@@ -1714,7 +1732,12 @@ function buildGamesHost() {
       const rawTitle = entry?.title || cardEl.querySelector('.game-title')?.textContent || '';
       const title = escapeHtml(rawTitle);
       const firstLetter = escapeHtml((rawTitle && rawTitle[0]) || '?');
-      coverBox.innerHTML = buildCoverInner(coverUrl, entry?.icon_url || '', title, firstLetter);
+      coverBox.innerHTML = buildCoverInner(
+        toAssetUrl(coverUrl, coverMtimeMs),
+        toAssetUrl(entry?.icon_url || ''),
+        title,
+        firstLetter,
+      );
       bindCoverErrors(coverBox);
     }).catch(() => {});
   }

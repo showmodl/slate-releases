@@ -4,8 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::Manager;
@@ -198,7 +197,7 @@ pub struct LocalGameCandidate {
 #[serde(rename_all = "camelCase")]
 pub struct LocalCoverMatch {
     pub cover_path: String,
-    pub data_url: String,
+    pub mtime_ms: u64,
     pub steam_appid: Option<u64>,
 }
 
@@ -256,32 +255,6 @@ fn detect_image_mime(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
         return Some(("image/webp", "webp"));
     }
     None
-}
-
-fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create parent dir: {e}"))?;
-    }
-    let tmp = target.with_extension(format!("tmp.{}", std::process::id()));
-    let write_res = (|| -> Result<(), String> {
-        let mut f = File::create(&tmp).map_err(|e| format!("Failed to create temp file: {e}"))?;
-        f.write_all(bytes)
-            .map_err(|e| format!("Failed to write temp file: {e}"))?;
-        f.sync_all()
-            .map_err(|e| format!("Failed to flush temp file: {e}"))?;
-        Ok(())
-    })();
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    if target.exists() {
-        let _ = fs::remove_file(target);
-    }
-    fs::rename(&tmp, target).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Failed to finalize cached file: {e}")
-    })
 }
 
 fn strip_bracket_tags(input: &str) -> String {
@@ -944,7 +917,7 @@ fn build_http_client() -> Option<reqwest::Client> {
         .ok()
 }
 
-fn find_cached_local_cover(cache_dir: &Path, stem: &str) -> Option<(String, String)> {
+fn find_cached_local_cover(cache_dir: &Path, stem: &str) -> Option<crate::image_cache::AssetFileRef> {
     for ext in ALLOWED_COVER_EXTS {
         let cand = cache_dir.join(format!("{stem}.{ext}"));
         if !cand.is_file() {
@@ -956,17 +929,9 @@ fn find_cached_local_cover(cache_dir: &Path, stem: &str) -> Option<(String, Stri
         if meta.len() < 512 || meta.len() > MAX_COVER_BYTES as u64 {
             continue;
         }
-        let Ok(bytes) = fs::read(&cand) else {
-            continue;
-        };
-        let Some((mime, _)) = detect_image_mime(&bytes) else {
-            continue;
-        };
-        let data_url = format!(
-            "data:{mime};base64,{}",
-            crate::system_app::encode_base64(&bytes)
-        );
-        return Some((cand.to_string_lossy().into_owned(), data_url));
+        if let Some(asset) = crate::image_cache::asset_ref_for_path(&cand) {
+            return Some(asset);
+        }
     }
     None
 }
@@ -1015,11 +980,11 @@ pub async fn match_local_game_cover(
     let cache_dir = covers_cache_dir(&app)?;
     let stem = format!("local_{}", hash_hex_16(&clean_title.to_lowercase()));
     if force != Some(true)
-        && let Some((cover_path, data_url)) = find_cached_local_cover(&cache_dir, &stem)
+        && let Some(asset) = find_cached_local_cover(&cache_dir, &stem)
     {
         return Ok(Some(LocalCoverMatch {
-            cover_path,
-            data_url,
+            cover_path: asset.path,
+            mtime_ms: asset.mtime_ms,
             steam_appid: None,
         }));
     }
@@ -1114,28 +1079,16 @@ pub async fn match_local_game_cover(
     let Some(bytes) = found_bytes else {
         return Ok(None);
     };
-    let Some((mime, ext)) = detect_image_mime(&bytes) else {
+    if detect_image_mime(&bytes).is_none() {
+        return Ok(None);
+    }
+    let Some(asset) = crate::image_cache::save_compressed_cover_atomic(&cache_dir, &stem, &bytes)
+    else {
         return Ok(None);
     };
-
-    for old_ext in ALLOWED_COVER_EXTS {
-        if *old_ext != ext {
-            let old = cache_dir.join(format!("{stem}.{old_ext}"));
-            if old.is_file() {
-                let _ = fs::remove_file(old);
-            }
-        }
-    }
-    let target = cache_dir.join(format!("{stem}.{ext}"));
-    write_bytes_atomic(&target, &bytes)?;
-
-    let data_url = format!(
-        "data:{mime};base64,{}",
-        crate::system_app::encode_base64(&bytes)
-    );
     Ok(Some(LocalCoverMatch {
-        cover_path: target.to_string_lossy().into_owned(),
-        data_url,
+        cover_path: asset.path,
+        mtime_ms: asset.mtime_ms,
         steam_appid: Some(appid),
     }))
 }
@@ -1202,19 +1155,16 @@ pub async fn pick_local_game_cover_file(
             return Err("cover_too_large".to_string());
         }
         let bytes = fs::read(&src_path).map_err(|e| format!("Failed to read image: {e}"))?;
-        let Some((mime, ext)) = detect_image_mime(&bytes) else {
+        if detect_image_mime(&bytes).is_none() {
             return Err("unsupported_cover_format".to_string());
-        };
+        }
         let content_hash = hash_hex_16(&format!("{safe_id}:{}", bytes.len()));
-        let target = cache_dir.join(format!("custom_{safe_id}_{content_hash}.{ext}"));
-        write_bytes_atomic(&target, &bytes)?;
-        let data_url = format!(
-            "data:{mime};base64,{}",
-            crate::system_app::encode_base64(&bytes)
-        );
+        let stem = format!("custom_{safe_id}_{content_hash}");
+        let asset = crate::image_cache::save_compressed_cover_atomic(&cache_dir, &stem, &bytes)
+            .ok_or_else(|| "unsupported_cover_format".to_string())?;
         Ok(Some(LocalCoverMatch {
-            cover_path: target.to_string_lossy().into_owned(),
-            data_url,
+            cover_path: asset.path,
+            mtime_ms: asset.mtime_ms,
             steam_appid: None,
         }))
     })
@@ -1226,7 +1176,7 @@ pub async fn pick_local_game_cover_file(
 pub async fn load_local_game_covers(
     app: tauri::AppHandle,
     paths: Vec<String>,
-) -> Result<HashMap<String, String>, String> {
+) -> Result<HashMap<String, crate::image_cache::AssetFileRef>, String> {
     let cache_dir = covers_cache_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let Ok(canon_dir) = fs::canonicalize(&cache_dir) else {
@@ -1250,14 +1200,8 @@ pub async fn load_local_game_covers(
             if !meta.is_file() || meta.len() < 64 || meta.len() > MAX_CUSTOM_COVER_BYTES {
                 continue;
             }
-            if let Ok(bytes) = fs::read(&canon)
-                && let Some((mime, _)) = detect_image_mime(&bytes)
-            {
-                let data_url = format!(
-                    "data:{mime};base64,{}",
-                    crate::system_app::encode_base64(&bytes)
-                );
-                out.insert(raw, data_url);
+            if let Some(asset) = crate::image_cache::asset_ref_for_path(&canon) {
+                out.insert(raw, asset);
             }
         }
         out

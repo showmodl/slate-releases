@@ -2,6 +2,7 @@ import { t, onLanguageChange } from './i18n.js';
 import { createChromeIconSvg } from './ui-icons.js';
 import { APPS_STORAGE_KEY } from './spaces.js';
 import { registerExternalDropTarget, unregisterExternalDropTarget } from './widgets-extra.js';
+import { resolveMediaRef } from './utils/asset-url.js';
 
 const ALLOWED_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd', 'msc']);
 const DRAG_THRESHOLD = 6;
@@ -116,7 +117,7 @@ async function ensureIconsLoaded(paths, invoke) {
   try {
     const map = await invoke('load_app_icons', { paths: toLoad });
     for (const p of toLoad) {
-      const url = map && typeof map[p] === 'string' ? map[p] : '';
+      const url = resolveMediaRef(map && map[p]);
       if (url) {
         iconDataUrlCache.set(p, url);
         loadedAny = true;
@@ -140,6 +141,8 @@ function createAppIconNode(iconPath, sizePx = 32) {
     img.className = 'apps-tile-img';
     img.src = url;
     img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
     img.draggable = false;
     img.addEventListener(
       'error',

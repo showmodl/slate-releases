@@ -177,8 +177,12 @@ export function initAiDrawer(getActiveSpaceId) {
   const localEl = document.getElementById('ai-drawer-local');
   const pinBtn = document.getElementById('ai-btn-pin');
   const wideBtn = document.getElementById('ai-btn-wide');
+  const sleepBtn = document.getElementById('ai-btn-sleep');
   const reloadBtn = document.getElementById('ai-btn-reload');
   const closeBtn = document.getElementById('ai-btn-close');
+  const skeletonEl = document.getElementById('ai-webhost-skeleton');
+  const sleepOverlayEl = document.getElementById('ai-webhost-sleep');
+  const wakeBtn = document.getElementById('ai-btn-wake');
   const providerTabs = Array.from(document.querySelectorAll('.ai-provider-tab'));
 
   const localDotEl = document.getElementById('ai-local-dot');
@@ -199,6 +203,11 @@ export function initAiDrawer(getActiveSpaceId) {
 
   const state = loadDrawerState();
   const createdIds = new Set();
+  const sleptProviders = new Set();
+  const providerHiddenSince = new Map();
+  let autoSleepEnabled = Boolean(window.__slateAutoSleepWebPanels);
+  let autoSleepTimer = null;
+  const AUTO_SLEEP_MS = 30 * 60 * 1000;
   let localHistory = loadLocalHistory();
   let activeModelId = 'local-model';
   let isOpen = false;
@@ -261,11 +270,92 @@ export function initAiDrawer(getActiveSpaceId) {
     );
   };
 
+  const providerKeyById = (id) =>
+    Object.keys(PROVIDERS).find((k) => PROVIDERS[k]?.id === id) || null;
+
+  const syncSleepPlaceholderUi = () => {
+    const isLocal = state.provider === 'local';
+    if (sleepBtn) sleepBtn.hidden = isLocal;
+    if (isLocal) {
+      if (sleepOverlayEl) sleepOverlayEl.hidden = true;
+      if (skeletonEl) skeletonEl.hidden = false;
+      return;
+    }
+    const sleeping = sleptProviders.has(state.provider);
+    if (sleepOverlayEl) sleepOverlayEl.hidden = !sleeping;
+    if (skeletonEl) skeletonEl.hidden = sleeping;
+    sleepBtn?.classList.toggle('is-active', sleeping);
+  };
+
+  const syncAutoSleepTimer = () => {
+    if (!autoSleepEnabled || createdIds.size === 0) {
+      if (autoSleepTimer !== null) {
+        clearInterval(autoSleepTimer);
+        autoSleepTimer = null;
+      }
+      return;
+    }
+    if (autoSleepTimer !== null) return;
+    autoSleepTimer = setInterval(() => {
+      if (!autoSleepEnabled || createdIds.size === 0) {
+        syncAutoSleepTimer();
+        return;
+      }
+      const now = Date.now();
+      for (const [id, since] of Array.from(providerHiddenSince.entries())) {
+        if (!createdIds.has(id)) {
+          providerHiddenSince.delete(id);
+          continue;
+        }
+        if (now - since >= AUTO_SLEEP_MS) {
+          const pKey = providerKeyById(id);
+          if (pKey) unloadCloudProvider(pKey);
+        }
+      }
+      syncSleepPlaceholderUi();
+      syncAutoSleepTimer();
+    }, 60_000);
+  };
+
+  const unloadCloudProvider = (providerKey) => {
+    const prov = PROVIDERS[providerKey];
+    if (!prov?.id) return;
+    if (createdIds.has(prov.id)) {
+      queueAiInvoke('remove_web_panel', { id: prov.id });
+      createdIds.delete(prov.id);
+    }
+    providerHiddenSince.delete(prov.id);
+    sleptProviders.add(providerKey);
+    syncAutoSleepTimer();
+  };
+
+  const sleepAllAiCloudPanels = () => {
+    for (const id of Array.from(createdIds)) {
+      queueAiInvoke('remove_web_panel', { id });
+      const pKey = providerKeyById(id);
+      if (pKey) sleptProviders.add(pKey);
+    }
+    createdIds.clear();
+    providerHiddenSince.clear();
+    if (state.provider !== 'local') sleptProviders.add(state.provider);
+    syncSleepPlaceholderUi();
+    syncAutoSleepTimer();
+  };
+
+  const wakeCurrentProvider = () => {
+    if (state.provider === 'local') return;
+    sleptProviders.delete(state.provider);
+    syncSleepPlaceholderUi();
+    if (isOpen) syncDrawerWebView();
+  };
+
   const hideCloudWebViewsExcept = (keepId = null) => {
+    const now = Date.now();
     for (const id of CLOUD_IDS) {
       if (id === keepId) continue;
       if (createdIds.has(id)) {
         queueAiInvoke('set_web_panel_visible', { id, visible: false });
+        if (!providerHiddenSince.has(id)) providerHiddenSince.set(id, now);
       }
     }
   };
@@ -280,9 +370,11 @@ export function initAiDrawer(getActiveSpaceId) {
       isResizing ||
       document.visibilityState !== 'visible' ||
       document.body.classList.contains('slate-sleeping') ||
-      state.provider === 'local'
+      state.provider === 'local' ||
+      sleptProviders.has(state.provider)
     ) {
       hideAllCloudWebViews();
+      syncSleepPlaceholderUi();
       return;
     }
 
@@ -298,6 +390,8 @@ export function initAiDrawer(getActiveSpaceId) {
     if (rect.width <= 40 || rect.height <= 40) return;
 
     createdIds.add(prov.id);
+    providerHiddenSince.delete(prov.id);
+    syncAutoSleepTimer();
     queueAiInvoke('upsert_web_panel', {
       id: prov.id,
       url: prov.url,
@@ -344,6 +438,7 @@ export function initAiDrawer(getActiveSpaceId) {
     webHostEl.hidden = isLocal;
     localEl.hidden = !isLocal;
     if (!isLocal && portPopoverEl) portPopoverEl.hidden = true;
+    syncSleepPlaceholderUi();
   };
 
   const renderLmStatus = () => {
@@ -690,9 +785,31 @@ export function initAiDrawer(getActiveSpaceId) {
     }, 255);
   });
 
+  sleepBtn?.addEventListener('click', () => {
+    if (state.provider === 'local') return;
+    if (sleptProviders.has(state.provider) && !createdIds.size) {
+      wakeCurrentProvider();
+    } else {
+      sleepAllAiCloudPanels();
+    }
+  });
+
+  wakeBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    wakeCurrentProvider();
+  });
+
+  sleepOverlayEl?.addEventListener('click', () => {
+    wakeCurrentProvider();
+  });
+
   reloadBtn?.addEventListener('click', () => {
     if (state.provider === 'local') {
       checkLocalLmStudio();
+      return;
+    }
+    if (sleptProviders.has(state.provider)) {
+      wakeCurrentProvider();
       return;
     }
     const prov = PROVIDERS[state.provider];
@@ -808,6 +925,11 @@ export function initAiDrawer(getActiveSpaceId) {
 
   window.addEventListener('slate:workspace-changed', (e) => {
     syncSpaceAvailability(e.detail?.spaceId);
+  });
+
+  window.addEventListener('slate:auto-sleep-panels-changed', (e) => {
+    autoSleepEnabled = Boolean(e.detail?.enabled);
+    syncAutoSleepTimer();
   });
 
   // --- Local LM Studio Chat ----------------------------------------------

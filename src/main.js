@@ -30,6 +30,7 @@ const SCHEDULE_STORAGE_KEY = 'slate_schedule_v1';
 const HABITS_STORAGE_KEY = 'slate_habits_v1';
 const LINKS_STORAGE_KEY = 'slate_links_v1';
 import { initStorageSync, flushStorageSync, applyHydratedEntries } from './storage-sync.js';
+import { resolveMediaRef } from './utils/asset-url.js';
 import { EXPORT_PATHS_KEY, syncDropStudioSaveDir } from './utils/export-paths.js';
 import { mountExportPathsSettings } from './export-paths-ui.js';
 import { createChromeIconSvg, createWidgetIconSvg } from './ui-icons.js';
@@ -476,7 +477,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const wpId = theme.wallpaperSpaceId || spaceId;
     let cached = wallpaperCache.get(wpId);
     if (cached === undefined) {
-      const loaded = (await tauriInvoke('load_space_wallpaper', { spaceId: wpId }).catch(() => null)) || '';
+      const loadedRaw = await tauriInvoke('load_space_wallpaper', { spaceId: wpId }).catch(() => null);
+      const loaded = resolveMediaRef(loadedRaw);
       setWallpaperCache(wpId, loaded);
       cached = wallpaperCache.get(wpId);
     }
@@ -2718,6 +2720,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   (async () => {
     const appCfg = await tauriInvoke('get_app_settings').catch(() => null);
+    window.__slateAutoSleepWebPanels = Boolean(appCfg?.auto_sleep_web_panels);
+    window.dispatchEvent(
+      new CustomEvent('slate:auto-sleep-panels-changed', {
+        detail: { enabled: window.__slateAutoSleepWebPanels },
+      }),
+    );
     if (appCfg && typeof appCfg.close_to_tray === 'boolean') {
       syncCloseBtnTooltip(appCfg.close_to_tray);
     }
@@ -3185,6 +3193,11 @@ document.addEventListener('DOMContentLoaded', async () => {
           t('settings.clipboardAutoPaste'),
           t('settings.clipboardAutoPasteDesc'),
           'clipboard paste history',
+        );
+        const autoSleepPanelsToggle = createToggleRow(
+          t('settings.autoSleepWebPanels'),
+          t('settings.autoSleepWebPanelsDesc'),
+          'sleep web panels ram memory idle unload ai webclip',
         );
 
         const monitorLbl = document.createElement('div');
@@ -4141,6 +4154,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           trayToggle.item,
           gameMinToggle.item,
           clipboardAutoPasteToggle.item,
+          autoSleepPanelsToggle.item,
           greetingToggle.item,
         );
         settingsShell.panes.general.append(grpInterface.groupEl, grpBehavior.groupEl);
@@ -4360,6 +4374,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             typeof loadedCfg?.clipboard_auto_paste === 'boolean'
               ? loadedCfg.clipboard_auto_paste
               : true,
+          auto_sleep_web_panels: Boolean(loadedCfg?.auto_sleep_web_panels),
           island_notifications_enabled:
             typeof loadedCfg?.island_notifications_enabled === 'boolean'
               ? loadedCfg.island_notifications_enabled
@@ -4738,6 +4753,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             typeof currentCfg.clipboard_auto_paste === 'boolean'
               ? currentCfg.clipboard_auto_paste
               : true;
+          autoSleepPanelsToggle.input.checked = Boolean(currentCfg.auto_sleep_web_panels);
           const islandNotifOn = Boolean(currentCfg.island_notifications_enabled);
           islandNotifToggle.input.checked = islandNotifOn;
           renderNotificationSourceChips();
@@ -4809,6 +4825,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           clipboardAutoPasteToggle.titleEl.textContent = t('settings.clipboardAutoPaste');
           if (clipboardAutoPasteToggle.descEl) {
             clipboardAutoPasteToggle.descEl.textContent = t('settings.clipboardAutoPasteDesc');
+          }
+          autoSleepPanelsToggle.titleEl.textContent = t('settings.autoSleepWebPanels');
+          if (autoSleepPanelsToggle.descEl) {
+            autoSleepPanelsToggle.descEl.textContent = t('settings.autoSleepWebPanelsDesc');
           }
           monitorLbl.textContent = t('settings.monitorLabel');
           if (monitorRowObj.titleEl) monitorRowObj.titleEl.textContent = t('settings.monitorLabel');
@@ -4949,6 +4969,20 @@ document.addEventListener('DOMContentLoaded', async () => {
             enabled
               ? 'settings.statusClipboardAutoPasteOn'
               : 'settings.statusClipboardAutoPasteOff',
+          );
+        });
+
+        autoSleepPanelsToggle.input.addEventListener('change', () => {
+          const enabled = autoSleepPanelsToggle.input.checked;
+          window.__slateAutoSleepWebPanels = enabled;
+          window.dispatchEvent(
+            new CustomEvent('slate:auto-sleep-panels-changed', {
+              detail: { enabled },
+            }),
+          );
+          persistCfg(
+            { auto_sleep_web_panels: enabled },
+            enabled ? 'settings.statusAutoSleepPanelsOn' : 'settings.statusAutoSleepPanelsOff',
           );
         });
 
@@ -5692,10 +5726,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         wpScopeAllBtn.addEventListener('click', async () => {
           wpScopeMode = 'all';
           if (theme.bgType === 'image' && theme.wallpaperSpaceId && theme.wallpaperSpaceId !== GLOBAL_WALLPAPER_ID) {
-            const copied = await tauriInvoke('copy_space_wallpaper', {
-              fromSpaceId: theme.wallpaperSpaceId,
-              toSpaceId: GLOBAL_WALLPAPER_ID,
-            }).catch(() => null);
+            const copied = resolveMediaRef(
+              await tauriInvoke('copy_space_wallpaper', {
+                fromSpaceId: theme.wallpaperSpaceId,
+                toSpaceId: GLOBAL_WALLPAPER_ID,
+              }).catch(() => null),
+            );
             if (copied) {
               setWallpaperCache(GLOBAL_WALLPAPER_ID, copied);
               theme.hasImage = true;
@@ -5711,10 +5747,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         wpScopeSpaceBtn.addEventListener('click', async () => {
           wpScopeMode = 'space';
           if (theme.bgType === 'image' && theme.wallpaperSpaceId === GLOBAL_WALLPAPER_ID) {
-            const copied = await tauriInvoke('copy_space_wallpaper', {
-              fromSpaceId: GLOBAL_WALLPAPER_ID,
-              toSpaceId: targetSpace,
-            }).catch(() => null);
+            const copied = resolveMediaRef(
+              await tauriInvoke('copy_space_wallpaper', {
+                fromSpaceId: GLOBAL_WALLPAPER_ID,
+                toSpaceId: targetSpace,
+              }).catch(() => null),
+            );
             if (copied) {
               setWallpaperCache(targetSpace, copied);
               theme.hasImage = true;
@@ -5729,7 +5767,8 @@ document.addEventListener('DOMContentLoaded', async () => {
           statusEl.textContent = '';
           try {
             const destSpaceId = wpScopeMode === 'all' ? GLOBAL_WALLPAPER_ID : targetSpace;
-            const dataUrl = await tauriInvoke('pick_space_wallpaper', { spaceId: destSpaceId });
+            const pickedRef = await tauriInvoke('pick_space_wallpaper', { spaceId: destSpaceId });
+            const dataUrl = resolveMediaRef(pickedRef);
             if (!dataUrl) return;
             setWallpaperCache(destSpaceId, dataUrl);
             if (wpScopeMode === 'all') {
@@ -6381,7 +6420,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
   });
 
+  document.documentElement.classList.toggle('slate-doc-hidden', document.hidden);
   document.addEventListener('visibilitychange', () => {
+    document.documentElement.classList.toggle('slate-doc-hidden', document.hidden);
     if (document.visibilityState === 'hidden') {
       stopMainActiveTimers();
       clearStartupTourTimer();

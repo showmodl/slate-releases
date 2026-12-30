@@ -1380,12 +1380,10 @@ body, html {
   color: #ffffff;
   box-shadow: inset 0 0 0 1.5px rgba(var(--accent-rgb), 0.42), 0 1px 4px rgba(0, 0, 0, 0.24);
   transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 150ms ease !important;
-  will-change: transform;
 }
 
 .dock-btn.is-shift-anim {
   transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1) !important;
-  will-change: transform;
 }
 
 /* ---------- Dynamic Spaces Context Menu & Modals (v2.8) ---------- */
@@ -2261,6 +2259,8 @@ body, html {
   display: flex;
   flex-direction: column;
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: 180px 300px;
   transition: transform 220ms var(--ease-out-expo), border-color 220ms var(--ease-out-expo), box-shadow 220ms var(--ease-out-expo);
 }
 
@@ -5831,6 +5831,141 @@ body.slate-sleeping *::after {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+}
+
+.slate-diag-mem-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.slate-diag-mem-list {
+  max-height: 200px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slate-diag-mem-list[hidden] {
+  display: none !important;
+}
+
+.slate-diag-mem-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 11px;
+}
+
+.slate-diag-mem-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slate-diag-mem-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.slate-diag-mem-badge.is-rust {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.slate-diag-mem-badge.is-main {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.18);
+  color: #c7d2fe;
+}
+
+.slate-diag-mem-badge.is-panels {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.slate-diag-mem-meta {
+  font-size: 10.5px;
+  opacity: 0.58;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.slate-diag-mem-mb {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ai-webhost-sleep,
+.web-sleep-state {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  background: rgba(14, 16, 24, 0.96);
+  color: #e5e7eb;
+  cursor: pointer;
+}
+
+.ai-webhost-sleep[hidden],
+.web-sleep-state[hidden] {
+  display: none !important;
+}
+
+.web-sleep-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.web-sleep-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.web-sleep-desc {
+  max-width: 240px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  opacity: 0.68;
+}
+
+:root.slate-doc-hidden *,
+:root.slate-doc-hidden *::before,
+:root.slate-doc-hidden *::after {
+  animation-play-state: paused !important;
 }
 
 .slate-diag-kv {

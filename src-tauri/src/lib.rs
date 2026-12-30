@@ -8,12 +8,14 @@ mod drop_studio;
 mod file_search;
 mod games;
 mod hotkeys;
+mod image_cache;
 mod island;
 mod keep_awake;
 mod launcher;
 mod local_games;
 mod media_audio;
 mod media_tools;
+mod memory_profiler;
 mod mic_mute;
 mod note_media;
 mod notifications;
@@ -215,13 +217,12 @@ pub fn run() {
             notifications::start_notification_listener(app.handle(), &initial_settings);
             let _ = hotkeys::init_hotkeys(app.handle(), &initial_settings);
 
-            // Load persisted custom games filter immediately, then warm Steam & Epic scan in background.
+            // Load persisted custom games filter immediately, then warm lightweight install-dir filter in background.
             games::init_custom_games_filter_from_disk(app.handle());
             let warmup_app = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let _ = games::scan_games(warmup_app);
+                games::warmup_games_filter(warmup_app);
             });
-            file_search::warmup_index_async(app.handle().clone());
 
             if let Some(main_win) = app.get_window("main") {
                 settings::install_display_change_hook(app.handle(), &main_win);
@@ -534,6 +535,7 @@ pub fn run() {
             storage::storage_open_data_dir,
             diagnostics::diagnostics_get_info,
             diagnostics::diagnostics_get_compact_report,
+            memory_profiler::get_memory_diagnostics,
             diagnostics::diagnostics_save_full_log,
             diagnostics::diagnostics_log_frontend_error,
             diagnostics::diagnostics_clear_events,

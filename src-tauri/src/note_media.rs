@@ -27,6 +27,15 @@ pub struct NoteImagePayload {
     pub data_base64: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteImageRef {
+    pub id: String,
+    pub mime: String,
+    pub path: String,
+    pub mtime_ms: u64,
+}
+
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -336,7 +345,7 @@ pub async fn save_note_image(
 pub async fn load_note_image(
     app: tauri::AppHandle,
     id: String,
-) -> Result<NoteImagePayload, String> {
+) -> Result<NoteImageRef, String> {
     let clean_id = id.trim().to_string();
     if !is_valid_media_id(&clean_id) {
         return Err("invalid_media_id".to_string());
@@ -352,12 +361,15 @@ pub async fn load_note_image(
         if meta.len() > MAX_NOTE_IMAGE_BYTES as u64 {
             return Err("too_large".to_string());
         }
-        let bytes = fs::read(&path).map_err(|e| format!("Failed to read image: {e}"))?;
+        let asset = crate::image_cache::asset_ref_for_path(&path)
+            .ok_or_else(|| "not_found".to_string())?;
         let ext = clean_id.rsplit_once('.').map(|(_, e)| e).unwrap_or("webp");
-        Ok(NoteImagePayload {
-            id: clean_id.clone(),
-            mime: mime_for_ext(ext).to_string(),
-            data_base64: encode_base64(&bytes),
+        let mime = mime_for_ext(ext).to_string();
+        Ok(NoteImageRef {
+            id: clean_id,
+            mime,
+            path: asset.path,
+            mtime_ms: asset.mtime_ms,
         })
     })
     .await

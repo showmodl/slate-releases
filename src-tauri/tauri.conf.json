@@ -21,7 +21,17 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPCACHE/covers/**",
+          "$APPCACHE/app-icons/**",
+          "$APPDATA/game_covers/**",
+          "$APPDATA/wallpapers/**",
+          "$APPDATA/note-media/**"
+        ]
+      }
     }
   },
   "bundle": {

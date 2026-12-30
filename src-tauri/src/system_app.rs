@@ -291,20 +291,11 @@ fn remove_existing_wallpapers(dir: &Path, safe_id: &str) {
     }
 }
 
-fn file_to_data_url(path: &Path, mime: &str) -> Result<String, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("Не удалось прочитать файл обоев: {e}"))?;
-    if meta.len() > MAX_WALLPAPER_BYTES {
-        return Err("Файл обоев слишком большой (максимум 25 МБ)".to_string());
-    }
-    let bytes = fs::read(path).map_err(|e| format!("Не удалось прочитать файл обоев: {e}"))?;
-    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
-}
-
 #[tauri::command]
 pub async fn pick_space_wallpaper(
     app: tauri::AppHandle,
     space_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let safe_id = validate_space_id(&space_id)?.to_string();
     let lang = app
         .try_state::<crate::settings::SettingsState>()
@@ -337,7 +328,7 @@ pub async fn pick_space_wallpaper(
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    let mime = mime_for_ext(&ext)
+    let _mime = mime_for_ext(&ext)
         .ok_or_else(|| "Поддерживаются только изображения PNG, JPG, JPEG и WEBP".to_string())?;
 
     let meta = fs::metadata(&src_path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
@@ -346,28 +337,40 @@ pub async fn pick_space_wallpaper(
     }
 
     let dir = wallpapers_dir(&app)?;
-    remove_existing_wallpapers(&dir, &safe_id);
-
-    let dest_path = dir.join(format!("{safe_id}.{ext}"));
-    fs::copy(&src_path, &dest_path).map_err(|e| format!("Не удалось сохранить обои: {e}"))?;
-
-    let data_url = file_to_data_url(&dest_path, mime)?;
-    Ok(Some(data_url))
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = fs::read(&src_path).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+        let (out_bytes, out_ext) = crate::image_cache::compress_wallpaper_bytes(&bytes, &ext)?;
+        remove_existing_wallpapers(&dir, &safe_id);
+        let dest_path = dir.join(format!("{safe_id}.{out_ext}"));
+        let tmp_path = dir.join(format!("{safe_id}.{out_ext}.tmp"));
+        fs::write(&tmp_path, &out_bytes).map_err(|e| format!("Не удалось сохранить обои: {e}"))?;
+        if dest_path.exists() {
+            let _ = fs::remove_file(&dest_path);
+        }
+        fs::rename(&tmp_path, &dest_path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            format!("Не удалось сохранить обои: {e}")
+        })?;
+        Ok(crate::image_cache::asset_ref_for_path(&dest_path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub fn load_space_wallpaper(
     app: tauri::AppHandle,
     space_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let safe_id = validate_space_id(&space_id)?;
     let dir = wallpapers_dir(&app)?;
     for ext in ALLOWED_EXTS {
         let candidate = dir.join(format!("{safe_id}.{ext}"));
         if candidate.is_file()
-            && let Some(mime) = mime_for_ext(ext)
+            && mime_for_ext(ext).is_some()
+            && let Some(asset) = crate::image_cache::asset_ref_for_path(&candidate)
         {
-            return file_to_data_url(&candidate, mime).map(Some);
+            return Ok(Some(asset));
         }
     }
     Ok(None)
@@ -419,12 +422,12 @@ pub fn copy_space_wallpaper(
     app: tauri::AppHandle,
     from_space_id: String,
     to_space_id: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<crate::image_cache::AssetFileRef>, String> {
     let from_id = validate_space_id(&from_space_id)?;
     let to_id = validate_space_id(&to_space_id)?;
     let dir = wallpapers_dir(&app)?;
     match copy_wallpaper_in_dir(&dir, from_id, to_id)? {
-        Some((dest, mime)) => file_to_data_url(&dest, mime).map(Some),
+        Some((dest, _mime)) => Ok(crate::image_cache::asset_ref_for_path(&dest)),
         None => Ok(None),
     }
 }

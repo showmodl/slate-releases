@@ -80,6 +80,23 @@ export function mountDiagnosticsSection({
   const gridEl = el('div', 'slate-diag-grid');
   gridRow.appendChild(gridEl);
 
+  const memRowWrap = el('div', 'settings-row is-stacked');
+  memRowWrap.dataset.settingsItem = '1';
+  memRowWrap.dataset.searchTags = 'memory ram processes webview2 panels profiler diagnostics';
+  const memHead = el('div', 'slate-diag-mem-head');
+  const memHeading = el('div', 'slate-diag-subhead');
+  const memRefreshBtn = el('button', 'slate-btn slate-btn-sm');
+  memRefreshBtn.type = 'button';
+  memHead.append(memHeading, memRefreshBtn);
+  const memGrid = el('div', 'slate-diag-grid');
+  const memToggle = el('button', 'slate-storage-toggle');
+  memToggle.type = 'button';
+  const memToggleLbl = el('span');
+  memToggle.append(createChromeIconSvg('chevron-right', 12), memToggleLbl);
+  const memList = el('div', 'slate-diag-mem-list');
+  memList.hidden = true;
+  memRowWrap.append(memHead, memGrid, memToggle, memList);
+
   const audioRowWrap = el('div', 'settings-row is-stacked');
   audioRowWrap.dataset.settingsItem = '1';
   audioRowWrap.dataset.searchTags = 'audio microphone mic mute comms console privacy bluetooth sessions wasapi diagnostics';
@@ -135,9 +152,12 @@ export function mountDiagnosticsSection({
   actionsRow.append(markBugBtn, reportBugBtn, copyBtn, saveFullBtn, refreshBtn, clearBtn);
   actionsRowWrap.appendChild(actionsRow);
 
-  sectionEl.append(titleEl, gridRow, audioRowWrap, hkRowWrap, epicRowWrap, logRowWrap, actionsRowWrap);
+  sectionEl.append(titleEl, gridRow, memRowWrap, audioRowWrap, hkRowWrap, epicRowWrap, logRowWrap, actionsRowWrap);
 
   let lastInfo = null;
+  let lastMemory = null;
+  let memExpanded = false;
+  let memLoading = false;
   let logExpanded = false;
   let copyTimer = null;
   let copyDone = false;
@@ -209,6 +229,88 @@ export function mountDiagnosticsSection({
       makeKv(t('diagnostics.keyModules'), modsStr),
       makeKv(t('diagnostics.flightRecorder'), flightStr, lastInfo ? flightCls : null),
     );
+  };
+
+  const fmtMb = (val) => t('storage.unitMb', { value: (Math.max(0, Number(val) || 0)).toFixed(1) });
+
+  const renderMemory = () => {
+    memHeading.textContent = t('diagnostics.memoryHeading');
+    memRefreshBtn.textContent = t('diagnostics.memoryRefreshBtn');
+    memRefreshBtn.disabled = memLoading;
+
+    if (!lastMemory) {
+      const placeholder = memLoading ? t('diagnostics.memoryLoading') : t('diagnostics.memoryUnavailable');
+      memGrid.replaceChildren(
+        makeKv(t('diagnostics.memoryTotal'), placeholder),
+        makeKv(t('diagnostics.memoryRust'), '—'),
+        makeKv(t('diagnostics.memoryMainWv'), '—'),
+        makeKv(t('diagnostics.memoryPanelsWv'), '—'),
+        makeKv(t('diagnostics.memoryGpu'), '—'),
+        makeKv(t('diagnostics.memoryProcesses'), '—'),
+      );
+      memToggleLbl.textContent = t('diagnostics.memoryProcessesToggle', { count: 0 });
+      memToggle.classList.toggle('is-open', memExpanded);
+      memList.hidden = !memExpanded;
+      memList.replaceChildren();
+      return;
+    }
+
+    const panelsMb = Number(lastMemory.webviewPanelsTreeMb) || 0;
+    const panelsText = panelsMb > 0 ? fmtMb(panelsMb) : t('diagnostics.memoryPanelsUnloaded');
+    const panelsCls = panelsMb > 0 ? null : 'is-ok';
+    const procs = Array.isArray(lastMemory.processes) ? lastMemory.processes : [];
+
+    memGrid.replaceChildren(
+      makeKv(t('diagnostics.memoryTotal'), fmtMb(lastMemory.totalPrivateMb)),
+      makeKv(t('diagnostics.memoryRust'), fmtMb(lastMemory.rustMb)),
+      makeKv(t('diagnostics.memoryMainWv'), fmtMb(lastMemory.webviewMainTreeMb)),
+      makeKv(t('diagnostics.memoryPanelsWv'), panelsText, panelsCls),
+      makeKv(t('diagnostics.memoryGpu'), fmtMb(lastMemory.gpuMb)),
+      makeKv(t('diagnostics.memoryProcesses'), String(lastMemory.processCount ?? procs.length)),
+    );
+
+    memToggleLbl.textContent = t('diagnostics.memoryProcessesToggle', { count: procs.length });
+    memToggle.classList.toggle('is-open', memExpanded);
+    memList.hidden = !memExpanded;
+    if (!memExpanded) return;
+
+    const groupLabelKey = {
+      rust: 'diagnostics.memoryGroupRust',
+      main: 'diagnostics.memoryGroupMain',
+      panels: 'diagnostics.memoryGroupPanels',
+      other: 'diagnostics.memoryGroupOther',
+    };
+
+    memList.replaceChildren(
+      ...procs.map((p) => {
+        const row = el('div', 'slate-diag-mem-row');
+        const roleWrap = el('span', 'slate-diag-mem-role');
+        const badge = el(
+          'span',
+          `slate-diag-mem-badge is-${p.group || 'other'}`,
+          t(groupLabelKey[p.group] || groupLabelKey.other),
+        );
+        roleWrap.append(badge, el('span', '', p.role || p.name || '—'));
+        const meta = el('span', 'slate-diag-mem-meta', `${p.name || ''} · PID ${p.pid}`);
+        const mb = el('span', 'slate-diag-mem-mb', fmtMb(p.privateMb));
+        row.append(roleWrap, meta, mb);
+        return row;
+      }),
+    );
+  };
+
+  const refreshMemory = async () => {
+    memLoading = true;
+    renderMemory();
+    try {
+      const mem = await invoke('get_memory_diagnostics');
+      if (mem && typeof mem === 'object') lastMemory = mem;
+    } catch {
+      // keep previous snapshot
+    } finally {
+      memLoading = false;
+      renderMemory();
+    }
   };
 
   const renderAudio = () => {
@@ -405,6 +507,7 @@ export function mountDiagnosticsSection({
     refreshBtn.textContent = t('diagnostics.refreshBtn');
     clearBtn.textContent = t('diagnostics.clearLogBtn');
     renderGrid();
+    renderMemory();
     renderAudio();
     renderHotkeys();
     renderEpic();
@@ -412,18 +515,28 @@ export function mountDiagnosticsSection({
   };
 
   const refreshData = async () => {
-    try {
-      const info = await invoke('diagnostics_get_info');
-      if (info && typeof info === 'object') lastInfo = info;
-    } catch {
-      // keep previous snapshot
-    }
+    const infoJob = invoke('diagnostics_get_info')
+      .then((info) => {
+        if (info && typeof info === 'object') lastInfo = info;
+      })
+      .catch(() => {});
+    const memJob = refreshMemory();
+    await Promise.all([infoJob, memJob]);
     renderGrid();
     renderAudio();
     renderHotkeys();
     renderEpic();
     renderLog();
   };
+
+  memToggle.addEventListener('click', () => {
+    memExpanded = !memExpanded;
+    renderMemory();
+  });
+
+  memRefreshBtn.addEventListener('click', () => {
+    refreshMemory();
+  });
 
   logToggle.addEventListener('click', () => {
     logExpanded = !logExpanded;

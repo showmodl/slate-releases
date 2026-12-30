@@ -316,6 +316,8 @@ pub struct AppSettings {
     pub surface_lite_in_game_mode: bool,
     #[serde(default, alias = "materialYouSeed")]
     pub material_you_seed: Option<String>,
+    #[serde(default, alias = "autoSleepWebPanels")]
+    pub auto_sleep_web_panels: bool,
 }
 
 pub(crate) fn default_surface_shell() -> String {
@@ -346,6 +348,7 @@ impl Default for AppSettings {
             surface_shell: default_surface_shell(),
             surface_lite_in_game_mode: true,
             material_you_seed: None,
+            auto_sleep_web_panels: false,
         }
     }
 }
@@ -394,6 +397,8 @@ pub struct UpdateAppSettingsInput {
     pub surface_lite_in_game_mode: Option<bool>,
     #[serde(default, alias = "materialYouSeed")]
     pub material_you_seed: Option<String>,
+    #[serde(default, alias = "autoSleepWebPanels")]
+    pub auto_sleep_web_panels: Option<bool>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -419,6 +424,7 @@ impl Default for UpdateAppSettingsInput {
             surface_shell: None,
             surface_lite_in_game_mode: None,
             material_you_seed: None,
+            auto_sleep_web_panels: None,
         }
     }
 }
@@ -1247,6 +1253,9 @@ pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettings
         material_you_seed: settings
             .material_you_seed
             .or_else(|| prev.material_you_seed.clone()),
+        auto_sleep_web_panels: settings
+            .auto_sleep_web_panels
+            .unwrap_or(prev.auto_sleep_web_panels),
     };
     normalize_settings(&mut full);
     full
@@ -1730,6 +1739,18 @@ mod tests {
         let merged_empty = super::merge_app_settings(&prev, empty_shell);
         assert_eq!(merged_empty.surface_shell, "soft-paper");
         assert_eq!(merged_empty.material_you_seed.as_deref(), Some("#14B8A6"));
+    }
+
+    #[test]
+    fn auto_sleep_web_panels_defaults_false_and_preserves_on_partial_update() {
+        let mut prev = AppSettings::default();
+        assert!(!prev.auto_sleep_web_panels);
+        prev.auto_sleep_web_panels = true;
+        let omitted = super::UpdateAppSettingsInput::default();
+        assert!(super::merge_app_settings(&prev, omitted).auto_sleep_web_panels);
+        let mut off = super::UpdateAppSettingsInput::default();
+        off.auto_sleep_web_panels = Some(false);
+        assert!(!super::merge_app_settings(&prev, off).auto_sleep_web_panels);
     }
 
     #[test]

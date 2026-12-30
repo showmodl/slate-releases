@@ -5,67 +5,44 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
-use std::mem::size_of;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, VARIANT};
 use windows::Win32::Foundation::{
-    CloseHandle, BOOL, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, RECT, RPC_E_CHANGED_MODE,
-    S_FALSE, S_OK,
-};
-use windows::Win32::Graphics::Dwm::{
-    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    ERROR_ACCESS_DENIED, HWND, RPC_E_CHANGED_MODE, S_FALSE, S_OK,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, HDC, HMONITOR,
-    MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    MonitorFromRect, MonitorFromWindow, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER,
     COINIT_APARTMENTTHREADED,
 };
-use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
-};
 use windows::Win32::UI::Shell::{IShellWindows, IWebBrowserApp, ShellWindows};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumChildWindows, EnumWindows, GetClassNameW, GetWindow,
-    GetWindowLongPtrW, GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-    SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, ASFW_ANY, GWL_EXSTYLE,
-    GW_OWNER, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MONITORINFOF_PRIMARY, SWP_NOACTIVATE,
+    AllowSetForegroundWindow, GetWindowLongW, GetWindowPlacement,
+    IsIconic, IsWindow, IsZoomed, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
+    ShowWindow, ASFW_ANY, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT,
-    WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
+    WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
 };
 
-use crate::window_focus::{
-    file_url_to_path, launch_new_instance, norm, resolve_exe_target_path, wide_buf_to_string,
+use crate::window_focus::{file_url_to_path, launch_new_instance, norm, resolve_exe_target_path};
+#[cfg(test)]
+use crate::window_manager::{
+    is_explorer_file_window_class, is_ignored_window_class, should_skip_by_ex_style,
+    should_skip_by_owner,
+};
+pub use crate::window_manager::{resolve_work_monitor, RectI32, WorkMonitor};
+use crate::window_manager::{
+    collect_work_monitors, enumerate_raw_user_windows, get_window_rects, get_window_title,
+    is_application_frame_host_exe, is_explorer_file_window, is_explorer_file_window_class as is_explorer_cls,
+    query_monitor_info,
 };
 
 fn default_true() -> bool {
     true
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RectI32 {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl From<RECT> for RectI32 {
-    fn from(r: RECT) -> Self {
-        Self {
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,26 +83,6 @@ pub struct ApplyLayoutReport {
     pub launched: usize,
     pub skipped_admin: usize,
     pub missing: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkMonitor {
-    pub hmonitor: isize,
-    pub device_id: String,
-    pub rc_work: RectI32,
-    pub is_primary: bool,
-}
-
-struct ProcessHandleGuard(HANDLE);
-
-impl Drop for ProcessHandleGuard {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
 }
 
 fn round4(v: f64) -> f64 {
@@ -182,71 +139,6 @@ pub fn target_window_rect_with_dwm_insets(
     let final_w = (final_right - final_left).max(120);
     let final_h = (final_bottom - final_top).max(80);
     (final_left, final_top, final_w, final_h)
-}
-
-pub fn resolve_work_monitor<'a>(
-    monitors: &'a [WorkMonitor],
-    monitor_id: Option<&str>,
-) -> Option<&'a WorkMonitor> {
-    if let Some(want) = monitor_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(found) = monitors
-            .iter()
-            .find(|m| m.device_id.eq_ignore_ascii_case(want))
-        {
-            return Some(found);
-        }
-    }
-    monitors.iter().find(|m| m.is_primary).or_else(|| monitors.first())
-}
-
-fn query_monitor_info(hmon: HMONITOR) -> Option<WorkMonitor> {
-    let mut info_ex = MONITORINFOEXW::default();
-    info_ex.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-    let ok = unsafe {
-        GetMonitorInfoW(
-            hmon,
-            (&mut info_ex as *mut MONITORINFOEXW).cast::<MONITORINFO>(),
-        )
-        .as_bool()
-    };
-    if !ok {
-        return None;
-    }
-    let device_id = wide_buf_to_string(&info_ex.szDevice);
-    let is_primary = (info_ex.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
-    Some(WorkMonitor {
-        hmonitor: hmon.0 as isize,
-        device_id,
-        rc_work: info_ex.monitorInfo.rcWork.into(),
-        is_primary,
-    })
-}
-
-#[allow(unsafe_op_in_unsafe_fn)]
-unsafe extern "system" fn mon_enum_cb(
-    hmon: HMONITOR,
-    _hdc: HDC,
-    _rect: *mut RECT,
-    lparam: LPARAM,
-) -> BOOL {
-    let out = &mut *(lparam.0 as *mut Vec<WorkMonitor>);
-    if let Some(m) = query_monitor_info(hmon) {
-        out.push(m);
-    }
-    BOOL(1)
-}
-
-fn collect_work_monitors() -> Vec<WorkMonitor> {
-    let mut out: Vec<WorkMonitor> = Vec::new();
-    unsafe {
-        let _ = EnumDisplayMonitors(
-            None,
-            None,
-            Some(mon_enum_cb),
-            LPARAM(&mut out as *mut Vec<WorkMonitor> as isize),
-        );
-    }
-    out
 }
 
 struct LocalStaGuard(bool);
@@ -353,126 +245,9 @@ fn pick_best_explorer_folder(paths: &[String], window_title: &str) -> Option<Str
     Some(paths[0].clone())
 }
 
-fn get_window_class(hwnd: HWND) -> String {
-    let mut buf = [0u16; 128];
-    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
-    if len <= 0 {
-        String::new()
-    } else {
-        String::from_utf16_lossy(&buf[..len as usize])
-    }
-}
-
-fn get_window_title(hwnd: HWND) -> String {
-    let len = unsafe { GetWindowTextLengthW(hwnd) };
-    if len <= 0 {
-        return String::new();
-    }
-    let mut buf = vec![0u16; len as usize + 1];
-    let read = unsafe { GetWindowTextW(hwnd, &mut buf) };
-    if read <= 0 {
-        String::new()
-    } else {
-        String::from_utf16_lossy(&buf[..read as usize]).trim().to_string()
-    }
-}
-
-fn is_window_cloaked(hwnd: HWND) -> bool {
-    let mut cloaked: u32 = 0;
-    let res = unsafe {
-        DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAKED,
-            (&mut cloaked as *mut u32).cast::<c_void>(),
-            size_of::<u32>() as u32,
-        )
-    };
-    res.is_ok() && cloaked != 0
-}
-
-fn get_window_rects(hwnd: HWND) -> Option<(RectI32, RectI32)> {
-    let mut win_r = RECT::default();
-    if unsafe { GetWindowRect(hwnd, &mut win_r) }.is_err() {
-        return None;
-    }
-    let mut ext_r = RECT::default();
-    let ext_ok = unsafe {
-        DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_EXTENDED_FRAME_BOUNDS,
-            (&mut ext_r as *mut RECT).cast::<c_void>(),
-            size_of::<RECT>() as u32,
-        )
-        .is_ok()
-    };
-    let win_rect = RectI32::from(win_r);
-    let ext_rect = if ext_ok { RectI32::from(ext_r) } else { win_rect };
-    Some((win_rect, ext_rect))
-}
-
-fn get_process_exe_path(pid: u32) -> Option<String> {
-    if pid == 0 {
-        return None;
-    }
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()? };
-    let _guard = ProcessHandleGuard(handle);
-    let mut buf = [0u16; 1024];
-    let mut len = buf.len() as u32;
-    let ok = unsafe {
-        QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            windows::core::PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-        .is_ok()
-    };
-    if !ok || len == 0 {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&buf[..len as usize]))
-}
-
-fn is_explorer_file_window_class(class: &str) -> bool {
-    matches!(class, "CabinetWClass" | "ExploreWClass")
-}
-
-fn is_explorer_file_window(hwnd: HWND) -> bool {
-    is_explorer_file_window_class(&get_window_class(hwnd))
-}
-
 fn is_explorer_exe_path(path: &str) -> bool {
     let n = norm(path);
     n == "explorer.exe" || n.ends_with("\\explorer.exe")
-}
-
-fn is_ignored_window_class(class: &str) -> bool {
-    matches!(
-        class,
-        "Progman"
-            | "WorkerW"
-            | "Shell_TrayWnd"
-            | "Shell_SecondaryTrayWnd"
-            | "NotifyIconOverflowWindow"
-            | "TaskListThumbnailWnd"
-            | "Windows.UI.Core.CoreWindow"
-    )
-}
-
-fn should_skip_by_ex_style(ex_style: isize) -> bool {
-    (ex_style & WS_EX_TOOLWINDOW.0 as isize) != 0 && (ex_style & WS_EX_APPWINDOW.0 as isize) == 0
-}
-
-fn should_skip_by_owner(has_owner: bool, owner_visible: bool, is_app_window: bool) -> bool {
-    has_owner && owner_visible && !is_app_window
-}
-
-fn is_application_frame_host_exe(exe_path: &str) -> bool {
-    Path::new(exe_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(|s| s.eq_ignore_ascii_case("applicationframehost.exe"))
-        .unwrap_or(false)
 }
 
 fn exe_file_stem_lower(path: &str) -> Option<String> {
@@ -482,54 +257,6 @@ fn exe_file_stem_lower(path: &str) -> Option<String> {
         .and_then(|s| s.to_str())
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty())
-}
-
-struct ChildPidCtx {
-    host_pid: u32,
-    found_pid: Option<u32>,
-}
-
-#[allow(unsafe_op_in_unsafe_fn)]
-unsafe extern "system" fn enum_uwp_child_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let ctx = &mut *(lparam.0 as *mut ChildPidCtx);
-    let mut child_pid = 0u32;
-    let _ = GetWindowThreadProcessId(hwnd, Some(&mut child_pid));
-    if child_pid != 0 && child_pid != ctx.host_pid {
-        ctx.found_pid = Some(child_pid);
-        return BOOL(0);
-    }
-    BOOL(1)
-}
-
-fn resolve_uwp_child_pid(hwnd: HWND, host_pid: u32) -> Option<u32> {
-    let mut ctx = ChildPidCtx {
-        host_pid,
-        found_pid: None,
-    };
-    unsafe {
-        let _ = EnumChildWindows(
-            hwnd,
-            Some(enum_uwp_child_cb),
-            LPARAM(&mut ctx as *mut ChildPidCtx as isize),
-        );
-    }
-    ctx.found_pid
-}
-
-fn is_ignored_host_exe(exe_path: &str) -> bool {
-    let base = Path::new(exe_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(
-        base.as_str(),
-        "textinputhost.exe"
-            | "searchhost.exe"
-            | "shellexperiencehost.exe"
-            | "startmenuexperiencehost.exe"
-            | "lockapp.exe"
-    )
 }
 
 fn readable_app_name(exe_path: &str, title: &str, is_folder: bool) -> String {
@@ -561,132 +288,61 @@ struct EnumeratedWindow {
     folder_paths: Vec<String>,
 }
 
-struct EnumWinCtx {
-    own_pid: u32,
-    include_minimized: bool,
-    explorer_folders: HashMap<isize, Vec<String>>,
-    items: Vec<EnumeratedWindow>,
-}
-
-#[allow(unsafe_op_in_unsafe_fn)]
-unsafe extern "system" fn enum_windows_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let ctx = &mut *(lparam.0 as *mut EnumWinCtx);
-    if !IsWindowVisible(hwnd).as_bool() {
-        return BOOL(1);
-    }
-    let iconic = IsIconic(hwnd).as_bool();
-    if !ctx.include_minimized && iconic {
-        return BOOL(1);
-    }
-    let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    let is_app_window = (ex_style & WS_EX_APPWINDOW.0 as isize) != 0;
-    if should_skip_by_ex_style(ex_style) {
-        return BOOL(1);
-    }
-    if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
-        if !owner.0.is_null() {
-            let owner_visible = IsWindowVisible(owner).as_bool();
-            if should_skip_by_owner(true, owner_visible, is_app_window) {
-                return BOOL(1);
-            }
-        }
-    }
-    // Windows 11 may DWM-cloak minimized shell/UWP windows; never drop iconic candidates during apply.
-    if !iconic && is_window_cloaked(hwnd) {
-        return BOOL(1);
-    }
-    let class = get_window_class(hwnd);
-    if is_ignored_window_class(&class) {
-        return BOOL(1);
-    }
-    let title = get_window_title(hwnd);
-    if title.is_empty() {
-        return BOOL(1);
-    }
-    let mut pid = 0u32;
-    let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if pid == 0 || pid == ctx.own_pid {
-        return BOOL(1);
-    }
-    let mut exe_path = get_process_exe_path(pid).unwrap_or_default();
-    if !exe_path.is_empty() && is_application_frame_host_exe(&exe_path) {
-        if let Some(child_pid) = resolve_uwp_child_pid(hwnd, pid) {
-            if child_pid == ctx.own_pid {
-                return BOOL(1);
-            }
-            if let Some(child_exe) = get_process_exe_path(child_pid) {
-                exe_path = child_exe;
-            }
-        }
-    }
-    if !exe_path.is_empty() && is_ignored_host_exe(&exe_path) {
-        return BOOL(1);
-    }
-
-    let is_explorer_win = is_explorer_file_window_class(&class);
-    if is_explorer_win {
-        let tabs = ctx
-            .explorer_folders
-            .get(&(hwnd.0 as isize))
-            .cloned()
-            .unwrap_or_default();
-        if let Some(folder_path) = pick_best_explorer_folder(&tabs, &title) {
-            ctx.items.push(EnumeratedWindow {
-                hwnd,
-                title: readable_app_name(&folder_path, &title, true),
-                exe_path: folder_path,
-                is_folder: true,
-                is_explorer_window: true,
-                folder_paths: tabs,
-            });
-        } else {
-            // Virtual Explorer folders ("This PC", "Home", "Network", "Recycle Bin") have no file:// URL.
-            ctx.items.push(EnumeratedWindow {
-                hwnd,
-                title,
-                exe_path: "explorer.exe".to_string(),
-                is_folder: true,
-                is_explorer_window: true,
-                folder_paths: Vec::new(),
-            });
-        }
-        return BOOL(1);
-    }
-
-    if !exe_path.is_empty() && is_explorer_exe_path(&exe_path) {
-        return BOOL(1);
-    }
-    if exe_path.is_empty() {
-        exe_path = title.clone();
-    }
-
-    ctx.items.push(EnumeratedWindow {
-        hwnd,
-        title: readable_app_name(&exe_path, &title, false),
-        exe_path,
-        is_folder: false,
-        is_explorer_window: false,
-        folder_paths: Vec::new(),
-    });
-    BOOL(1)
-}
-
 fn enumerate_candidate_windows(include_minimized: bool) -> Vec<EnumeratedWindow> {
-    let mut ctx = EnumWinCtx {
-        own_pid: unsafe { GetCurrentProcessId() },
-        include_minimized,
-        explorer_folders: collect_explorer_folders(),
-        items: Vec::new(),
-    };
-    unsafe {
-        let _ = EnumWindows(
-            Some(enum_windows_cb),
-            LPARAM(&mut ctx as *mut EnumWinCtx as isize),
-        );
+    let explorer_folders = collect_explorer_folders();
+    let raw = enumerate_raw_user_windows(include_minimized);
+    let mut items: Vec<EnumeratedWindow> = Vec::with_capacity(raw.len());
+
+    for w in raw {
+        let is_explorer_win = is_explorer_cls(&w.class);
+        if is_explorer_win {
+            let tabs = explorer_folders
+                .get(&(w.hwnd.0 as isize))
+                .cloned()
+                .unwrap_or_default();
+            if let Some(folder_path) = pick_best_explorer_folder(&tabs, &w.title) {
+                items.push(EnumeratedWindow {
+                    hwnd: w.hwnd,
+                    title: readable_app_name(&folder_path, &w.title, true),
+                    exe_path: folder_path,
+                    is_folder: true,
+                    is_explorer_window: true,
+                    folder_paths: tabs,
+                });
+            } else {
+                // Virtual Explorer folders ("This PC", "Home", "Network", "Recycle Bin") have no file:// URL.
+                items.push(EnumeratedWindow {
+                    hwnd: w.hwnd,
+                    title: w.title,
+                    exe_path: "explorer.exe".to_string(),
+                    is_folder: true,
+                    is_explorer_window: true,
+                    folder_paths: Vec::new(),
+                });
+            }
+            continue;
+        }
+
+        let mut exe_path = w.exe_path.unwrap_or_default();
+        if !exe_path.is_empty() && is_explorer_exe_path(&exe_path) {
+            continue;
+        }
+        if exe_path.is_empty() {
+            exe_path = w.title.clone();
+        }
+        items.push(EnumeratedWindow {
+            hwnd: w.hwnd,
+            title: readable_app_name(&exe_path, &w.title, false),
+            exe_path,
+            is_folder: false,
+            is_explorer_window: false,
+            folder_paths: Vec::new(),
+        });
     }
+
     if include_minimized {
-        let seen: HashSet<isize> = ctx.items.iter().map(|w| w.hwnd.0 as isize).collect();
-        for (hwnd_raw, tabs) in &ctx.explorer_folders {
+        let seen: HashSet<isize> = items.iter().map(|w| w.hwnd.0 as isize).collect();
+        for (hwnd_raw, tabs) in &explorer_folders {
             if seen.contains(hwnd_raw) {
                 continue;
             }
@@ -694,7 +350,7 @@ fn enumerate_candidate_windows(include_minimized: bool) -> Vec<EnumeratedWindow>
             if unsafe { IsWindow(hwnd).as_bool() } && is_explorer_file_window(hwnd) {
                 let title = get_window_title(hwnd);
                 if let Some(folder_path) = pick_best_explorer_folder(tabs, &title) {
-                    ctx.items.push(EnumeratedWindow {
+                    items.push(EnumeratedWindow {
                         hwnd,
                         title: readable_app_name(&folder_path, &title, true),
                         exe_path: folder_path,
@@ -706,7 +362,7 @@ fn enumerate_candidate_windows(include_minimized: bool) -> Vec<EnumeratedWindow>
             }
         }
     }
-    ctx.items
+    items
 }
 
 fn find_matching_hwnd(

@@ -6,24 +6,20 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
-use windows::core::{Interface, PCWSTR, PWSTR, VARIANT};
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, MAX_PATH};
+use windows::core::{Interface, PCWSTR, VARIANT};
+use windows::Win32::Foundation::{HWND, MAX_PATH};
 use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
     CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
 };
-use windows::Win32::System::Threading::{
-    AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, OpenProcess,
-    QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Shell::{
     IShellLinkW, IShellWindows, IWebBrowserApp, ShellLink, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindow, GetWindowTextLengthW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
-    GW_OWNER, SW_RESTORE,
+    BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+    SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
 pub(crate) fn norm(p: &str) -> String {
@@ -167,47 +163,8 @@ fn resolve_lnk_info(lnk: &str) -> Option<LnkInfo> {
     }
 }
 
-struct FindCtx {
-    want: String,
-    own_pid: u32,
-    found: Option<HWND>,
-}
-
-#[allow(unsafe_op_in_unsafe_fn)]
-unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let ctx = &mut *(lparam.0 as *mut FindCtx);
-    if !IsWindowVisible(hwnd).as_bool()
-        || GetWindowTextLengthW(hwnd) == 0
-        || GetWindow(hwnd, GW_OWNER).map(|h| !h.0.is_null()).unwrap_or(false)
-    {
-        return BOOL(1);
-    }
-    let mut pid = 0u32;
-    GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if pid == 0 || pid == ctx.own_pid {
-        return BOOL(1);
-    }
-    let Ok(proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-        return BOOL(1);
-    };
-    let mut buf = [0u16; 1024];
-    let mut len = buf.len() as u32;
-    let ok = QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
-        .is_ok();
-    let _ = CloseHandle(proc);
-    if ok && norm(&String::from_utf16_lossy(&buf[..len as usize])) == ctx.want {
-        ctx.found = Some(hwnd);
-        return BOOL(0);
-    }
-    BOOL(1)
-}
-
 fn focus_exe_window(exe: &str) -> bool {
-    let mut ctx = FindCtx { want: norm(exe), own_pid: unsafe { GetCurrentProcessId() }, found: None };
-    unsafe {
-        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut ctx as *mut FindCtx as isize));
-    }
-    match ctx.found {
+    match crate::window_manager::find_window_by_exe_norm(&norm(exe)) {
         Some(h) => {
             bring_to_front(h);
             true

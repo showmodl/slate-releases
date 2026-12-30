@@ -1035,12 +1035,8 @@ fn build_test_media_preview() -> Option<String> {
     encode_bgr24_bmp_data_url(w, h, &bgr)
 }
 
-#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ForegroundWindowInfo {
-    pub process_name: String,
-    pub window_title: String,
-}
+#[cfg(test)]
+use crate::window_manager::extract_exe_basename;
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1048,19 +1044,6 @@ pub struct RemovedNotificationsPayload {
     pub ids: Vec<String>,
     pub system_ids: Vec<i64>,
     pub clear_all: bool,
-}
-
-fn extract_exe_basename(path: &str) -> String {
-    let trimmed = path.trim().trim_matches('"');
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    trimmed
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(trimmed)
-        .trim()
-        .to_string()
 }
 
 #[cfg(any(windows, test))]
@@ -1112,82 +1095,9 @@ fn diff_removed_notifications(
     })
 }
 
-#[cfg(windows)]
-fn query_foreground_window_info() -> ForegroundWindowInfo {
-    use windows::core::PWSTR;
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-    };
-
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return ForegroundWindowInfo::default();
-        }
-
-        let title_len = GetWindowTextLengthW(hwnd);
-        let window_title = if title_len > 0 {
-            let cap = (title_len as usize).saturating_add(1).min(1024);
-            let mut title_buf = vec![0u16; cap];
-            let read = GetWindowTextW(hwnd, &mut title_buf);
-            if read > 0 {
-                let n = (read as usize).min(title_buf.len());
-                String::from_utf16_lossy(&title_buf[..n]).trim().to_string()
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        };
-
-        let mut pid: u32 = 0;
-        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let mut process_name = String::new();
-        if pid != 0 {
-            if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-                if !handle.is_invalid() {
-                    let mut path_buf = [0u16; 1024];
-                    let mut path_len = path_buf.len() as u32;
-                    if QueryFullProcessImageNameW(
-                        handle,
-                        PROCESS_NAME_WIN32,
-                        PWSTR(path_buf.as_mut_ptr()),
-                        &mut path_len,
-                    )
-                    .is_ok()
-                        && path_len > 0
-                    {
-                        let n = (path_len as usize).min(path_buf.len());
-                        let full = String::from_utf16_lossy(&path_buf[..n]);
-                        process_name = extract_exe_basename(&full);
-                    }
-                    let _ = CloseHandle(handle);
-                }
-            }
-        }
-
-        ForegroundWindowInfo {
-            process_name,
-            window_title,
-        }
-    }
-}
-
 #[tauri::command]
-pub fn get_foreground_window_info() -> ForegroundWindowInfo {
-    #[cfg(windows)]
-    {
-        query_foreground_window_info()
-    }
-    #[cfg(not(windows))]
-    {
-        ForegroundWindowInfo::default()
-    }
+pub fn get_foreground_window_info() -> crate::window_manager::ForegroundSnapshot {
+    crate::window_manager::get_foreground_snapshot()
 }
 
 #[cfg(windows)]
@@ -1832,7 +1742,8 @@ mod win_watcher {
                             *pending = false;
                             true
                         } else {
-                            match cvar.wait_timeout(pending, Duration::from_millis(500)) {
+                            // ReadDirectoryChangesW wakes instantly on WAL writes; fallback poll only guards missed events.
+                            match cvar.wait_timeout(pending, Duration::from_millis(7_000)) {
                                 Ok((mut guard, _)) => {
                                     let was_signaled = *guard;
                                     *guard = false;

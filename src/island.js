@@ -140,8 +140,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeSysNotif = null;
   let sysNotifExpanded = false;
   let suppressedChat = null;
-  let fgWatchTimer = null;
-  let fgPollInFlight = false;
+  let lastForegroundInfo = null;
+  let suppressGraceTimer = null;
   let activeToast = null;
   let toastDurationMs = 4500;
   let toastRemainingMs = 4500;
@@ -1152,7 +1152,6 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const SUPPRESS_GRACE_MS = 2500;
-  const FG_WATCH_INTERVAL_MS = 450;
 
   const APP_PROCESS_ALIASES = {
     telegram: ['telegram', 'ayugram', 'kotatogram', 'unigram'],
@@ -1285,28 +1284,36 @@ document.addEventListener('DOMContentLoaded', () => {
       : Boolean(suppressedChat.appKey) && normalizeNotifAppKey(item) === suppressedChat.appKey;
   };
 
-  const needsForegroundWatch = () =>
-    Boolean(suppressedChat)
-    || (activeLayer === 'sys-notif' && Boolean(activeSysNotif) && !toastClosing)
-    || sysNotifQueue.length > 0;
-
-  const stopForegroundWatcher = () => {
-    if (fgWatchTimer !== null) {
-      clearInterval(fgWatchTimer);
-      fgWatchTimer = null;
+  const clearSuppressGraceTimer = () => {
+    if (suppressGraceTimer !== null) {
+      clearTimeout(suppressGraceTimer);
+      suppressGraceTimer = null;
     }
+  };
+
+  const armSuppressGraceTimer = () => {
+    clearSuppressGraceTimer();
+    suppressGraceTimer = setTimeout(() => {
+      suppressGraceTimer = null;
+      if (suppressedChat && !suppressedChat.appFocusedOnce) {
+        suppressedChat = null;
+      }
+    }, SUPPRESS_GRACE_MS);
   };
 
   const handleForegroundWindowSnapshot = (fgInfo) => {
     if (!fgInfo || typeof fgInfo !== 'object') return;
+    lastForegroundInfo = fgInfo;
     if (suppressedChat) {
       if (matchesApp(fgInfo, suppressedChat)) {
         suppressedChat.appFocusedOnce = true;
+        clearSuppressGraceTimer();
       } else if (
         suppressedChat.appFocusedOnce
         || Date.now() - suppressedChat.startedAt >= SUPPRESS_GRACE_MS
       ) {
         suppressedChat = null;
+        clearSuppressGraceTimer();
       }
     }
 
@@ -1337,33 +1344,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (queueChanged) {
       updateSysQueueBadge();
-    }
-  };
-
-  const pollForegroundWindow = async () => {
-    if (fgPollInFlight || !needsForegroundWatch()) {
-      if (!needsForegroundWatch()) stopForegroundWatcher();
-      return;
-    }
-    fgPollInFlight = true;
-    try {
-      const fgInfo = await invoke('get_foreground_window_info');
-      if (fgInfo) handleForegroundWindowSnapshot(fgInfo);
-    } catch {
-      // ignore transient Win32 errors
-    } finally {
-      fgPollInFlight = false;
-      syncForegroundWatcher();
-    }
-  };
-
-  const syncForegroundWatcher = () => {
-    if (needsForegroundWatch()) {
-      if (fgWatchTimer === null) {
-        fgWatchTimer = setInterval(pollForegroundWindow, FG_WATCH_INTERVAL_MS);
-      }
-    } else {
-      stopForegroundWatcher();
     }
   };
 
@@ -1402,7 +1382,6 @@ document.addEventListener('DOMContentLoaded', () => {
       completeSystemNotification({ restoreFocus: false });
       return;
     }
-    syncForegroundWatcher();
   };
 
   const computeSysBatchSkipInfo = (current, queue) => {
@@ -1634,7 +1613,6 @@ document.addEventListener('DOMContentLoaded', () => {
         toastRafId = requestAnimationFrame(tickSysNotif);
       }
     });
-    syncForegroundWatcher();
   };
 
   const completeSystemNotification = ({ restoreFocus = true } = {}) => {
@@ -1673,24 +1651,25 @@ document.addEventListener('DOMContentLoaded', () => {
       enterIslandSleep();
       invoke('hide_dynamic_island_after_toast', { restoreFocus }).catch(() => {});
     }, delay);
-    syncForegroundWatcher();
   };
 
   const enqueueSystemNotification = async (payload) => {
     if (!payload || typeof payload !== 'object') return;
     if (!isTestNotification(payload)) {
-      const fgInfo = await invoke('get_foreground_window_info').catch(() => null);
+      let fgInfo = lastForegroundInfo;
+      if (!fgInfo) {
+        fgInfo = await invoke('get_foreground_window_info').catch(() => null);
+        if (fgInfo) lastForegroundInfo = fgInfo;
+      }
       if (fgInfo) {
         handleForegroundWindowSnapshot(fgInfo);
         if (isChatInForeground(fgInfo, payload)) {
           purgeQueueByNotifKeys(normalizeNotifSenderKey(payload), normalizeNotifAppKey(payload));
           updateSysQueueBadge();
-          syncForegroundWatcher();
           return;
         }
       }
       if (isSuppressedByClick(payload)) {
-        syncForegroundWatcher();
         return;
       }
     }
@@ -1698,13 +1677,11 @@ document.addEventListener('DOMContentLoaded', () => {
       if (sysNotifQueue.length >= 10) sysNotifQueue.shift();
       sysNotifQueue.push(payload);
       updateSysQueueBadge();
-      syncForegroundWatcher();
       return;
     }
     if (activeLayer === 'toast' && activeToast && !toastClosing) {
       if (sysNotifQueue.length >= 10) sysNotifQueue.shift();
       sysNotifQueue.push(payload);
-      syncForegroundWatcher();
       return;
     }
     if (activeLayer === 'media' && !islandSleeping && isVisible) {
@@ -1712,7 +1689,6 @@ document.addEventListener('DOMContentLoaded', () => {
       returnToMediaAfterToast = true;
     }
     showSystemNotification(payload);
-    syncForegroundWatcher();
   };
 
   sysBodyEl?.addEventListener('scroll', updateSysScrollFade);
@@ -1747,7 +1723,7 @@ document.addEventListener('DOMContentLoaded', () => {
         startedAt: Date.now(),
         appFocusedOnce: false,
       };
-      syncForegroundWatcher();
+      armSuppressGraceTimer();
     }
     invoke('activate_notification', { id }).catch(() => {});
     completeSystemNotification({ restoreFocus: false });
@@ -2831,7 +2807,6 @@ document.addEventListener('DOMContentLoaded', () => {
     stopToastTimer();
     clearTimers();
     clearUnfreezeTimer();
-    syncForegroundWatcher();
     setLayerDom('none');
     document.body.classList.add('slate-sleeping');
     dotEl?.classList.remove('is-playing');
@@ -3201,6 +3176,9 @@ document.addEventListener('DOMContentLoaded', () => {
     listen('slate://island-wake', () => wakeIsland());
     listen('slate://island-notify', (event) => enqueueNotification(event?.payload));
     listen('slate://island-sys-notify', (event) => enqueueSystemNotification(event?.payload));
+    listen('slate:foreground-changed', (event) => {
+      if (event?.payload) handleForegroundWindowSnapshot(event.payload);
+    });
     listen('island-notifications-removed', (event) => handleSystemNotificationsRemoved(event?.payload));
     listen('slate://power-timer-changed', (event) => {
       const payload = event?.payload;
@@ -3309,6 +3287,12 @@ document.addEventListener('DOMContentLoaded', () => {
     .catch(() => {});
 
   refreshKeepAwake();
+
+  invoke('get_foreground_window_info')
+    .then((fg) => {
+      if (fg && typeof fg === 'object') lastForegroundInfo = fg;
+    })
+    .catch(() => {});
 
   invoke('get_dynamic_island_visible')
     .then((visible) => {

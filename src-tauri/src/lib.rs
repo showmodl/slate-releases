@@ -41,6 +41,7 @@ mod web_clipper;
 mod web_panels;
 mod window_focus;
 mod window_layouts;
+mod window_manager;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -219,6 +220,7 @@ pub fn run() {
             system_app::setup_tray(app.handle())?;
             clipboard::init_clipboard_manager(app.handle());
             notifications::start_notification_listener(app.handle(), &initial_settings);
+            window_manager::start_win_event_watcher(app.handle());
             let _ = hotkeys::init_hotkeys(app.handle(), &initial_settings);
 
             // Load persisted custom games filter immediately, then warm lightweight install-dir filter in background.
@@ -580,6 +582,7 @@ pub fn run() {
                 }
                 tauri::RunEvent::Exit => {
                     diagnostics::record_info("ui", "Slate shutting down");
+                    window_manager::stop_win_event_watcher();
                     audio_diagnostics::stop_device_change_listener();
                     keep_awake::shutdown_keep_awake(app_handle);
                     notifications::restore_windows_dnd_on_exit(app_handle);

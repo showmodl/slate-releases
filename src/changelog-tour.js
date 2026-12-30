@@ -4,6 +4,16 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '2.9.0',
+    slides: [
+      { id: 'v290-sleep', keyPrefix: 'changelog.v290_s1' },
+      { id: 'v290-assets', keyPrefix: 'changelog.v290_s2' },
+      { id: 'v290-alarms', keyPrefix: 'changelog.v290_s3' },
+      { id: 'v290-winevent', keyPrefix: 'changelog.v290_s4' },
+      { id: 'v290-profiler', keyPrefix: 'changelog.v290_s5' },
+    ],
+  },
+  {
     version: '2.8.0',
     slides: [
       { id: 'v280-spaces', keyPrefix: 'changelog.v280_s1' },
@@ -208,7 +218,52 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v280-spaces') {
+  if (cardId === 'v290-sleep') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Deep Sleep'),
+      el('span', 'tour-mini-chip', 'Web Panels'),
+      el('span', 'tour-mini-chip', '~0% CPU'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v290-assets') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('folder'),
+      el('span', 'tour-mini-chip', 'asset://'),
+      el('span', 'tour-mini-chip', 'Cover Cache'),
+      el('span', 'tour-mini-chip', 'Lazy Index'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v290-alarms') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('bell'),
+      el('span', 'tour-mini-chip', 'Rust Alarms'),
+      el('span', 'tour-mini-chip', 'Silent Capture'),
+      el('span', 'tour-mini-chip', 'Audio Push'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v290-winevent') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'SetWinEventHook'),
+      el('span', 'tour-mini-chip', '<10ms Chat'),
+      el('span', 'tour-mini-chip', 'AUMID'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v290-profiler') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'RAM Profiler'),
+      el('span', 'tour-mini-chip', 'Lazy i18n'),
+      el('span', 'tour-mini-chip', 'Island CSS'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v280-spaces') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       makeMiniIcon('layers'),

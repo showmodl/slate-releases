@@ -77,7 +77,8 @@ function syncAccentFromStorage() {
   rootStyle.setProperty('--accent-rgb', hexToRgbTuple(accent));
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  await initI18n();
   const shell = document.querySelector('.capture-shell');
   const tabsContainer = document.querySelector('.qp-tabs');
   const tabPaletteBtn = document.getElementById('qp-tab-palette');
@@ -325,7 +326,6 @@ document.addEventListener('DOMContentLoaded', () => {
   populateSpaces(prefs.spaceId);
   syncSaveBtnState();
   refreshClipboardAutoPasteSetting();
-  initI18n();
   initSurface({ windowKind: 'palette' });
   onLanguageChange(() => {
     applyTranslations(document);

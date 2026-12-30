@@ -560,6 +560,7 @@ pub fn run() {
             power_mem::release_frontend_suspend_blocker,
             power_mem::confirm_before_suspend_flushed,
             power_mem::confirm_silent_dispatch,
+            power_mem::confirm_main_resume_paint,
             diagnostics::diagnostics_save_full_log,
             diagnostics::diagnostics_log_frontend_error,
             diagnostics::diagnostics_clear_events,

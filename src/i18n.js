@@ -1,14 +1,14 @@
-import en from './locales/en.js';
-import uk from './locales/uk.js';
-import ru from './locales/ru.js';
+import { AUDIO_DEVICE_PREFIX_MAP, BUILTIN_TITLE_VARIANTS } from './locales/shared-meta.js';
 
 export const SUPPORTED_LANGS = ['en', 'uk', 'ru'];
 const STORAGE_KEY = 'slate_lang';
-const DICTS = { en, uk, ru };
 
+const loadedLocales = new Map();
+const loadingPromises = new Map();
 const listeners = new Set();
 let initPromise = null;
 let eventBound = false;
+let fallbackLoadStarted = false;
 
 function normalizeLang(raw) {
   if (typeof raw !== 'string') return null;
@@ -34,7 +34,29 @@ function saveCachedLang(lang) {
 
 let currentLang = readCachedLang() || 'en';
 
+export async function ensureLocaleLoaded(lang) {
+  const safeLang = normalizeLang(lang) || 'en';
+  if (loadedLocales.has(safeLang)) {
+    return loadedLocales.get(safeLang);
+  }
+  if (loadingPromises.has(safeLang)) {
+    return loadingPromises.get(safeLang);
+  }
+  const promise = import(`./locales/${safeLang}.js`)
+    .then((mod) => {
+      const dict = mod?.default && typeof mod.default === 'object' ? mod.default : {};
+      loadedLocales.set(safeLang, dict);
+      return dict;
+    })
+    .finally(() => {
+      loadingPromises.delete(safeLang);
+    });
+  loadingPromises.set(safeLang, promise);
+  return promise;
+}
+
 function lookupKey(dict, key) {
+  if (!dict) return undefined;
   const parts = String(key || '').split('.');
   let cur = dict;
   for (const part of parts) {
@@ -52,15 +74,35 @@ export function getLang() {
 }
 
 export function getAllTranslations(key) {
-  return SUPPORTED_LANGS.map((lang) => lookupKey(DICTS[lang], key)).filter(
-    (v) => typeof v === 'string' && v.length > 0,
-  );
+  const out = new Set(BUILTIN_TITLE_VARIANTS[key] || []);
+  for (const dict of loadedLocales.values()) {
+    const val = lookupKey(dict, key);
+    if (typeof val === 'string' && val.length > 0) {
+      out.add(val);
+    }
+  }
+  return Array.from(out);
 }
 
 export function t(key, vars = {}) {
-  const dict = DICTS[currentLang] || en;
-  let template = lookupKey(dict, key);
-  if (template === undefined) template = lookupKey(en, key);
+  const activeDict = loadedLocales.get(currentLang);
+  let template = lookupKey(activeDict, key);
+  if (template === undefined && currentLang !== 'en') {
+    const enDict = loadedLocales.get('en');
+    if (enDict) {
+      template = lookupKey(enDict, key);
+    } else if (!fallbackLoadStarted) {
+      fallbackLoadStarted = true;
+      ensureLocaleLoaded('en')
+        .then(() => {
+          if (typeof document !== 'undefined') applyTranslations(document);
+          notifySubscribers();
+        })
+        .catch(() => {
+          fallbackLoadStarted = false;
+        });
+    }
+  }
   if (template === undefined) return String(key);
   if (!vars || typeof vars !== 'object') return template;
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) =>
@@ -77,32 +119,6 @@ export function getBaseSpaceName(spaceId) {
   return String(spaceId || '');
 }
 
-const AUDIO_DEVICE_CANONICAL_KEYS = {
-  speakers: 'speakers',
-  headphones: 'headphones',
-  headset: 'headset',
-  headsetEarphone: 'headset',
-  digitalAudio: 'digitalAudio',
-  lineOut: 'lineOut',
-  microphone: 'microphone',
-  headsetMicrophone: 'headsetMicrophone',
-};
-
-const AUDIO_DEVICE_PREFIX_MAP = (() => {
-  const map = new Map();
-  for (const lang of SUPPORTED_LANGS) {
-    const group = DICTS[lang]?.audioDevices;
-    if (!group || typeof group !== 'object') continue;
-    for (const [key, canonical] of Object.entries(AUDIO_DEVICE_CANONICAL_KEYS)) {
-      const label = group[key];
-      if (typeof label === 'string' && label.trim()) {
-        map.set(label.trim().toLowerCase(), canonical);
-      }
-    }
-  }
-  return map;
-})();
-
 export function localizeAudioDeviceName(rawName) {
   if (typeof rawName !== 'string') return '';
   const trimmed = rawName.trim();
@@ -110,7 +126,7 @@ export function localizeAudioDeviceName(rawName) {
   const parenIdx = trimmed.indexOf('(');
   const prefix = (parenIdx === -1 ? trimmed : trimmed.slice(0, parenIdx)).trim();
   if (!prefix) return rawName;
-  const canonical = AUDIO_DEVICE_PREFIX_MAP.get(prefix.toLowerCase());
+  const canonical = AUDIO_DEVICE_PREFIX_MAP[prefix.toLowerCase()];
   if (!canonical) return rawName;
   const localized = t(`audioDevices.${canonical}`);
   if (parenIdx === -1) return localized;
@@ -155,12 +171,21 @@ function notifySubscribers() {
   }
 }
 
-function setLocalLang(nextLang, { forceApply = false } = {}) {
+async function switchLocalLang(nextLang, { forceApply = false, evictInactive = true } = {}) {
   const valid = normalizeLang(nextLang);
   if (!valid) return false;
+  await ensureLocaleLoaded(valid);
   const changed = valid !== currentLang;
   currentLang = valid;
   saveCachedLang(valid);
+  if (evictInactive) {
+    for (const key of Array.from(loadedLocales.keys())) {
+      if (key !== valid) {
+        loadedLocales.delete(key);
+        if (key === 'en') fallbackLoadStarted = false;
+      }
+    }
+  }
   if ((changed || forceApply) && typeof document !== 'undefined') {
     applyTranslations(document);
   }
@@ -181,25 +206,27 @@ export function onLanguageChange(callback) {
 export function initI18n() {
   if (initPromise) return initPromise;
 
-  if (typeof document !== 'undefined') applyTranslations(document);
-
   initPromise = (async () => {
+    let targetLang = readCachedLang() || 'en';
     const invoke = typeof window !== 'undefined' ? window.__TAURI__?.core?.invoke : null;
     if (typeof invoke === 'function') {
       try {
-        const backendLang = await invoke('get_app_language');
-        setLocalLang(backendLang, { forceApply: true });
+        const backendLang = normalizeLang(await invoke('get_app_language'));
+        if (backendLang) targetLang = backendLang;
       } catch {
         // keep cached/fallback language
       }
     }
+
+    await ensureLocaleLoaded(targetLang);
+    await switchLocalLang(targetLang, { forceApply: true, evictInactive: true });
 
     const listen = typeof window !== 'undefined' ? window.__TAURI__?.event?.listen : null;
     if (!eventBound && typeof listen === 'function') {
       eventBound = true;
       try {
         await listen('slate://language-changed', (event) => {
-          setLocalLang(event?.payload);
+          switchLocalLang(event?.payload, { evictInactive: true }).catch(() => {});
         });
       } catch {
         eventBound = false;
@@ -221,9 +248,9 @@ export async function setLanguage(lang) {
   if (typeof invoke === 'function') {
     const saved = await invoke('set_app_language', { language: valid });
     const resolved = normalizeLang(saved) || valid;
-    setLocalLang(resolved, { forceApply: true });
+    await switchLocalLang(resolved, { forceApply: true, evictInactive: true });
     return resolved;
   }
-  setLocalLang(valid, { forceApply: true });
+  await switchLocalLang(valid, { forceApply: true, evictInactive: true });
   return valid;
 }

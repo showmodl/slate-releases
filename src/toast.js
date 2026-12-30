@@ -23,7 +23,7 @@ function resolveLastSpaceName() {
   return list[0] ? getSpaceDisplayName(list[0]) : getBaseSpaceName('games');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   const cardEl = document.getElementById('toast-card');
   const logoSvgEl = document.getElementById('toast-logo-svg');
   const urgencyIconEl = document.getElementById('toast-urgency-icon');
@@ -142,9 +142,9 @@ document.addEventListener('DOMContentLoaded', () => {
     startCountdown(DEADLINE_DURATION_MS);
   };
 
+  await initI18n();
   applyTranslations(document);
   renderGreetingContent();
-  initI18n();
   onLanguageChange(() => {
     applyTranslations(document);
     if (currentMode === 'deadline') {

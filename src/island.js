@@ -62,7 +62,7 @@ function syncAccentFromStorage(overrideHex = null) {
   rootStyle.setProperty('--accent-glow', `rgba(${rgb}, 0.45)`);
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   const capsule = document.getElementById('island-capsule');
   const mainEl = document.getElementById('island-main');
   const dotEl = document.getElementById('island-dot');
@@ -3245,8 +3245,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   enterIslandSleep();
 
+  await initI18n();
   applyTranslations(document);
-  initI18n();
   syncAccentFromStorage();
   initSurface({ windowKind: 'island' });
   onLanguageChange(() => {

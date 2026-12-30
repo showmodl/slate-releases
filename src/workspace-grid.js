@@ -5575,8 +5575,13 @@ window.addEventListener('slate:layout-changed', () => {
   applyRuntimeStageClamp();
 });
 document.addEventListener('visibilitychange', () => {
-  scheduleWebPanelsSync();
-  syncAutoRefreshLoop();
+  if (document.visibilityState === 'visible' && !document.body.classList.contains('slate-sleeping')) {
+    scheduleWebPanelsSync();
+    syncAutoRefreshLoop();
+  } else if (document.visibilityState !== 'visible') {
+    scheduleWebPanelsSync();
+    syncAutoRefreshLoop();
+  }
 });
 onLanguageChange(() => {
   for (const state of spaces.values()) {

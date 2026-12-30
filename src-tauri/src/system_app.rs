@@ -26,6 +26,7 @@ impl Default for AppTrayState {
 }
 
 pub fn hide_main_window_to_tray(app: &tauri::AppHandle) {
+    crate::power_mem::cancel_and_uncloak_main(app);
     crate::media_audio::set_main_visible_flag(false);
     crate::web_panels::hide_all_panels_sync(app);
     let _ = app.emit("slate://main-sleep", ());
@@ -37,6 +38,14 @@ pub fn hide_main_window_to_tray(app: &tauri::AppHandle) {
     crate::power_mem::on_main_hidden(app);
 }
 
+fn emit_main_wake_events(app: &tauri::AppHandle) {
+    let _ = app.emit("slate://main-wake", ());
+    let _ = app.emit("slate:main-restored", ());
+    let _ = app.emit("slate:window-restored", ());
+    let _ = app.emit("slate:layout-changed", ());
+    crate::power_mem::emit_main_sync_state(app);
+}
+
 fn finish_show_main_window(app: &tauri::AppHandle, target_monitor: Option<&str>) {
     if let Some(main_win) = app.get_window("main") {
         crate::settings::force_apply_borderless_bounds(&main_win, target_monitor);
@@ -44,68 +53,145 @@ fn finish_show_main_window(app: &tauri::AppHandle, target_monitor: Option<&str>)
         let _ = main_win.show();
         let _ = main_win.set_focus();
         crate::settings::schedule_borderless_settle(app.clone());
-        let _ = app.emit("slate://main-wake", ());
-        let _ = app.emit("slate:main-restored", ());
-        let _ = app.emit("slate:window-restored", ());
-        let _ = app.emit("slate:layout-changed", ());
-        crate::power_mem::emit_main_sync_state(app);
+        emit_main_wake_events(app);
     } else if let Some(main_wv) = app.get_webview_window("main") {
         let _ = main_wv.unminimize();
         let _ = main_wv.show();
         let _ = main_wv.set_focus();
-        let _ = app.emit("slate://main-wake", ());
-        let _ = app.emit("slate:main-restored", ());
-        let _ = app.emit("slate:window-restored", ());
-        let _ = app.emit("slate:layout-changed", ());
-        crate::power_mem::emit_main_sync_state(app);
+        emit_main_wake_events(app);
     }
 }
 
 pub fn show_main_window(app: &tauri::AppHandle) {
-    let (was_suspended, resume_barrier) = crate::power_mem::on_main_shown(app);
+    if crate::power_mem::is_main_wake_in_flight() {
+        return;
+    }
+    let needs_cloak = crate::power_mem::needs_main_cloak_on_wake();
     let target_monitor = app
         .try_state::<crate::settings::SettingsState>()
         .and_then(|s| s.target_monitor());
 
-    if let Some(main_win) = app.get_window("main") {
-        let already_visible =
-            main_win.is_visible().unwrap_or(false) && !main_win.is_minimized().unwrap_or(false);
-        if already_visible && !was_suspended {
-            let _ = main_win.set_focus();
-            crate::power_mem::emit_main_sync_state(app);
-            return;
+    if !needs_cloak {
+        if crate::power_mem::is_main_cloaked() {
+            crate::power_mem::set_main_window_cloak(app, false);
         }
-    }
-
-    if was_suspended {
-        let wake_seq = crate::power_mem::next_main_wake_seq();
-        let app_clone = app.clone();
-        let _ = std::thread::Builder::new()
-            .name("slate-main-wake-show".to_string())
-            .spawn(move || {
-                if let Some(barrier) = resume_barrier {
-                    let (lock, cvar) = &*barrier;
-                    if let Ok(guard) = lock.lock() {
-                        let _ = cvar.wait_timeout_while(
-                            guard,
-                            std::time::Duration::from_millis(250),
-                            |done| !*done,
-                        );
-                    }
-                }
-                // Let WebView2 compositor prepare the first resumed frame before showing HWND.
-                std::thread::sleep(std::time::Duration::from_millis(45));
-                if !crate::media_audio::is_main_window_visible()
-                    || crate::power_mem::current_main_wake_seq() != wake_seq
-                {
-                    return;
-                }
-                finish_show_main_window(&app_clone, target_monitor.as_deref());
-            });
+        let _ = crate::power_mem::on_main_shown(app);
+        if let Some(main_win) = app.get_window("main") {
+            let already_visible = main_win.is_visible().unwrap_or(false)
+                && !main_win.is_minimized().unwrap_or(false);
+            if already_visible {
+                let _ = main_win.set_focus();
+                crate::power_mem::emit_main_sync_state(app);
+                return;
+            }
+        }
+        finish_show_main_window(app, target_monitor.as_deref());
         return;
     }
 
-    finish_show_main_window(app, target_monitor.as_deref());
+    let wake_gen = crate::power_mem::next_main_wake_seq();
+    let paint_waiter = crate::power_mem::register_resume_paint_waiter(wake_gen);
+    let cloaked = crate::power_mem::set_main_window_cloak(app, true);
+    let (_, resume_barrier) = crate::power_mem::on_main_shown(app);
+
+    if let Some(main_win) = app.get_window("main") {
+        crate::settings::force_apply_borderless_bounds(&main_win, target_monitor.as_deref());
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+    } else if let Some(main_wv) = app.get_webview_window("main") {
+        let _ = main_wv.unminimize();
+        let _ = main_wv.show();
+    }
+
+    if !cloaked {
+        crate::power_mem::unregister_resume_paint_waiter(wake_gen);
+        finish_show_main_window(app, target_monitor.as_deref());
+        return;
+    }
+
+    crate::power_mem::set_main_wake_in_flight(true);
+    let app_clone = app.clone();
+    let spawn_res = std::thread::Builder::new()
+        .name("slate-main-uncloak".to_string())
+        .spawn(move || {
+            struct UncloakGuard {
+                app: tauri::AppHandle,
+                wake_gen: u64,
+            }
+            impl Drop for UncloakGuard {
+                fn drop(&mut self) {
+                    crate::power_mem::unregister_resume_paint_waiter(self.wake_gen);
+                    if crate::power_mem::current_main_wake_seq() == self.wake_gen {
+                        crate::power_mem::set_main_window_cloak(&self.app, false);
+                        crate::power_mem::set_main_wake_in_flight(false);
+                    }
+                }
+            }
+            let guard = UncloakGuard {
+                app: app_clone.clone(),
+                wake_gen,
+            };
+
+            if let Some(barrier) = resume_barrier {
+                let (lock, cvar) = &*barrier;
+                if let Ok(g) = lock.lock() {
+                    let _ = cvar.wait_timeout_while(
+                        g,
+                        std::time::Duration::from_millis(45),
+                        |done| !*done,
+                    );
+                }
+            }
+
+            let _ = app_clone.emit_to(
+                "main",
+                "slate:await-resume-paint",
+                serde_json::json!({ "wakeGen": wake_gen }),
+            );
+
+            let deadline = std::time::Instant::now()
+                + std::time::Duration::from_millis(crate::power_mem::RESUME_PAINT_TIMEOUT_MS);
+            let (lock, cvar) = &*paint_waiter;
+            if let Ok(mut done) = lock.lock() {
+                while !*done {
+                    let now = std::time::Instant::now();
+                    if now >= deadline {
+                        break;
+                    }
+                    let wait_dur = deadline.saturating_duration_since(now);
+                    let (next_guard, res) = match cvar.wait_timeout(done, wait_dur) {
+                        Ok(pair) => pair,
+                        Err(_) => break,
+                    };
+                    done = next_guard;
+                    if res.timed_out() {
+                        break;
+                    }
+                }
+            }
+
+            drop(guard);
+
+            if !crate::media_audio::is_main_window_visible()
+                || crate::power_mem::current_main_wake_seq() != wake_gen
+            {
+                return;
+            }
+            if let Some(main_win) = app_clone.get_window("main") {
+                let _ = main_win.set_focus();
+                crate::settings::schedule_borderless_settle(app_clone.clone());
+            } else if let Some(main_wv) = app_clone.get_webview_window("main") {
+                let _ = main_wv.set_focus();
+            }
+            emit_main_wake_events(&app_clone);
+        });
+
+    if spawn_res.is_err() {
+        crate::power_mem::unregister_resume_paint_waiter(wake_gen);
+        crate::power_mem::set_main_window_cloak(app, false);
+        crate::power_mem::set_main_wake_in_flight(false);
+        finish_show_main_window(app, target_monitor.as_deref());
+    }
 }
 
 pub fn cleanup_tray(app: &tauri::AppHandle) {

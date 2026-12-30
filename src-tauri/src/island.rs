@@ -529,6 +529,7 @@ pub fn setup_dynamic_island(app: &tauri::App) -> Result<(), Box<dyn std::error::
     ISLAND_MEDIA_ACTIVE.store(false, Ordering::SeqCst);
     ISLAND_JS_READY.store(false, Ordering::SeqCst);
     crate::media_audio::set_island_visible_flag(false);
+    crate::power_mem::on_island_hidden(app.handle());
 
     Ok(())
 }
@@ -555,6 +556,7 @@ fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     };
     capture_prev_foreground_hwnd(app);
+    crate::power_mem::on_island_shown(app);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
     let rect =
         compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
@@ -568,6 +570,7 @@ pub fn hide_island_for_app(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
         set_island_visible(app, false);
+        crate::power_mem::on_island_hidden(app);
         return Ok(());
     };
     // Must restore foreground BEFORE hiding our window so Windows grants SetForegroundWindow.
@@ -577,6 +580,7 @@ pub fn hide_island_for_app(app: &tauri::AppHandle) -> Result<(), String> {
     resize_island_noactivate(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
     set_island_visible(app, false);
+    crate::power_mem::on_island_hidden(app);
     Ok(())
 }
 
@@ -590,6 +594,7 @@ pub fn hide_dynamic_island_after_toast_internal(
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
         crate::media_audio::set_island_visible_flag(false);
+        crate::power_mem::on_island_hidden(app);
         return Ok(());
     };
     restore_prev_foreground_hwnd_if_needed(restore_focus);
@@ -599,6 +604,7 @@ pub fn hide_dynamic_island_after_toast_internal(
     crate::media_audio::set_island_visible_flag(false);
     resize_island_noactivate(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
+    crate::power_mem::on_island_hidden(app);
     Ok(())
 }
 
@@ -623,6 +629,7 @@ pub fn push_system_notification(
     SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
     if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) || !win.is_visible().unwrap_or(false) {
+        crate::power_mem::on_island_shown(app);
         let rect =
             compute_island_placement(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
         show_window_noactivate_rect(&win, rect);
@@ -677,6 +684,7 @@ pub fn push_notification_internal(
         if is_interactive {
             capture_prev_foreground_hwnd(app);
         }
+        crate::power_mem::on_island_shown(app);
         let mode = if is_interactive {
             IslandInputMode::Interactive
         } else {
@@ -1204,6 +1212,7 @@ pub fn set_island_input_mode(app: tauri::AppHandle, interactive: bool) -> Result
         },
     );
     if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+        crate::power_mem::on_island_shown(&app);
         let rect =
             compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
         show_window_noactivate_rect(&win, rect);
@@ -1264,6 +1273,7 @@ pub fn drain_pending_system_notifications(
     if !drained.is_empty() && !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
         if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
             SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
+            crate::power_mem::on_island_shown(&app);
             apply_island_input_mode(&win, IslandInputMode::Interactive);
             let rect =
                 compute_island_placement(&app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
@@ -1305,6 +1315,7 @@ pub fn drain_pending_island_notifications(
                 if is_interactive {
                     capture_prev_foreground_hwnd(&app);
                 }
+                crate::power_mem::on_island_shown(&app);
                 apply_island_input_mode(
                     &win,
                     if is_interactive {

@@ -144,11 +144,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     return false;
   })();
 
+  await initI18n();
   currentSpaces = await ensureSpacesMigrated(tauriInvoke);
   activeSpaceId = resolveValidActiveSpaceId(localStorage.getItem(LAST_WORKSPACE_KEY), currentSpaces);
 
   applyTranslations(document);
-  initI18n();
   if (storageSyncInit?.recoveredFromBackup) {
     setTimeout(() => {
       tauriInvoke('push_island_notification', {
@@ -6461,6 +6461,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     refreshTopAudioSnapshot({ force: true });
     renderKeepAwakeTopUi();
     refreshTopMicStatus();
+  });
+  window.__TAURI__?.event?.listen?.('slate:await-resume-paint', (ev) => {
+    const wakeGen = Number(ev?.payload?.wakeGen);
+    if (!Number.isFinite(wakeGen)) return;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        tauriInvoke('confirm_main_resume_paint', { wakeGen }).catch(() => {});
+      });
+    });
   });
   window.__TAURI__?.event?.listen?.('slate:audio-media-updated', (ev) => {
     if (!isMainSleeping && ev?.payload) {

@@ -273,6 +273,29 @@ fn solid_bg_for_shell(shell: &str, my_bg: (u8, u8, u8)) -> (u8, u8, u8) {
     }
 }
 
+/// Returns the opaque RGB background color matching the active shell for `"main"`.
+pub fn current_main_bg_rgb(app: &tauri::AppHandle) -> (u8, u8, u8) {
+    let global_shell = app
+        .try_state::<SettingsState>()
+        .and_then(|s| {
+            s.0.lock()
+                .ok()
+                .map(|g| normalize_surface_shell(&g.surface_shell).to_string())
+        })
+        .unwrap_or_else(|| SHELL_SLATE_NOIR.to_string());
+    let (active_runtime, resolved_seed) = app
+        .try_state::<SurfaceState>()
+        .and_then(|s| {
+            s.0.lock()
+                .ok()
+                .map(|c| (c.active_runtime_shell.clone(), c.resolved_seed_hex.clone()))
+        })
+        .unwrap_or_else(|| (None, DEFAULT_FALLBACK_SEED.to_string()));
+    let effective_shell = resolve_cached_runtime_shell(active_runtime.as_deref(), &global_shell);
+    let (_tokens, my_bg) = build_material_you_tokens(&resolved_seed);
+    solid_bg_for_shell(&effective_shell, my_bg)
+}
+
 #[cfg(windows)]
 mod win_surface {
     use super::{
@@ -525,6 +548,7 @@ fn apply_main_surface(
     win_surface::apply_window_dark_mode(&main_win, shell);
     let solid = solid_bg_for_shell(shell, my_bg);
     let bg_color = tauri::window::Color(solid.0, solid.1, solid.2, 255);
+    crate::power_mem::apply_main_webview_bg_color(app, solid);
 
     if already_on_main_thread {
         let _ = main_win.set_background_color(Some(bg_color));

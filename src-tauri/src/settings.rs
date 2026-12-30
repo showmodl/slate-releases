@@ -270,9 +270,17 @@ pub fn normalize_language(raw: Option<&str>) -> Option<String> {
     }
 }
 
+pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
+
+fn default_settings_schema_version() -> u32 {
+    SETTINGS_SCHEMA_VERSION
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    #[serde(default = "default_settings_schema_version", alias = "schemaVersion")]
+    pub schema_version: u32,
     #[serde(alias = "launchAtStartup")]
     pub launch_at_startup: bool,
     #[serde(alias = "startMinimized")]
@@ -327,6 +335,7 @@ pub(crate) fn default_surface_shell() -> String {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            schema_version: SETTINGS_SCHEMA_VERSION,
             launch_at_startup: false,
             start_minimized: false,
             close_to_tray: true,
@@ -586,6 +595,9 @@ pub fn normalize_blocked_sources_list(items: Vec<String>) -> Vec<String> {
 }
 
 pub(crate) fn normalize_settings(settings: &mut AppSettings) {
+    if settings.schema_version == 0 {
+        settings.schema_version = SETTINGS_SCHEMA_VERSION;
+    }
     if settings.toggle_hotkey.trim().is_empty() {
         settings.toggle_hotkey = default_toggle_hotkey();
     } else {
@@ -1202,6 +1214,7 @@ pub fn set_app_language(
 
 pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettingsInput) -> AppSettings {
     let mut full = AppSettings {
+        schema_version: SETTINGS_SCHEMA_VERSION,
         launch_at_startup: settings.launch_at_startup,
         start_minimized: settings.start_minimized,
         close_to_tray: settings.close_to_tray,
@@ -1465,6 +1478,7 @@ mod tests {
     #[test]
     fn defaults_and_partial_json_deserialize_safely() {
         let def = AppSettings::default();
+        assert_eq!(def.schema_version, super::SETTINGS_SCHEMA_VERSION);
         assert!(!def.launch_at_startup);
         assert!(!def.start_minimized);
         assert!(def.close_to_tray);
@@ -1535,6 +1549,23 @@ mod tests {
         normalize_settings(&mut camel);
         assert!(camel.onboarding_completed);
         assert_eq!(camel.last_seen_version, None);
+    }
+
+    #[test]
+    fn legacy_settings_json_without_schema_version_defaults_to_v1() {
+        let legacy_json = r#"{"launch_at_startup":true,"close_to_tray":false,"language":"ru"}"#;
+        let mut parsed: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.schema_version, super::SETTINGS_SCHEMA_VERSION);
+        assert!(parsed.launch_at_startup);
+        assert!(!parsed.close_to_tray);
+        assert_eq!(parsed.language.as_deref(), Some("ru"));
+
+        parsed.schema_version = 0;
+        normalize_settings(&mut parsed);
+        assert_eq!(parsed.schema_version, 1);
+
+        let saved: serde_json::Value = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(saved["schema_version"], 1);
     }
 
     #[test]

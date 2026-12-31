@@ -1,10 +1,15 @@
-# Screenshot Checklist
+# Visual Assets & Live Screenshot Checklist
 
-Capture and place these 4 PNG files in `docs/screenshots/` to populate the root `README.md` showcase.
+## Brand Graphics (`docs/branding/`)
 
-Recommended resolution: `1920×1080` or `1600×900` PNG (clean desktop wallpaper, personal details hidden).
+- `docs/branding/hero-banner.png` — Main GitHub README hero banner (Slate Noir aesthetic).
+- `docs/branding/social-preview.png` — GitHub Repository Social Preview card (`1280×640`, upload under **Settings → General → Social preview**).
 
-- [ ] `hero-workspace.png` — Main Slate workspace showing the **Today** hub alongside Weekly Schedule, Habit Tracker, and Checklist (with the bottom spaces dock visible).
-- [ ] `shells-grid.png` — 2×2 comparison collage of all 4 Surface Engine shells: **Slate Noir**, **Material You**, **Native Fluent**, and **Soft Paper**.
-- [ ] `tools-showcase.png` — **Command Palette (`Alt + Space`)** open with clipboard/file search next to local tools (**Image Converter**, **PDF Tools**, or **Screen OCR**).
-- [ ] `island-drop.png` — **Dynamic Island** (media/toast state, ideally highlighting the calm `Soft Paper` or `Slate Noir` polish) paired with **Drop Studio** QR transfer view.
+## Optional Live Screenshots (`docs/screenshots/`)
+
+Whenever you want to add live product captures to `README.md`, save clean `1920×1080` or `1600×900` PNG screenshots here (with personal info hidden):
+
+- [ ] `hero-workspace.png` — Active space canvas with widgets and the bottom spaces dock.
+- [ ] `shells-grid.png` — 2×2 collage of **Slate Noir**, **Material You**, **Native Fluent**, and **Soft Paper**.
+- [ ] `command-center.png` — **Command Center (`Alt + Space`)** open with live windows and visual layout snap buttons.
+- [ ] `island-drop.png` — **Dynamic Island** paired with **Drop Studio** QR transfer modal.

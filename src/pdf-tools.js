@@ -66,7 +66,7 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
     data.outputDir = '';
     helpers?.save?.();
   }
-  const cardEl = bodyEl.closest('.widget-card');
+  const cardEl = bodyEl.closest('.widget-card, .slate-tool-modal-card');
   const invoke = helpers?.invoke || ((cmd, args) => window.__TAURI__?.core?.invoke?.(cmd, args));
 
   let imageQueue = [];
@@ -665,6 +665,21 @@ export function renderPdfToolsBody(bodyEl, widget, _state, helpers) {
       unregisterModuleHandler(widget.id);
       offExportPaths?.();
       offLang?.();
+      root.querySelectorAll('img[src]').forEach((img) => {
+        if (img.src.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(img.src);
+          } catch {
+            // ignore
+          }
+        }
+        img.removeAttribute('src');
+      });
+      imageQueue.length = 0;
+      pdfQueue.length = 0;
+      extractDoc = null;
+      lastResult = null;
+      bodyEl.replaceChildren();
     },
   });
 }

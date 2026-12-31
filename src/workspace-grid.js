@@ -1139,12 +1139,52 @@ function buildTiledWidgetsForTypes(types, canvasEl) {
   });
 }
 
-function loadAndMigrateWidgets(spaceId, canvasEl, initialWidgets = null) {
+function buildAiryStarterWidgets(types, canvasEl) {
+  const valid = (Array.isArray(types) ? types : []).filter((tp) => Boolean(WIDGET_META[tp]));
+  if (valid.length === 0) return [];
+  const canvasW = Math.max(880, canvasEl?.clientWidth || window.innerWidth - 48);
+  const canvasH = Math.max(480, canvasEl?.clientHeight || window.innerHeight - 164);
+  const padX = 32;
+  const padY = 24;
+  const gap = 20;
+  const w = Math.max(DEFAULT_MIN_W, Math.min(420, Math.floor((canvasW - padX * 2 - gap) / 2)));
+  const h = Math.max(DEFAULT_MIN_H, Math.min(400, Math.floor(canvasH * 0.62)));
+  const usedIds = new Set();
+
+  return valid.map((type, idx) => {
+    const meta = WIDGET_META[type];
+    const id = generateId(usedIds);
+    usedIds.add(id);
+    return {
+      id,
+      type,
+      title: getDefaultWidgetTitle(type),
+      x: padX + idx * (w + gap),
+      y: padY,
+      width: Math.max(meta.minW, w),
+      height: Math.max(meta.minH, h),
+      zIndex: idx + 1,
+      minimized: false,
+      maximized: false,
+      snapped: null,
+      prevBounds: null,
+      data: normalizeWidgetData(type, null)
+    };
+  });
+}
+
+function loadAndMigrateWidgets(spaceId, canvasEl, initialWidgets = null, airyStarter = false) {
   const raw = localStorage.getItem(STORAGE_PREFIX + spaceId);
-  if (raw === null || raw === '') {
-    const starter = Array.isArray(initialWidgets)
+  const makeFresh = () => {
+    if (airyStarter && Array.isArray(initialWidgets) && initialWidgets.length > 0 && initialWidgets.length <= 2) {
+      return buildAiryStarterWidgets(initialWidgets, canvasEl);
+    }
+    return Array.isArray(initialWidgets)
       ? buildTiledWidgetsForTypes(initialWidgets, canvasEl)
       : createStarterWidgets(spaceId);
+  };
+  if (raw === null || raw === '') {
+    const starter = makeFresh();
     saveWidgets(spaceId, starter);
     return starter;
   }
@@ -1153,17 +1193,13 @@ function loadAndMigrateWidgets(spaceId, canvasEl, initialWidgets = null) {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    const starter = Array.isArray(initialWidgets)
-      ? buildTiledWidgetsForTypes(initialWidgets, canvasEl)
-      : createStarterWidgets(spaceId);
+    const starter = makeFresh();
     saveWidgets(spaceId, starter);
     return starter;
   }
 
   if (!Array.isArray(parsed)) {
-    const starter = Array.isArray(initialWidgets)
-      ? buildTiledWidgetsForTypes(initialWidgets, canvasEl)
-      : createStarterWidgets(spaceId);
+    const starter = makeFresh();
     saveWidgets(spaceId, starter);
     return starter;
   }
@@ -5006,7 +5042,12 @@ export function initWorkspaceGrid(spaceId, options = {}) {
 
   container.append(grid, minimizedDock);
 
-  const widgets = loadAndMigrateWidgets(spaceId, grid, options?.initialWidgets ?? null);
+  const widgets = loadAndMigrateWidgets(
+    spaceId,
+    grid,
+    options?.initialWidgets ?? null,
+    Boolean(options?.airyStarter),
+  );
   const topZ = widgets.reduce((max, w) => Math.max(max, w.zIndex || 1), 0);
   const state = {
     spaceId,

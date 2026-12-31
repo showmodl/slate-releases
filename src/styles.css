@@ -7366,3 +7366,150 @@ body.slate-sleeping *::after {
   word-break: break-all;
   line-height: 1.35;
 }
+
+/* ---------- Stage 3: Two-tier widget drawer, quick tools menu & tool modals ---------- */
+.topbar-menu-header {
+  padding: 5px 10px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(229, 231, 235, 0.52);
+  user-select: none;
+}
+
+.topbar-quick-tools-menu {
+  min-width: 224px;
+}
+
+.widgets-add-grid[hidden] {
+  display: none !important;
+}
+
+.widgets-group.is-collapsible {
+  gap: 8px;
+}
+
+.widgets-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.widgets-group-toggle:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f3f4f6;
+}
+
+.widgets-group-toggle-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widgets-group-toggle-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.widgets-group-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(229, 231, 235, 0.8);
+}
+
+.widgets-group-chevron {
+  display: inline-flex;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.72;
+  transition: transform 160ms ease, opacity 140ms ease;
+}
+
+.widgets-group-toggle.is-expanded .widgets-group-chevron {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+
+.slate-modal-card.slate-tool-modal-card {
+  height: var(--tool-modal-height, min(82vh, 640px));
+  max-height: calc(100vh - 64px);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.slate-modal-card.slate-tool-modal-card > .slate-modal-head {
+  padding: 13px 16px 12px 18px;
+  flex-shrink: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.slate-tool-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.slate-tool-modal-title svg {
+  flex-shrink: 0;
+  opacity: 0.86;
+}
+
+.slate-tool-modal-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slate-modal-body.slate-tool-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.slate-tool-modal-host {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.slate-tool-modal-card.is-shelf-drag-over {
+  border-color: var(--accent, #6366f1);
+}

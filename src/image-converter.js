@@ -232,7 +232,7 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
   if (!hadExplicitMode && (hasCustomToolDir('imageStudio') || hasGlobalDefaultExportDir())) {
     data.outputMode = 'folder';
   }
-  const cardEl = bodyEl.closest('.widget-card');
+  const cardEl = bodyEl.closest('.widget-card, .slate-tool-modal-card');
   const invoke = helpers?.invoke || ((cmd, args) => window.__TAURI__?.core?.invoke?.(cmd, args));
 
   let queue = [];
@@ -1449,7 +1449,10 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
 
   const canHandleShortcutPaste = () => {
     if (disposed || !root.isConnected) return false;
-    if (document.querySelector('.slate-modal-overlay, .slate-tour-overlay')) return false;
+    if (document.querySelector('.slate-tour-overlay')) return false;
+    const ownOverlay = root.closest('.slate-modal-overlay');
+    const activeOverlay = document.querySelector('.slate-modal-overlay');
+    if (activeOverlay && activeOverlay !== ownOverlay) return false;
     return !isTypingTarget(document.activeElement);
   };
 
@@ -1672,6 +1675,21 @@ export function renderImageConverterBody(bodyEl, widget, _state, helpers) {
       unregisterModuleHandler(widget.id);
       offExportPaths?.();
       offLang?.();
+      root.querySelectorAll('img[src]').forEach((img) => {
+        if (img.src.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(img.src);
+          } catch {
+            // ignore
+          }
+        }
+        img.removeAttribute('src');
+      });
+      previewImg.removeAttribute('src');
+      queue.length = 0;
+      previewInfo = null;
+      lastReport = null;
+      bodyEl.replaceChildren();
     },
   });
 }

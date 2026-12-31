@@ -1252,6 +1252,36 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         actionType: 'open-settings',
       },
       {
+        id: 'slate:tool-drop-studio',
+        category: 'slate',
+        icon: 'share',
+        title: t('palette.actionToolDropStudio'),
+        subtitle: t('palette.toolModalMeta'),
+        keywords: 'drop studio wifi share phone file transfer \u0434\u0440\u043e\u043f \u0441\u0442\u0443\u0434\u0438\u044f \u0441\u0442\u0443\u0434\u0456\u044f \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u044c \u0444\u0430\u0439\u043b \u0442\u0435\u043b\u0435\u0444\u043e\u043d qr',
+        kind: 'tool-modal',
+        toolType: 'drop-studio',
+      },
+      {
+        id: 'slate:tool-image-converter',
+        category: 'slate',
+        icon: 'image',
+        title: t('palette.actionToolImageConverter'),
+        subtitle: t('palette.toolModalMeta'),
+        keywords: 'image converter photo png jpg webp ico resize crop \u043a\u043e\u043d\u0432\u0435\u0440\u0442\u0435\u0440 \u0444\u043e\u0442\u043e \u0438\u0437\u043e\u0431\u0440\u0430\u0436\u0435\u043d\u0438\u0439 \u0437\u043e\u0431\u0440\u0430\u0436\u0435\u043d\u044c \u043a\u0430\u0440\u0442\u0438\u043d\u043a\u0430',
+        kind: 'tool-modal',
+        toolType: 'image-converter',
+      },
+      {
+        id: 'slate:tool-pdf-tools',
+        category: 'slate',
+        icon: 'file',
+        title: t('palette.actionToolPdfTools'),
+        subtitle: t('palette.toolModalMeta'),
+        keywords: 'pdf tools merge split extract pages images \u043f\u0434\u0444 \u043e\u0431\u044a\u0435\u0434\u0438\u043d\u0438\u0442\u044c \u0440\u0430\u0437\u0434\u0435\u043b\u0438\u0442\u044c \u0456\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u0438 \u0438\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u044b',
+        kind: 'tool-modal',
+        toolType: 'pdf-tools',
+      },
+      {
         id: 'slate:create-space',
         category: 'space',
         icon: 'space:grid',
@@ -2348,6 +2378,11 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         } else {
           await invoke('palette_navigate_item', { payload: item.payload });
         }
+      } else if (item.kind === 'tool-modal' && item.toolType) {
+        await invoke('palette_dispatch_bridge', {
+          payload: { action: 'openToolModal', target: item.toolType },
+          showMain: true,
+        });
       } else if (item.kind === 'main-action') {
         await onClose(false);
         await invoke('focus_main_from_toast');

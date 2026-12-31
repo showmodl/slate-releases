@@ -125,35 +125,31 @@ export function getSpaceIconSvgMarkup(iconId) {
     .join('');
 }
 
-// Declarative widget registry for dynamic spaces (excluding pure Games library).
+// Two-tier declarative widget catalog for dynamic spaces, Windows drawer, and Settings > Modules.
 export const SPACE_WIDGET_GROUPS = [
   {
-    id: 'planning',
-    labelKey: 'drawer.groupPlanning',
+    id: 'core',
+    labelKey: 'drawer.groupCore',
+    collapsible: false,
     items: [
-      { type: 'today', labelKey: 'drawer.widgetToday' },
-      { type: 'schedule', labelKey: 'drawer.widgetSchedule' },
-      { type: 'habits', labelKey: 'drawer.widgetHabits' },
-      { type: 'deadlines', labelKey: 'drawer.widgetDeadlines' },
+      { type: 'note', labelKey: 'drawer.widgetNote' },
+      { type: 'shelf', labelKey: 'drawer.widgetShelf' },
+      { type: 'apps', labelKey: 'drawer.widgetApps' },
       { type: 'checklist', labelKey: 'drawer.widgetChecklist' },
       { type: 'pomodoro', labelKey: 'drawer.widgetPomodoro' },
-    ],
-  },
-  {
-    id: 'workspace',
-    labelKey: 'drawer.groupWorkspace',
-    items: [
-      { type: 'apps', labelKey: 'drawer.widgetApps' },
-      { type: 'note', labelKey: 'drawer.widgetNote' },
-      { type: 'links', labelKey: 'drawer.widgetLinks' },
       { type: 'webclip', labelKey: 'drawer.widgetWebclip' },
-      { type: 'shelf', labelKey: 'drawer.widgetShelf' },
     ],
   },
   {
-    id: 'utilities',
-    labelKey: 'drawer.groupUtilities',
+    id: 'extra',
+    labelKey: 'drawer.groupPlanningAndTools',
+    collapsible: true,
     items: [
+      { type: 'habits', labelKey: 'drawer.widgetHabits' },
+      { type: 'schedule', labelKey: 'drawer.widgetSchedule' },
+      { type: 'deadlines', labelKey: 'drawer.widgetDeadlines' },
+      { type: 'links', labelKey: 'drawer.widgetLinks' },
+      { type: 'today', labelKey: 'drawer.widgetToday' },
       { type: 'drop-studio', labelKey: 'drawer.widgetDropStudio' },
       { type: 'image-converter', labelKey: 'drawer.widgetImageConverter' },
       { type: 'pdf-tools', labelKey: 'drawer.widgetPdfTools' },
@@ -161,6 +157,32 @@ export const SPACE_WIDGET_GROUPS = [
     ],
   },
 ];
+
+export function createFreshStarterSpaces() {
+  return [
+    {
+      id: 'work',
+      name: '',
+      nameKey: 'spaces.work',
+      icon: 'briefcase',
+      widgets: ['note', 'shelf'],
+    },
+    {
+      id: 'study',
+      name: '',
+      nameKey: 'spaces.study',
+      icon: 'book',
+      widgets: ['note', 'checklist'],
+    },
+    {
+      id: 'games',
+      name: '',
+      nameKey: 'spaces.games',
+      icon: 'gamepad',
+      widgets: ['games'],
+    },
+  ];
+}
 
 // Keep 'games' registered (selectable: false) so the legacy 'games' space migrates and runs intact.
 export const SPACE_WIDGET_REGISTRY = new Map([
@@ -397,7 +419,11 @@ export function saveSpaces(spaces, storage = getDefaultStorage()) {
   return normalized;
 }
 
-export async function ensureSpacesMigrated(invokeFn, storage = getDefaultStorage()) {
+export async function ensureSpacesMigrated(
+  invokeFn,
+  storage = getDefaultStorage(),
+  { isFreshInstall = false } = {},
+) {
   if (storage && typeof storage.getItem === 'function') {
     try {
       const raw = storage.getItem(SPACES_STORAGE_KEY);
@@ -408,6 +434,10 @@ export async function ensureSpacesMigrated(invokeFn, storage = getDefaultStorage
     } catch {
       // corrupt v2 -> migrate safely below
     }
+  }
+
+  if (isFreshInstall) {
+    return saveSpaces(createFreshStarterSpaces(), storage);
   }
 
   if (typeof invokeFn === 'function') {

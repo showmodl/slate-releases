@@ -292,6 +292,11 @@ export function initModuleBridge(deps) {
     if (payload.action === 'openWithFiles' && payload.target) {
       bridgeDeps?.wakeMain?.();
       sendFilesToModule(payload.target, payload.paths);
+      return;
+    }
+    if (payload.action === 'openToolModal' && payload.target) {
+      bridgeDeps?.wakeMain?.();
+      bridgeDeps?.openToolModal?.(payload.target);
     }
   });
 

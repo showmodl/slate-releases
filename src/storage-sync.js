@@ -22,6 +22,7 @@ let lastMeta = {
   lastBackupDate: null,
   updatedAtMs: 0,
   recoveredFromBackup: false,
+  hadExistingDataFile: false,
 };
 
 function invokeTauri(cmd, args) {
@@ -235,6 +236,7 @@ export async function initStorageSync() {
         lastBackupDate: res.last_backup_date || null,
         updatedAtMs: Number(res.updated_at_ms) || 0,
         recoveredFromBackup: Boolean(res.recovered_from_backup),
+        hadExistingDataFile: Boolean(res.exists),
       };
 
       if (res.exists && entryCount > 0) {

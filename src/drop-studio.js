@@ -184,6 +184,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     receivedItems: [],
   };
   let wasRunning = false;
+  let startedServerHere = false;
   let qrExpanded = true;
   let busy = false;
   let disposed = false;
@@ -192,7 +193,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
   let lastQrRendered = '';
   const unlisteners = [];
 
-  const cardEl = bodyEl.closest('.widget-card');
+  const cardEl = bodyEl.closest('.widget-card, .slate-tool-modal-card');
   const root = el('div', 'ds-root');
 
   // --- Compact Wi-Fi session control bar ---
@@ -517,6 +518,7 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     const prevRunning = wasRunning;
     status = { ...status, ...next };
     wasRunning = Boolean(status.running);
+    if (!status.running) startedServerHere = false;
     if (!prevRunning && wasRunning) {
       qrExpanded = true;
     }
@@ -606,9 +608,15 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
     busy = true;
     toggleBtn.disabled = true;
     try {
-      const next = status.running
+      const wasRunningBeforeClick = Boolean(status.running);
+      const next = wasRunningBeforeClick
         ? await invoke('drop_server_stop')
         : await invoke('drop_server_start', { saveDir: status.saveDir || null });
+      if (!wasRunningBeforeClick && next?.running) {
+        startedServerHere = true;
+      } else if (wasRunningBeforeClick || !next?.running) {
+        startedServerHere = false;
+      }
       if (next && !disposed) applyStatus(next);
     } catch (err) {
       showFeedback(t('common.errorPrefix', { error: err }), true);
@@ -763,6 +771,13 @@ export function renderDropStudioBody(bodyEl, widget, _state, helpers) {
           // ignore
         }
       }
+      if (helpers?.stopServerOnDispose && startedServerHere && status.running) {
+        startedServerHere = false;
+        getInvoke()?.('drop_server_stop')?.catch?.(() => {});
+      }
+      status.sharedFiles = [];
+      status.receivedItems = [];
+      bodyEl.replaceChildren();
     },
   });
 }

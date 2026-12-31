@@ -1,6 +1,6 @@
 import { t, onLanguageChange } from './i18n.js';
 import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
-import { isPureGamesSpaceById } from './spaces.js';
+import { SPACE_WIDGET_GROUPS, isPureGamesSpaceById } from './spaces.js';
 import {
   addWidgetToSpace,
   getSpaceWindowsSnapshot,
@@ -16,42 +16,7 @@ const DRAWER_WIDTH = 268;
 export const DISABLED_MODULES_KEY = 'slate_disabled_modules';
 
 // Single declarative catalog shared by Windows drawer and Settings > Modules.
-// Batch 4B modules can be appended right inside the relevant group.
-export const WIDGET_MODULE_GROUPS = [
-  {
-    id: 'planning',
-    labelKey: 'drawer.groupPlanning',
-    items: [
-      { type: 'today', labelKey: 'drawer.widgetToday' },
-      { type: 'schedule', labelKey: 'drawer.widgetSchedule' },
-      { type: 'habits', labelKey: 'drawer.widgetHabits' },
-      { type: 'deadlines', labelKey: 'drawer.widgetDeadlines' },
-      { type: 'checklist', labelKey: 'drawer.widgetChecklist' },
-      { type: 'pomodoro', labelKey: 'drawer.widgetPomodoro' },
-    ],
-  },
-  {
-    id: 'workspace',
-    labelKey: 'drawer.groupWorkspace',
-    items: [
-      { type: 'apps', labelKey: 'drawer.widgetApps' },
-      { type: 'note', labelKey: 'drawer.widgetNote' },
-      { type: 'links', labelKey: 'drawer.widgetLinks' },
-      { type: 'webclip', labelKey: 'drawer.widgetWebclip' },
-      { type: 'shelf', labelKey: 'drawer.widgetShelf' },
-    ],
-  },
-  {
-    id: 'utilities',
-    labelKey: 'drawer.groupUtilities',
-    items: [
-      { type: 'drop-studio', labelKey: 'drawer.widgetDropStudio' },
-      { type: 'image-converter', labelKey: 'drawer.widgetImageConverter' },
-      { type: 'pdf-tools', labelKey: 'drawer.widgetPdfTools' },
-      { type: 'monitor', labelKey: 'drawer.widgetMonitor' },
-    ],
-  },
-];
+export const WIDGET_MODULE_GROUPS = SPACE_WIDGET_GROUPS;
 
 const KNOWN_MODULE_TYPES = new Set(
   WIDGET_MODULE_GROUPS.flatMap((group) => group.items.map((item) => item.type)),
@@ -131,6 +96,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
   let sidebarAwaitingHover = false;
   let isModalOpen = false;
   let isLayoutDragging = false;
+  let extraGroupExpanded = false;
   let edgeTimer = null;
   let autoCloseTimer = null;
 
@@ -189,12 +155,46 @@ export function initWidgetsDrawer(getActiveSpaceId) {
       const groupEl = document.createElement('div');
       groupEl.className = 'widgets-drawer-section widgets-group';
 
-      const labelEl = document.createElement('div');
-      labelEl.className = 'widgets-section-label';
-      labelEl.textContent = t(group.labelKey);
-
       const gridEl = document.createElement('div');
       gridEl.className = 'widgets-add-grid';
+
+      if (group.collapsible) {
+        groupEl.classList.add('is-collapsible');
+        const toggleHead = document.createElement('button');
+        toggleHead.type = 'button';
+        toggleHead.className = `widgets-group-toggle${extraGroupExpanded ? ' is-expanded' : ''}`;
+        toggleHead.setAttribute('aria-expanded', String(extraGroupExpanded));
+
+        const lbl = document.createElement('span');
+        lbl.className = 'widgets-group-toggle-label';
+        lbl.textContent = t(group.labelKey);
+
+        const meta = document.createElement('span');
+        meta.className = 'widgets-group-toggle-meta';
+        const countEl = document.createElement('span');
+        countEl.className = 'widgets-group-count';
+        countEl.textContent = String(enabledItems.length);
+        const chevEl = document.createElement('span');
+        chevEl.className = 'widgets-group-chevron';
+        chevEl.setAttribute('aria-hidden', 'true');
+        chevEl.textContent = '▾';
+        meta.append(countEl, chevEl);
+
+        toggleHead.append(lbl, meta);
+        gridEl.hidden = !extraGroupExpanded;
+        toggleHead.addEventListener('click', () => {
+          extraGroupExpanded = !extraGroupExpanded;
+          toggleHead.classList.toggle('is-expanded', extraGroupExpanded);
+          toggleHead.setAttribute('aria-expanded', String(extraGroupExpanded));
+          gridEl.hidden = !extraGroupExpanded;
+        });
+        groupEl.appendChild(toggleHead);
+      } else {
+        const labelEl = document.createElement('div');
+        labelEl.className = 'widgets-section-label';
+        labelEl.textContent = t(group.labelKey);
+        groupEl.appendChild(labelEl);
+      }
 
       for (const item of enabledItems) {
         const tile = document.createElement('button');
@@ -231,7 +231,7 @@ export function initWidgetsDrawer(getActiveSpaceId) {
         gridEl.appendChild(tile);
       }
 
-      groupEl.append(labelEl, gridEl);
+      groupEl.appendChild(gridEl);
       addGroupsEl.appendChild(groupEl);
     }
 

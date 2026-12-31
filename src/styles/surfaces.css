@@ -6208,3 +6208,110 @@
   color: var(--paper-on-accent);
 }
 
+/* ---------- Stage 3: Two-tier widget drawer, quick tools menu & tool modals ---------- */
+:root[data-surface="slate-noir"] .topbar-menu-header {
+  color: rgba(244, 244, 245, 0.48);
+}
+
+:root[data-surface="slate-noir"] .widgets-group-toggle {
+  background: #14141a;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #d4d4d8;
+}
+
+:root[data-surface="slate-noir"] .widgets-group-toggle:hover {
+  background: #1c1c24;
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f4f4f5;
+}
+
+:root[data-surface="slate-noir"] .widgets-group-count {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(244, 244, 245, 0.8);
+}
+
+:root[data-surface="slate-noir"] .slate-modal-card.slate-tool-modal-card > .slate-modal-head {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="material-you"] .topbar-menu-header {
+  color: var(--my-text-muted, rgba(236, 238, 244, 0.56));
+}
+
+:root[data-surface="material-you"] .widgets-group-toggle {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+  border-radius: 12px;
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .widgets-group-toggle:hover {
+  background: var(--my-surface-highest, #303645);
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .widgets-group-count {
+  background: var(--my-primary-container, #2d4368);
+  color: var(--my-on-primary-container, #d3e3fd);
+}
+
+:root[data-surface="material-you"] .slate-modal-card.slate-tool-modal-card > .slate-modal-head {
+  border-bottom-color: var(--my-outline-variant, rgba(235, 238, 245, 0.08));
+}
+
+:root[data-surface="native-fluent"] .topbar-menu-header {
+  color: rgba(255, 255, 255, 0.54);
+}
+
+:root[data-surface="native-fluent"] .widgets-group-toggle {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+:root[data-surface="native-fluent"] .widgets-group-toggle:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+:root[data-surface="native-fluent"] .widgets-group-count {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.84);
+}
+
+:root[data-surface="native-fluent"] .slate-modal-card.slate-tool-modal-card > .slate-modal-head {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="soft-paper"] .topbar-menu-header {
+  color: var(--paper-ink-muted, rgba(38, 35, 31, 0.56));
+}
+
+:root[data-surface="soft-paper"] .widgets-group-toggle {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .widgets-group-toggle:hover {
+  background: var(--paper-hover);
+  border-color: rgba(38, 35, 31, 0.22);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .widgets-group-count {
+  background: rgba(38, 35, 31, 0.08);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .slate-modal-card.slate-tool-modal-card > .slate-modal-head {
+  border-bottom-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .slate-modal-card.slate-tool-modal-card .slate-modal-title,
+:root[data-surface="soft-paper"] .slate-modal-card.slate-tool-modal-card .slate-tool-modal-title svg {
+  color: var(--paper-ink);
+}
+

@@ -741,9 +741,7 @@ pub fn palette_navigate_item(
     payload: serde_json::Value,
 ) -> Result<(), String> {
     hide_internal(&app)?;
-    crate::system_app::show_main_window(&app);
-    app.emit_to("main", "slate:navigate-item", payload)
-        .map_err(|e| e.to_string())?;
+    crate::system_app::show_main_window_and_emit(&app, "slate:navigate-item", payload);
     Ok(())
 }
 
@@ -773,9 +771,7 @@ pub fn palette_dispatch_bridge(
         return Ok(());
     }
     if show_main {
-        crate::system_app::show_main_window(&app);
-        app.emit_to("main", "slate:module-bridge", payload)
-            .map_err(|e| e.to_string())?;
+        crate::system_app::show_main_window_and_emit(&app, "slate:module-bridge", payload);
     } else {
         crate::power_mem::dispatch_to_main_silent(&app, "slate:module-bridge", payload);
     }

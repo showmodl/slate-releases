@@ -143,33 +143,48 @@ export function normalizeLazyWidgetData(_type, rawData) {
 
 export function mountLazyWidget(type, bodyEl, widget, state, helpers) {
   const def = LAZY_REGISTRY[type];
-  if (!def || !bodyEl || !widget) return;
+  if (!def || !bodyEl || !widget) {
+    return Promise.resolve({ ok: false, error: new Error(`Unknown lazy widget: ${type}`) });
+  }
 
   const nextToken = (mountTokens.get(widget.id) || 0) + 1;
   mountTokens.set(widget.id, nextToken);
 
   const readyMod = loadedModules.get(type);
   if (readyMod) {
-    const renderFn = readyMod[def.renderExport];
-    if (typeof renderFn === 'function') {
+    try {
+      const renderFn = readyMod[def.renderExport];
+      if (typeof renderFn !== 'function') {
+        throw new Error(`Missing render export ${def.renderExport} for ${type}`);
+      }
       renderFn(bodyEl, widget, state, helpers);
+      return Promise.resolve({ ok: true });
+    } catch (err) {
+      logDiagnosticError(`lazy:${type}`, err);
+      return Promise.resolve({ ok: false, error: err });
     }
-    return;
   }
 
   bodyEl.replaceChildren(buildSkeleton());
 
-  loadLazyWidgetModule(type)
+  return loadLazyWidgetModule(type)
     .then((mod) => {
-      if (mountTokens.get(widget.id) !== nextToken || !bodyEl.isConnected) return;
-      const renderFn = mod[def.renderExport];
-      if (typeof renderFn === 'function') {
-        renderFn(bodyEl, widget, state, helpers);
+      if (mountTokens.get(widget.id) !== nextToken || !bodyEl.isConnected) {
+        return { ok: true, aborted: true };
       }
+      const renderFn = mod[def.renderExport];
+      if (typeof renderFn !== 'function') {
+        throw new Error(`Missing render export ${def.renderExport} for ${type}`);
+      }
+      renderFn(bodyEl, widget, state, helpers);
+      return { ok: true };
     })
-    .catch(() => {
-      if (mountTokens.get(widget.id) !== nextToken || !bodyEl.isConnected) return;
-      bodyEl.replaceChildren();
+    .catch((err) => {
+      logDiagnosticError(`lazy:${type}`, err);
+      if (mountTokens.get(widget.id) === nextToken && bodyEl.isConnected) {
+        bodyEl.replaceChildren();
+      }
+      return { ok: false, error: err };
     });
 }
 

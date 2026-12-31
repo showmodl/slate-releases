@@ -63,6 +63,7 @@ import {
 } from './window-layouts.js';
 import { initPowerTimerTopbar } from './power-timer.js';
 import { initModuleBridge } from './module-bridge.js';
+import { openQuickToolModal, isQuickToolModalType } from './tool-modal.js';
 import {
   initSurface,
   mountSurfaceSettingsSection,
@@ -138,6 +139,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         CUSTOM_SPACES_KEY,
         SPACE_THEMES_KEY,
         'slate_custom_games',
+        HABITS_STORAGE_KEY,
+        SCHEDULE_STORAGE_KEY,
+        LINKS_STORAGE_KEY,
+        'slate_apps_v1',
+        WINDOW_LAYOUTS_KEY,
       ];
       if (staticKeys.some((k) => localStorage.getItem(k) !== null)) return true;
       for (let i = 0; i < localStorage.length; i += 1) {
@@ -150,8 +156,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     return false;
   })();
 
+  const isFreshInstall = !storageSyncInit?.hadExistingDataFile && !hasExistingUserProfileAtBoot;
+
   await initI18n();
-  currentSpaces = await ensureSpacesMigrated(tauriInvoke);
+  currentSpaces = await ensureSpacesMigrated(tauriInvoke, undefined, { isFreshInstall });
   activeSpaceId = resolveValidActiveSpaceId(localStorage.getItem(LAST_WORKSPACE_KEY), currentSpaces);
 
   applyTranslations(document);
@@ -205,6 +213,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   let keepAwakeTickTimer = null;
   const topbarMoreBtn = document.getElementById('topbar-more-btn');
   const topbarMoreMenuEl = document.getElementById('topbar-more-menu');
+  const quickToolsBtn = document.getElementById('btn-quick-tools');
+  const quickToolsMenuEl = document.getElementById('topbar-quick-tools-menu');
   const themeBtn = document.getElementById('btn-space-theme');
   const sessionsBtn = document.getElementById('btn-sessions');
   const updateReadyBtn = document.getElementById('btn-update-ready');
@@ -664,7 +674,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     detachGamesModuleFrom(gridEl);
-    initWorkspaceGrid(space.id, { initialWidgets: space.widgets });
+    initWorkspaceGrid(space.id, { initialWidgets: space.widgets, airyStarter: isFreshInstall });
   };
 
   const switchWorkspace = (spaceId, options = { animate: true }) => {
@@ -2174,13 +2184,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // --- Выпадающий микшер громкости и меню утилит ⋯ -----------------------
   let isMoreMenuOpen = false;
+  let isQuickToolsMenuOpen = false;
 
   const syncWebviewModalOverlay = () => {
     const hasShelfOverlay = Boolean(
       document.querySelector('.shelf-context-menu, .shelf-edit-popover, .slate-rich-lightbox'),
     );
     const blocked = Boolean(
-      activeModalClose || isMixerOpen || isMoreMenuOpen || hasShelfOverlay || isTourOverlayOpen(),
+      activeModalClose || isMixerOpen || isMoreMenuOpen || isQuickToolsMenuOpen || hasShelfOverlay || isTourOverlayOpen(),
     );
     window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: blocked } }));
   };
@@ -2295,11 +2306,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!silent) syncWebviewModalOverlay();
   };
 
+  const closeQuickToolsMenu = (silent = false) => {
+    if (!isQuickToolsMenuOpen) return;
+    isQuickToolsMenuOpen = false;
+    if (quickToolsMenuEl) quickToolsMenuEl.hidden = true;
+    quickToolsBtn?.classList.remove('is-open');
+    quickToolsBtn?.setAttribute('aria-expanded', 'false');
+    if (!silent) syncWebviewModalOverlay();
+  };
+
+  const openQuickToolsMenu = () => {
+    if (!quickToolsBtn || !quickToolsMenuEl) return;
+    if (typeof isMixerOpen !== 'undefined' && isMixerOpen) {
+      closeAudioMixer(true);
+    }
+    closeMoreMenu(true);
+    const rect = quickToolsBtn.getBoundingClientRect();
+    quickToolsMenuEl.hidden = false;
+    isQuickToolsMenuOpen = true;
+    quickToolsBtn.classList.add('is-open');
+    quickToolsBtn.setAttribute('aria-expanded', 'true');
+    const menuW = quickToolsMenuEl.offsetWidth || 212;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.right - menuW));
+    quickToolsMenuEl.style.left = `${Math.round(left)}px`;
+    quickToolsMenuEl.style.top = `${Math.round(rect.bottom + 8)}px`;
+    syncWebviewModalOverlay();
+  };
+
   const openMoreMenu = () => {
     if (!topbarMoreBtn || !topbarMoreMenuEl) return;
     if (typeof isMixerOpen !== 'undefined' && isMixerOpen) {
       closeAudioMixer(true);
     }
+    closeQuickToolsMenu(true);
     const rect = topbarMoreBtn.getBoundingClientRect();
     topbarMoreMenuEl.hidden = false;
     isMoreMenuOpen = true;
@@ -2312,6 +2351,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     syncWebviewModalOverlay();
   };
 
+  quickToolsBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isQuickToolsMenuOpen) closeQuickToolsMenu();
+    else openQuickToolsMenu();
+  });
+
+  quickToolsMenuEl?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-quick-tool]');
+    if (!btn) return;
+    e.stopPropagation();
+    const type = btn.dataset.quickTool;
+    closeQuickToolsMenu(false);
+    openQuickToolFromApp(type);
+  });
+
   topbarMoreBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     if (isMoreMenuOpen) closeMoreMenu();
@@ -2319,21 +2373,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   document.addEventListener('pointerdown', (e) => {
-    if (!isMoreMenuOpen) return;
-    if (topbarMoreMenuEl?.contains(e.target) || topbarMoreBtn?.contains(e.target)) return;
-    closeMoreMenu();
+    if (isMoreMenuOpen && !topbarMoreMenuEl?.contains(e.target) && !topbarMoreBtn?.contains(e.target)) {
+      closeMoreMenu();
+    }
+    if (isQuickToolsMenuOpen && !quickToolsMenuEl?.contains(e.target) && !quickToolsBtn?.contains(e.target)) {
+      closeQuickToolsMenu();
+    }
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isMoreMenuOpen) {
+    if (e.key === 'Escape' && (isMoreMenuOpen || isQuickToolsMenuOpen)) {
       e.preventDefault();
       e.stopPropagation();
       closeMoreMenu();
+      closeQuickToolsMenu();
     }
   });
 
   window.addEventListener('resize', () => {
     if (isMoreMenuOpen) closeMoreMenu();
+    if (isQuickToolsMenuOpen) closeQuickToolsMenu();
   });
 
   const syncMixerModeButtons = () => {
@@ -2775,6 +2834,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const openAudioMixer = () => {
     if (!audioMixerEl) return;
+    closeMoreMenu(true);
+    closeQuickToolsMenu(true);
     clearTopUnfreezeTimer();
     if (mixerHideTimer !== null) {
       clearTimeout(mixerHideTimer);
@@ -3010,6 +3071,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const openSlateModal = ({ title, maxWidth = '560px', cardClass = '', hideHeader = false, render }) => {
     closeAudioMixer(true);
     closeMoreMenu(true);
+    closeQuickToolsMenu(true);
     if (activeModalClose) activeModalClose(true);
 
     const overlay = document.createElement('div');
@@ -3017,7 +3079,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const card = document.createElement('div');
     card.className = 'slate-modal-card';
-    if (cardClass) card.classList.add(cardClass);
+    if (cardClass) {
+      const tokens = String(cardClass).trim().split(/\s+/).filter(Boolean);
+      if (tokens.length) card.classList.add(...tokens);
+    }
     card.style.maxWidth = maxWidth;
 
     const head = document.createElement('div');
@@ -3047,6 +3112,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (e.key === 'Escape') {
         if (typeof escGuardFn === 'function' && escGuardFn(e)) return;
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         closeModal(false);
       }
     };
@@ -3087,16 +3154,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.body.appendChild(overlay);
     syncWebviewModalOverlay();
 
-    render(body, closeModal, {
-      titleEl,
-      closeBtn,
-      setOnClose: (fn) => {
-        onCloseCb = fn;
-      },
-      setEscGuard: (fn) => {
-        escGuardFn = fn;
-      },
-    });
+    try {
+      const maybePromise = render(body, closeModal, {
+        titleEl,
+        closeBtn,
+        setOnClose: (fn) => {
+          onCloseCb = fn;
+        },
+        setEscGuard: (fn) => {
+          escGuardFn = fn;
+        },
+      });
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch((err) => {
+          console.error('Slate: modal render failed:', err);
+          closeModal(true);
+        });
+      }
+    } catch (err) {
+      console.error('Slate: modal render failed:', err);
+      closeModal(true);
+    }
   };
 
   initWindowLayouts({ openSlateModal, invoke: tauriInvoke });
@@ -6806,8 +6884,29 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     } else if (actionType === 'open-settings') {
       openSettingsModal();
+    } else if (actionType === 'open-tool-modal' && actionId) {
+      openQuickToolFromApp(actionId);
     }
   });
+
+  function openQuickToolFromApp(type) {
+    if (!isQuickToolModalType(type)) return false;
+    if (isMainSleeping) setMainSleeping(false);
+    closeQuickToolsMenu(true);
+    try {
+      const opened = openQuickToolModal(type, {
+        openSlateModal,
+        invoke: tauriInvoke,
+        getActiveSpaceId: () => activeSpaceId,
+      });
+      if (!opened) syncWebviewModalOverlay();
+      return opened;
+    } catch (err) {
+      console.error('Slate: failed to open quick tool modal:', type, err);
+      syncWebviewModalOverlay();
+      return false;
+    }
+  }
 
   initModuleBridge({
     getActiveSpaceId: () => activeSpaceId,
@@ -6815,6 +6914,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     wakeMain: () => {
       if (isMainSleeping) setMainSleeping(false);
     },
+    openToolModal: (type) => openQuickToolFromApp(type),
     invoke: tauriInvoke,
     getDisabledModules,
     showInfoToast: (title, subtitle = '') => {

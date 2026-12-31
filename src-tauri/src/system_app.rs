@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
@@ -38,12 +39,51 @@ pub fn hide_main_window_to_tray(app: &tauri::AppHandle) {
     crate::power_mem::on_main_hidden(app);
 }
 
+static PENDING_MAIN_EVENTS: OnceLock<Mutex<Vec<(&'static str, serde_json::Value)>>> =
+    OnceLock::new();
+const MAX_PENDING_MAIN_EVENTS: usize = 16;
+
+fn pending_main_events() -> &'static Mutex<Vec<(&'static str, serde_json::Value)>> {
+    PENDING_MAIN_EVENTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn enqueue_pending_main_event_in(
+    queue: &mut Vec<(&'static str, serde_json::Value)>,
+    event_name: &'static str,
+    payload: serde_json::Value,
+) {
+    if queue.len() >= MAX_PENDING_MAIN_EVENTS {
+        queue.remove(0);
+    }
+    queue.push((event_name, payload));
+}
+
+fn enqueue_pending_main_event(event_name: &'static str, payload: serde_json::Value) {
+    if let Ok(mut queue) = pending_main_events().lock() {
+        enqueue_pending_main_event_in(&mut queue, event_name, payload);
+    }
+}
+
+fn take_pending_main_events() -> Vec<(&'static str, serde_json::Value)> {
+    let Ok(mut queue) = pending_main_events().lock() else {
+        return Vec::new();
+    };
+    std::mem::take(&mut *queue)
+}
+
+fn flush_pending_main_events(app: &tauri::AppHandle) {
+    for (event_name, payload) in take_pending_main_events() {
+        let _ = app.emit_to("main", event_name, payload);
+    }
+}
+
 fn emit_main_wake_events(app: &tauri::AppHandle) {
     let _ = app.emit("slate://main-wake", ());
     let _ = app.emit("slate:main-restored", ());
     let _ = app.emit("slate:window-restored", ());
     let _ = app.emit("slate:layout-changed", ());
     crate::power_mem::emit_main_sync_state(app);
+    flush_pending_main_events(app);
 }
 
 fn finish_show_main_window(app: &tauri::AppHandle, target_monitor: Option<&str>) {
@@ -83,6 +123,7 @@ pub fn show_main_window(app: &tauri::AppHandle) {
                 crate::surface::sync_main_window_corners(&main_win);
                 let _ = main_win.set_focus();
                 crate::power_mem::emit_main_sync_state(app);
+                flush_pending_main_events(app);
                 return;
             }
         }
@@ -192,6 +233,26 @@ pub fn show_main_window(app: &tauri::AppHandle) {
         crate::power_mem::set_main_window_cloak(app, false);
         crate::power_mem::set_main_wake_in_flight(false);
         finish_show_main_window(app, target_monitor.as_deref());
+    }
+}
+
+pub fn show_main_window_and_emit(
+    app: &tauri::AppHandle,
+    event_name: &'static str,
+    payload: serde_json::Value,
+) {
+    let needs_async_wake = crate::power_mem::needs_main_cloak_on_wake()
+        || crate::power_mem::is_main_wake_in_flight()
+        || crate::power_mem::is_main_suspended();
+    if needs_async_wake {
+        enqueue_pending_main_event(event_name, payload);
+        show_main_window(app);
+        if !crate::power_mem::is_main_wake_in_flight() && !crate::power_mem::is_main_suspended() {
+            flush_pending_main_events(app);
+        }
+    } else {
+        show_main_window(app);
+        let _ = app.emit_to("main", event_name, payload);
     }
 }
 
@@ -1289,5 +1350,27 @@ mod tests {
         assert!(!dir.join("work.jpg").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_main_events_preserves_order_and_caps_at_limit() {
+        use super::{enqueue_pending_main_event_in, MAX_PENDING_MAIN_EVENTS};
+        let mut queue = Vec::new();
+        for i in 0..20 {
+            enqueue_pending_main_event_in(
+                &mut queue,
+                "slate:module-bridge",
+                serde_json::json!({ "idx": i }),
+            );
+        }
+        assert_eq!(queue.len(), MAX_PENDING_MAIN_EVENTS);
+        let first = queue.first().and_then(|(_, v)| v.get("idx")).and_then(|v| v.as_i64());
+        let last = queue.last().and_then(|(_, v)| v.get("idx")).and_then(|v| v.as_i64());
+        assert_eq!(first, Some(4));
+        assert_eq!(last, Some(19));
+
+        let drained = std::mem::take(&mut queue);
+        assert_eq!(drained.len(), MAX_PENDING_MAIN_EVENTS);
+        assert!(queue.is_empty());
     }
 }

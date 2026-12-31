@@ -3268,6 +3268,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     overlay.appendChild(card);
 
     let closed = false;
+    let finished = false;
+    let closeTimer = null;
     let onCloseCb = null;
     let escGuardFn = null;
     const onEsc = (e) => {
@@ -3280,11 +3282,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     };
 
-    const closeModal = (immediate = false) => {
-      if (closed) return;
-      closed = true;
-      window.removeEventListener('keydown', onEsc, true);
-      if (activeModalClose === closeModal) activeModalClose = null;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (closeTimer !== null) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
       if (typeof onCloseCb === 'function') {
         try {
           onCloseCb();
@@ -3292,17 +3296,25 @@ document.addEventListener('DOMContentLoaded', async () => {
           // ignore cleanup errors
         }
       }
+      overlay.remove();
+      syncWebviewModalOverlay();
+    };
 
-      const finish = () => {
-        overlay.remove();
-        syncWebviewModalOverlay();
-      };
+    const closeModal = (immediate = false) => {
+      if (closed) {
+        if (immediate) finish();
+        return;
+      }
+      closed = true;
+      window.removeEventListener('keydown', onEsc, true);
+      if (activeModalClose === closeModal) activeModalClose = null;
 
-      if (immediate) {
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (immediate || reduced) {
         finish();
       } else {
         overlay.classList.add('is-closing');
-        setTimeout(finish, 160);
+        closeTimer = setTimeout(finish, 150);
       }
     };
 

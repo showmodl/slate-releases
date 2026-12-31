@@ -576,6 +576,13 @@ pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> R
             tab: resolved.to_string(),
         },
     );
+    let _ = app.emit_to(
+        "main",
+        "slate:quick-capture-opened",
+        CaptureOpenPayload {
+            tab: resolved.to_string(),
+        },
+    );
     Ok(())
 }
 

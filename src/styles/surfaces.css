@@ -6315,3 +6315,100 @@
   color: var(--paper-ink);
 }
 
+/* ---------- Stage 4: v3.0 3-step live onboarding (all 4 shells) ---------- */
+:root[data-surface="slate-noir"] :is(.tour-live-box, .tour-shell-card) {
+  background: #14141a;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-surface="slate-noir"] .tour-shell-card.is-active {
+  background: rgba(var(--accent-rgb, 99, 102, 241), 0.16);
+  border-color: var(--accent, #6366f1);
+}
+
+:root[data-surface="material-you"] :is(.tour-live-box, .tour-shell-card) {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+  border-radius: 16px;
+}
+
+:root[data-surface="material-you"] .tour-shell-card.is-active {
+  background: var(--my-primary-container, #2d4368);
+  border-color: var(--my-primary, #9ec5ff);
+}
+
+:root[data-surface="material-you"] .tour-header-lang {
+  background: var(--my-surface-high, #252933);
+  border-color: transparent;
+}
+
+:root[data-surface="material-you"] .tour-live-status {
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .tour-shell-name {
+  color: var(--my-text, #eceef4);
+}
+
+:root[data-surface="material-you"] .tour-shell-desc {
+  color: var(--my-text-muted, rgba(236, 238, 244, 0.68));
+}
+
+:root[data-surface="native-fluent"] :is(.tour-live-box, .tour-shell-card) {
+  background: #343438;
+  border-color: rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+:root[data-surface="native-fluent"] .tour-shell-card.is-active {
+  background: rgba(var(--accent-rgb, 96, 205, 255), 0.18);
+  border-color: var(--accent, #60cdff);
+}
+
+:root[data-surface="soft-paper"] :is(.tour-live-box, .tour-shell-card) {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .tour-shell-card:hover {
+  background: var(--paper-hover);
+  border-color: rgba(38, 35, 31, 0.24);
+}
+
+:root[data-surface="soft-paper"] .tour-shell-card.is-active {
+  background: rgba(78, 110, 93, 0.14);
+  border-color: var(--paper-accent);
+}
+
+:root[data-surface="soft-paper"] .tour-header-lang {
+  background: var(--paper-elev);
+  border-color: var(--paper-border);
+}
+
+:root[data-surface="soft-paper"] .tour-header-lang .tour-lang-pill {
+  color: var(--paper-muted);
+}
+
+:root[data-surface="soft-paper"] .tour-header-lang .tour-lang-pill.is-active {
+  background: var(--paper-accent);
+  color: var(--paper-on-accent);
+}
+
+:root[data-surface="soft-paper"] :is(.tour-live-status, .tour-shell-name) {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .tour-live-status.is-done {
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .tour-live-status.is-done .tour-live-status-icon {
+  border-color: #2f5440;
+  background: rgba(54, 89, 71, 0.16);
+  color: #2f5440;
+}
+
+:root[data-surface="soft-paper"] .tour-shell-desc {
+  color: var(--paper-muted);
+}
+

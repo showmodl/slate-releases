@@ -6578,6 +6578,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 450);
   };
 
+  window.previewSlateOnboarding = () =>
+    openOnboarding({ isReplay: true, currentVersion: currentAppVersion || getLatestChangelogVersion() });
+  window.previewSlateChangelog = (version = getLatestChangelogVersion()) =>
+    openChangelogTour({ version, isReplay: true });
+
   const setMainSleeping = (sleeping) => {
     const next = Boolean(sleeping);
     if (next === isMainSleeping) {

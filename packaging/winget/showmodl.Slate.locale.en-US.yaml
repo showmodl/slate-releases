@@ -1,0 +1,30 @@
+# Created with Antigravity for Slate v3.0.0
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: showmodl.Slate
+PackageVersion: 3.0.0
+PackageLocale: en-US
+Publisher: showmodl
+PublisherUrl: https://github.com/showmodl/slate-releases
+PublisherSupportUrl: https://github.com/showmodl/slate-releases/issues
+PackageName: Slate
+PackageUrl: https://github.com/showmodl/slate-releases
+License: Freeware
+ShortDescription: Fast command center and modular workspace hub for Windows 11.
+Description: >-
+  Slate is a lightweight local-first command center and modular workspace hub
+  for Windows 11 built with Rust and Tauri v2. It adds MRU live window switching
+  and 50/50 snapping in Alt+Space, a smart Pocket Window toggle (Alt+Q), 1-click
+  space scenes, a Dynamic Island capsule, lazy utility modals (Drop Studio, Image
+  Converter, PDF Tools), and 4 visual shells without replacing the Windows taskbar.
+Tags:
+  - productivity
+  - launcher
+  - workspace
+  - command-palette
+  - window-management
+  - dynamic-island
+  - tauri
+ReleaseNotesUrl: https://github.com/showmodl/slate-releases/releases/tag/v3.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

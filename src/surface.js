@@ -235,6 +235,34 @@ export function syncSurfaceForSpace(spaceShellOverride, { onStatus } = {}) {
   }
 }
 
+export function getCurrentSurfaceShell() {
+  return (
+    normalizeSurfaceShell(document.documentElement.dataset.surface) ||
+    normalizeSurfaceShell(currentState?.shell) ||
+    globalShell ||
+    'slate-noir'
+  );
+}
+
+export function setGlobalSurfaceShell(shellId, { onStatus } = {}) {
+  const clean = normalizeSurfaceShell(shellId);
+  if (!clean) return false;
+  activeSpaceOverride = null;
+  hasSpaceSync = true;
+  globalShell = clean;
+  document.documentElement.dataset.surface = clean;
+  if (currentState) {
+    currentState = { ...currentState, shell: clean, globalShell: clean };
+  }
+  notifyListeners();
+  runSerializedSurfaceOp({
+    kind: 'set',
+    args: { shell: clean, seed: null },
+    onStatus,
+  });
+  return true;
+}
+
 let rangeSyncBound = false;
 
 function syncRangeProgress(input) {

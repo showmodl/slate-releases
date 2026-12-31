@@ -1,0 +1,15 @@
+# Created with Antigravity for Slate v3.0.0
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: showmodl.Slate
+PackageVersion: 3.0.0
+InstallerType: nullsoft
+Scope: user
+UpgradeBehavior: install
+ReleaseDate: 2026-12-31
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/showmodl/slate-releases/releases/download/v3.0.0/slate_3.0.0_x64-setup.exe
+    InstallerSha256: REPLACE_WITH_64_HEX_SHA256_FROM_SHA256SUMS_TXT
+ManifestType: installer
+ManifestVersion: 1.6.0

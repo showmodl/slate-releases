@@ -4,6 +4,15 @@ import { createWidgetIconSvg, createChromeIconSvg } from './ui-icons.js';
 // Ordered newest -> oldest. Add future releases at index 0.
 export const RELEASE_HISTORY = [
   {
+    version: '3.0.0',
+    slides: [
+      { id: 'v300-windows', keyPrefix: 'changelog.v300_s1' },
+      { id: 'v300-pocket', keyPrefix: 'changelog.v300_s2' },
+      { id: 'v300-scenes', keyPrefix: 'changelog.v300_s3' },
+      { id: 'v300-streamline', keyPrefix: 'changelog.v300_s4' },
+    ],
+  },
+  {
     version: '2.9.0',
     slides: [
       { id: 'v290-sleep', keyPrefix: 'changelog.v290_s1' },
@@ -218,7 +227,43 @@ export function getLatestChangelogVersion() {
 
 function buildVisual(cardId) {
   const box = el('div', 'slate-tour-visual is-compact');
-  if (cardId === 'v290-sleep') {
+  if (cardId === 'v300-windows') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', 'Alt + Space'),
+      el('span', 'tour-mini-chip', 'Shift + Enter · 50/50'),
+      el('span', 'tour-mini-chip', 'Focus Sweep'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v300-pocket') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('sparkles'),
+      el('span', 'tour-mini-chip', 'Alt + Q'),
+      el('span', 'tour-mini-chip', 'Smart Focus'),
+      el('span', 'tour-mini-chip', 'Free Drag'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v300-scenes') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('layers'),
+      el('span', 'tour-mini-chip', '1-Click Scene'),
+      el('span', 'tour-mini-chip', 'Auto Sweep'),
+      el('span', 'tour-mini-chip', 'Z-Order Focus'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v300-streamline') {
+    const chips = el('div', 'tour-mini-chips');
+    chips.append(
+      makeMiniIcon('folder'),
+      el('span', 'tour-mini-chip', 'Quick Modals'),
+      el('span', 'tour-mini-chip', '2-Tier Drawer'),
+      el('span', 'tour-mini-chip', '25s Guide'),
+    );
+    box.append(chips);
+  } else if (cardId === 'v290-sleep') {
     const chips = el('div', 'tour-mini-chips');
     chips.append(
       makeMiniIcon('layers'),

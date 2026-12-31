@@ -2,7 +2,7 @@
 //! RAII `SuspendGuard` blockers, pre-suspend storage flush handshake, and silent dispatch for `main`.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -75,6 +75,7 @@ struct PowerMemInner {
     flush_waiters: Mutex<HashMap<u64, Arc<(Mutex<bool>, Condvar)>>>,
     resume_paint_waiters: Mutex<HashMap<u64, Arc<(Mutex<bool>, Condvar)>>>,
     silent_waiters: Mutex<Vec<Arc<(Mutex<bool>, Condvar)>>>,
+    low_mem_panels: Mutex<HashSet<String>>,
 }
 
 impl Default for PowerMemInner {
@@ -95,6 +96,7 @@ impl Default for PowerMemInner {
             flush_waiters: Mutex::new(HashMap::new()),
             resume_paint_waiters: Mutex::new(HashMap::new()),
             silent_waiters: Mutex::new(Vec::new()),
+            low_mem_panels: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -509,6 +511,12 @@ fn suspend_webview_async(
     expected_gen: u64,
     update_state: bool,
 ) {
+    if cfg!(debug_assertions) && matches!(target, SuspendTarget::Main) {
+        // Keep `main` out of `TrySuspend()` in `tauri dev` so CLI's injected `autoreload.js`
+        // WebSocket stays connected and does not reload the page 5 s after waking from tray.
+        set_webview_memory_level_checked(app, wv, SuspendTarget::Main, expected_gen, true);
+        return;
+    }
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         ICoreWebView2_19, ICoreWebView2_3,
@@ -734,6 +742,57 @@ fn wait_for_pre_suspend_flush(app: &tauri::AppHandle) {
     }
 }
 
+fn mark_child_panel_low(label: &str) {
+    if let Ok(mut set) = inner().low_mem_panels.lock() {
+        set.insert(label.to_string());
+    }
+}
+
+fn take_child_panel_low(label: &str) -> bool {
+    inner()
+        .low_mem_panels
+        .lock()
+        .map(|mut set| set.remove(label))
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn set_child_panel_memory_normal_nonblocking(wv: &tauri::Webview) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
+    };
+    use wv2_windows_core::Interface;
+
+    let _ = wv.with_webview(move |platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        if let Ok(core_wv) = controller.CoreWebView2()
+            && let Ok(wv19) = core_wv.cast::<ICoreWebView2_19>()
+        {
+            let _ = wv19
+                .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_child_panel_memory_normal_nonblocking(_wv: &tauri::Webview) {}
+
+/// Restores a child web panel from `LOW` to `NORMAL` memory target on demand without blocking.
+/// Instant no-op when the panel is not tracked in `low_mem_panels`.
+pub fn ensure_child_panel_normal(wv: &tauri::Webview) {
+    if !take_child_panel_low(wv.label()) {
+        return;
+    }
+    set_child_panel_memory_normal_nonblocking(wv);
+}
+
+/// Removes a closed/destroyed child web panel ID from `low_mem_panels`.
+pub fn forget_child_panel(label: &str) {
+    if let Ok(mut set) = inner().low_mem_panels.lock() {
+        set.remove(label);
+    }
+}
+
 pub fn on_main_hidden(app: &tauri::AppHandle) {
     if crate::media_audio::is_main_window_visible() || is_main_hwnd_visible(app) {
         return;
@@ -749,6 +808,7 @@ pub fn on_main_hidden(app: &tauri::AppHandle) {
             let target = if wv.label() == "main" {
                 SuspendTarget::Main
             } else {
+                mark_child_panel_low(wv.label());
                 SuspendTarget::ChildPanel
             };
             set_webview_memory_level_checked(app, &wv, target, expected_gen, true);
@@ -791,15 +851,13 @@ pub fn on_main_hidden(app: &tauri::AppHandle) {
                 return;
             }
 
+            // Only hard-suspend `main`; child web panels stay in soft LOW memory to avoid
+            // blocking the shared STA UI thread on cross-environment COM resume after paging.
             if let Some(main_win) = app_clone.get_window("main") {
                 for wv in main_win.webviews() {
-                    let is_main = wv.label() == "main";
-                    let target = if is_main {
-                        SuspendTarget::Main
-                    } else {
-                        SuspendTarget::ChildPanel
-                    };
-                    suspend_webview_async(&app_clone, &wv, target, expected_gen, is_main);
+                    if wv.label() == "main" {
+                        suspend_webview_async(&app_clone, &wv, SuspendTarget::Main, expected_gen, true);
+                    }
                 }
             } else if let Some(main_wv) = app_clone.get_webview("main") {
                 suspend_webview_async(&app_clone, &main_wv, SuspendTarget::Main, expected_gen, true);
@@ -835,14 +893,10 @@ pub fn on_main_shown(app: &tauri::AppHandle) -> (bool, Option<Arc<(Mutex<bool>, 
 
     if let Some(main_win) = app.get_window("main") {
         for wv in main_win.webviews() {
-            let is_main = wv.label() == "main";
-            let (sig, wv_bg) = if is_main {
+            if wv.label() == "main" {
                 signaled_main = true;
-                (barrier.clone(), Some(bg_rgb))
-            } else {
-                (None, None)
-            };
-            resume_webview_nonblocking(&wv, is_main, wv_bg, sig);
+                resume_webview_nonblocking(&wv, true, Some(bg_rgb), barrier.clone());
+            }
         }
     } else if let Some(main_wv) = app.get_webview("main") {
         signaled_main = true;
@@ -979,6 +1033,9 @@ pub fn resume_all_for_exit(app: &tauri::AppHandle) {
     inner().main_wake_seq.fetch_add(1, Ordering::SeqCst);
     cancel_and_uncloak_main(app);
     inner().main_controller_hidden.store(false, Ordering::SeqCst);
+    if let Ok(mut set) = inner().low_mem_panels.lock() {
+        set.clear();
+    }
     set_main_level(WebViewPowerLevel::Active);
     set_qc_level(WebViewPowerLevel::Active);
 
@@ -1138,5 +1195,22 @@ mod tests {
         // Second signal for already-removed gen returns false.
         assert!(!super::signal_resume_paint_waiter(g1));
         super::unregister_resume_paint_waiter(g2);
+    }
+
+    #[test]
+    fn low_mem_panels_tracks_single_take_and_forget() {
+        let pid = std::process::id();
+        let p1 = format!("test_low_mem_1_{pid}");
+        let p2 = format!("test_low_mem_2_{pid}");
+
+        super::mark_child_panel_low(&p1);
+        super::mark_child_panel_low(&p2);
+
+        assert!(super::take_child_panel_low(&p1));
+        assert!(!super::take_child_panel_low(&p1));
+
+        super::forget_child_panel(&p2);
+        assert!(!super::take_child_panel_low(&p2));
+        super::forget_child_panel(&p2);
     }
 }

@@ -203,6 +203,7 @@ export function initAiDrawer(getActiveSpaceId) {
 
   const state = loadDrawerState();
   const createdIds = new Set();
+  const loadedAiIds = new Set();
   const sleptProviders = new Set();
   const providerHiddenSince = new Map();
   let autoSleepEnabled = Boolean(window.__slateAutoSleepWebPanels);
@@ -278,12 +279,14 @@ export function initAiDrawer(getActiveSpaceId) {
     if (sleepBtn) sleepBtn.hidden = isLocal;
     if (isLocal) {
       if (sleepOverlayEl) sleepOverlayEl.hidden = true;
-      if (skeletonEl) skeletonEl.hidden = false;
+      if (skeletonEl) skeletonEl.hidden = true;
       return;
     }
+    const prov = PROVIDERS[state.provider];
     const sleeping = sleptProviders.has(state.provider);
+    const loaded = Boolean(prov?.id && createdIds.has(prov.id) && loadedAiIds.has(prov.id));
     if (sleepOverlayEl) sleepOverlayEl.hidden = !sleeping;
-    if (skeletonEl) skeletonEl.hidden = sleeping;
+    if (skeletonEl) skeletonEl.hidden = !isOpen || sleeping || loaded;
     sleepBtn?.classList.toggle('is-active', sleeping);
   };
 
@@ -324,6 +327,7 @@ export function initAiDrawer(getActiveSpaceId) {
       queueAiInvoke('remove_web_panel', { id: prov.id });
       createdIds.delete(prov.id);
     }
+    loadedAiIds.delete(prov.id);
     providerHiddenSince.delete(prov.id);
     sleptProviders.add(providerKey);
     syncAutoSleepTimer();
@@ -336,6 +340,7 @@ export function initAiDrawer(getActiveSpaceId) {
       if (pKey) sleptProviders.add(pKey);
     }
     createdIds.clear();
+    loadedAiIds.clear();
     providerHiddenSince.clear();
     if (state.provider !== 'local') sleptProviders.add(state.provider);
     syncSleepPlaceholderUi();
@@ -521,6 +526,7 @@ export function initAiDrawer(getActiveSpaceId) {
 
     isOpen = true;
     drawerEl.classList.add('is-open');
+    syncSleepPlaceholderUi();
     edgeTriggerEl.classList.add('is-hidden');
     toggleBtn?.classList.add('is-active');
     syncCssWidth();
@@ -565,6 +571,7 @@ export function initAiDrawer(getActiveSpaceId) {
 
     isOpen = false;
     drawerEl.classList.remove('is-open');
+    syncSleepPlaceholderUi();
     edgeTriggerEl.classList.remove('is-hidden');
     toggleBtn?.classList.remove('is-active');
     syncCssWidth();
@@ -610,6 +617,7 @@ export function initAiDrawer(getActiveSpaceId) {
       const wasOpen = isOpen;
       isOpen = false;
       drawerEl.classList.remove('is-open');
+      syncSleepPlaceholderUi();
       edgeTriggerEl.classList.add('is-hidden');
       toggleBtn?.classList.remove('is-active');
 
@@ -814,6 +822,8 @@ export function initAiDrawer(getActiveSpaceId) {
     }
     const prov = PROVIDERS[state.provider];
     if (prov?.id && createdIds.has(prov.id)) {
+      loadedAiIds.delete(prov.id);
+      syncSleepPlaceholderUi();
       queueAiInvoke('reload_web_panel', { id: prov.id });
     } else if (isOpen) {
       syncDrawerWebView();
@@ -1095,6 +1105,18 @@ export function initAiDrawer(getActiveSpaceId) {
       else if (btn.dataset.state === 'error') btn.textContent = t('common.error');
       else btn.textContent = t('common.copy');
     });
+  });
+
+  window.__TAURI__?.event?.listen?.('slate:webpanel-status', (ev) => {
+    const payload = ev?.payload;
+    const panelId = String(payload?.panelId || '');
+    if (!CLOUD_IDS.includes(panelId)) return;
+    if (payload.status === 'loaded') {
+      loadedAiIds.add(panelId);
+    } else if (payload.status === 'loading') {
+      loadedAiIds.delete(panelId);
+    }
+    syncSleepPlaceholderUi();
   });
 
   window.__TAURI__?.event?.listen?.('slate:open-ai-with-text', (ev) => {

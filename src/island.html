@@ -90,6 +90,11 @@
       transition: opacity 240ms var(--ease-smooth), transform 240ms var(--ease-smooth);
       pointer-events: none;
     }
+    .island-capsule.is-measuring,
+    .island-capsule.is-measuring * {
+      transition: none !important;
+      transform: none !important;
+    }
     .island-main {
       display: flex;
       flex-direction: column;
@@ -970,7 +975,7 @@
       overflow-y: hidden;
     }
     .island-capsule.is-sys-notif.notif-expanded .island-sys-body {
-      max-height: 90px;
+      max-height: 200px;
       overflow-y: auto;
       overscroll-behavior: contain;
       padding-right: 4px;
@@ -1242,9 +1247,10 @@
       color: #9ca3af;
       line-height: 1.35;
       display: -webkit-box;
-      -webkit-line-clamp: 2;
+      -webkit-line-clamp: 5;
       -webkit-box-orient: vertical;
       overflow: hidden;
+      word-break: break-word;
     }
     .island-toast-actions {
       display: flex;

@@ -3246,6 +3246,7 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
 }
 
 .ai-drawer-webhost[hidden],
+.ai-webhost-skeleton[hidden],
 .ai-drawer-local[hidden],
 .ai-local-port-popover[hidden] {
   display: none !important;
@@ -3276,6 +3277,10 @@ body.ai-drawer-resizing .ai-drawer-resizer::after {
   color: #a5b4fc;
   background: rgba(99, 102, 241, 0.14);
   border: 1px solid rgba(129, 140, 248, 0.3);
+  animation: none;
+}
+
+body:not(.slate-sleeping) .ai-drawer.is-open .ai-drawer-webhost:not([hidden]) .ai-webhost-skeleton:not([hidden]) .ai-skeleton-orbit {
   animation: aiSkeletonPulse 1.8s ease-in-out infinite;
 }
 

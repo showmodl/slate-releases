@@ -293,6 +293,7 @@ fn capture_prev_foreground_hwnd(app: &tauri::AppHandle) {
     unsafe {
         let fg = GetForegroundWindow();
         if (fg.0 as isize) == 0 {
+            PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
             return;
         }
         let mut fg_pid: u32 = 0;
@@ -302,12 +303,12 @@ fn capture_prev_foreground_hwnd(app: &tauri::AppHandle) {
             PREV_FOREGROUND_HWND.store(fg.0 as isize, Ordering::SeqCst);
             return;
         }
-        if let Some(main_win) = app.get_window("main") {
-            if let Ok(main_hwnd) = main_win.hwnd() {
-                if (main_hwnd.0 as isize) == (fg.0 as isize) {
-                    PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
-                }
-            }
+        let is_island_fg = app
+            .get_webview_window(ISLAND_LABEL)
+            .and_then(|w| w.hwnd().ok())
+            .is_some_and(|h| (h.0 as isize) == (fg.0 as isize));
+        if !is_island_fg {
+            PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
         }
     }
 }
@@ -316,11 +317,10 @@ fn capture_prev_foreground_hwnd(app: &tauri::AppHandle) {
 fn capture_prev_foreground_hwnd(_app: &tauri::AppHandle) {}
 
 #[cfg(windows)]
-fn restore_prev_foreground_hwnd_if_needed(restore_focus: bool) {
+fn restore_prev_foreground_hwnd_if_needed(app: &tauri::AppHandle, restore_focus: bool) {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+        GetForegroundWindow, IsWindow, SetForegroundWindow,
     };
 
     let prev_raw = PREV_FOREGROUND_HWND.swap(0, Ordering::SeqCst);
@@ -328,14 +328,18 @@ fn restore_prev_foreground_hwnd_if_needed(restore_focus: bool) {
         return;
     }
 
+    let island_hwnd_raw = app
+        .get_webview_window(ISLAND_LABEL)
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize);
+
     unsafe {
         let fg = GetForegroundWindow();
-        if (fg.0 as isize) != 0 {
-            let mut fg_pid: u32 = 0;
-            let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-            if fg_pid != GetCurrentProcessId() {
-                return;
-            }
+        let fg_raw = fg.0 as isize;
+        // Only hand focus back when Dynamic Island itself currently owns foreground;
+        // never steal focus away from `main`, `quick_capture`, or another app.
+        if fg_raw == 0 || Some(fg_raw) != island_hwnd_raw || Some(prev_raw) == island_hwnd_raw {
+            return;
         }
         let target = HWND(prev_raw as _);
         if IsWindow(target).as_bool() {
@@ -345,8 +349,34 @@ fn restore_prev_foreground_hwnd_if_needed(restore_focus: bool) {
 }
 
 #[cfg(not(windows))]
-fn restore_prev_foreground_hwnd_if_needed(_restore_focus: bool) {
+fn restore_prev_foreground_hwnd_if_needed(_app: &tauri::AppHandle, _restore_focus: bool) {
     PREV_FOREGROUND_HWND.store(0, Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+fn sync_island_webview_bounds_noactivate(
+    win: &tauri::WebviewWindow,
+    phys_w: u32,
+    phys_h: u32,
+) {
+    let target_w = phys_w as i32;
+    let target_h = phys_h as i32;
+    let _ = win.with_webview(move |platform_wv| unsafe {
+        let controller = platform_wv.controller();
+        let mut bounds = std::mem::zeroed();
+        let _ = controller.Bounds(&mut bounds);
+        if bounds.left != 0
+            || bounds.top != 0
+            || bounds.right != target_w
+            || bounds.bottom != target_h
+        {
+            bounds.left = 0;
+            bounds.top = 0;
+            bounds.right = target_w;
+            bounds.bottom = target_h;
+            let _ = controller.SetBounds(bounds);
+        }
+    });
 }
 
 #[cfg(windows)]
@@ -356,13 +386,6 @@ fn show_window_noactivate_rect(win: &tauri::WebviewWindow, rect: Option<(i32, i3
         SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
     };
-
-    if let Some((x, y, phys_w, phys_h)) = rect {
-        let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
-            phys_w, phys_h,
-        )));
-        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
-    }
 
     if let Ok(raw_hwnd) = win.hwnd() {
         let hwnd = HWND(raw_hwnd.0 as _);
@@ -392,6 +415,9 @@ fn show_window_noactivate_rect(win: &tauri::WebviewWindow, rect: Option<(i32, i3
                 }
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        if let Some((_, _, phys_w, phys_h)) = rect {
+            sync_island_webview_bounds_noactivate(win, phys_w, phys_h);
         }
         return;
     }
@@ -456,6 +482,7 @@ fn apply_island_rect_noactivate(
                 SWP_NOACTIVATE | SWP_NOZORDER,
             );
         }
+        sync_island_webview_bounds_noactivate(win, phys_w, phys_h);
     } else {
         let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
             phys_w, phys_h,
@@ -574,7 +601,7 @@ pub fn hide_island_for_app(app: &tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     };
     // Must restore foreground BEFORE hiding our window so Windows grants SetForegroundWindow.
-    restore_prev_foreground_hwnd_if_needed(true);
+    restore_prev_foreground_hwnd_if_needed(app, true);
     hide_window_win32(&win);
     ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
     resize_island_noactivate(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
@@ -597,7 +624,7 @@ pub fn hide_dynamic_island_after_toast_internal(
         crate::power_mem::on_island_hidden(app);
         return Ok(());
     };
-    restore_prev_foreground_hwnd_if_needed(restore_focus);
+    restore_prev_foreground_hwnd_if_needed(app, restore_focus);
     hide_window_win32(&win);
     ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
     SYS_NOTIF_ACTIVE.store(false, Ordering::SeqCst);
@@ -627,6 +654,7 @@ pub fn push_system_notification(
     };
 
     SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
+    capture_prev_foreground_hwnd(app);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
     if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) || !win.is_visible().unwrap_or(false) {
         crate::power_mem::on_island_shown(app);
@@ -1112,7 +1140,7 @@ pub fn island_notification_action(
             if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
                 apply_island_input_mode(&win, IslandInputMode::ClickThrough);
             }
-            restore_prev_foreground_hwnd_if_needed(true);
+            restore_prev_foreground_hwnd_if_needed(&app, true);
             push_power_info(&app, "snoozed:15");
         }
         "power_cancel" => {
@@ -1120,7 +1148,7 @@ pub fn island_notification_action(
             if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
                 apply_island_input_mode(&win, IslandInputMode::ClickThrough);
             }
-            restore_prev_foreground_hwnd_if_needed(true);
+            restore_prev_foreground_hwnd_if_needed(&app, true);
             push_power_info(&app, "cancelled");
         }
         "ocr_to_note" => {
@@ -1144,7 +1172,7 @@ pub fn island_notification_action(
             if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
                 apply_island_input_mode(&win, IslandInputMode::ClickThrough);
             }
-            restore_prev_foreground_hwnd_if_needed(true);
+            restore_prev_foreground_hwnd_if_needed(&app, true);
             let _ = push_notification_internal(
                 &app,
                 IslandNotificationPayload {
@@ -1273,6 +1301,7 @@ pub fn drain_pending_system_notifications(
     if !drained.is_empty() && !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
         if let Some(win) = app.get_webview_window(ISLAND_LABEL) {
             SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
+            capture_prev_foreground_hwnd(&app);
             crate::power_mem::on_island_shown(&app);
             apply_island_input_mode(&win, IslandInputMode::Interactive);
             let rect =

@@ -356,6 +356,10 @@ mod win_surface {
         DwmSetWindowAttribute, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWINDOWATTRIBUTE,
         DWMWA_WINDOW_CORNER_PREFERENCE, DWM_WINDOW_CORNER_PREFERENCE,
     };
+    use windows::Win32::Graphics::Gdi::{
+        CreateRectRgn, DeleteObject, GetWindowRgnBox, SetWindowRgn, HGDIOBJ, HRGN, RGN_ERROR,
+        SIMPLEREGION,
+    };
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -424,6 +428,31 @@ mod win_surface {
                 (&pref as *const DWM_WINDOW_CORNER_PREFERENCE).cast::<c_void>(),
                 std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
             );
+            let mut rgn_box = RECT::default();
+            if square {
+                let mut rect = RECT::default();
+                if GetWindowRect(hwnd, &mut rect).is_ok() {
+                    let w = rect.right - rect.left;
+                    let h = rect.bottom - rect.top;
+                    if w > 0 && h > 0 {
+                        let cur_type = GetWindowRgnBox(hwnd, &mut rgn_box);
+                        let already_rect = cur_type == SIMPLEREGION
+                            && rgn_box.left == 0
+                            && rgn_box.top == 0
+                            && rgn_box.right == w
+                            && rgn_box.bottom == h;
+                        if !already_rect {
+                            let rgn = CreateRectRgn(0, 0, w, h);
+                            if !rgn.is_invalid() && SetWindowRgn(hwnd, rgn, true) == 0 {
+                                // Only delete when SetWindowRgn fails; otherwise Windows owns `rgn`.
+                                let _ = DeleteObject(HGDIOBJ(rgn.0));
+                            }
+                        }
+                    }
+                }
+            } else if GetWindowRgnBox(hwnd, &mut rgn_box) != RGN_ERROR {
+                let _ = SetWindowRgn(hwnd, HRGN::default(), true);
+            }
         }
     }
 

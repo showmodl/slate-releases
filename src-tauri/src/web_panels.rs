@@ -2155,6 +2155,7 @@ fn update_existing_panel(
             let mut entries = state.lock_entries()?;
             entries.remove(&id);
         }
+        crate::power_mem::forget_child_panel(&id);
         wv.close().map_err(|e| e.to_string())?;
         invalidate_main_window(app);
         return create_child_panel(
@@ -2244,6 +2245,7 @@ fn update_existing_panel(
     }
 
     disable_webview_dwm_shadow(wv);
+    crate::power_mem::ensure_child_panel_normal(wv);
     // Critical for Windows WebView2: show() MUST precede set_position() and set_size().
     wv.show().map_err(|e| e.to_string())?;
     wv.set_position(bounds.position())
@@ -2482,6 +2484,7 @@ pub fn set_web_panel_visible(
                 .ok()
                 .and_then(|entries| entries.get(&id).map(|e| e.bounds));
             disable_webview_dwm_shadow(&wv);
+            crate::power_mem::ensure_child_panel_normal(&wv);
             wv.show().map_err(|e| e.to_string())?;
             if let Some(bounds) = saved_bounds {
                 let _ = wv.set_position(bounds.position());
@@ -2643,6 +2646,7 @@ pub fn remove_web_panel(
         let mut entries = state.lock_entries()?;
         entries.remove(&id);
     }
+    crate::power_mem::forget_child_panel(&id);
 
     if let Some(wv) = app.get_webview(&id) {
         let _ = wv.hide();
@@ -2672,13 +2676,23 @@ pub fn close_web_panels_except(
         }
     }
 
-    {
+    let evicted_ids: Vec<String> = {
         let mut entries = state.lock_entries()?;
+        let evicted: Vec<String> = entries
+            .keys()
+            .filter(|id| !keep.contains(id.as_str()))
+            .cloned()
+            .collect();
         entries.retain(|id, _| keep.contains(id.as_str()));
+        evicted
+    };
+    for id in evicted_ids {
+        crate::power_mem::forget_child_panel(&id);
     }
 
     let mut closed = 0usize;
     for wv in to_close {
+        crate::power_mem::forget_child_panel(wv.label());
         let _ = wv.hide();
         if wv.close().is_ok() {
             closed += 1;

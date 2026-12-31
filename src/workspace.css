@@ -1290,7 +1290,7 @@ body.slate-resizing {
   cursor: default;
 }
 
-.webclip-tool-btn.is-loading svg {
+body:not(.slate-sleeping) .workspace-view.active .webclip-tool-btn.is-loading svg {
   animation: webSpin 0.85s linear infinite;
 }
 
@@ -1705,6 +1705,10 @@ body.slate-resizing {
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.14);
   border-top-color: rgba(var(--accent-rgb, 99, 102, 241), 0.9);
+  animation: none;
+}
+
+body:not(.slate-sleeping) .workspace-view.active .web-loading-state:not([hidden]) .web-loading-spinner {
   animation: webSpin 0.8s linear infinite;
 }
 

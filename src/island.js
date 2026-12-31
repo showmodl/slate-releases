@@ -22,6 +22,7 @@ const ACCORDION_MS = 280;
 const RECENT_AUDIBLE_MS = 15000;
 const ISLAND_WIDTH = 452;
 const BASE_ISLAND_HEIGHT = 104;
+const NOTIF_MAX_HEIGHT = 350;
 const HEIGHT_BUFFER_PX = 4;
 const LAST_WORKSPACE_KEY = 'slate_last_workspace';
 const SPACE_THEMES_KEY = 'slate_space_themes';
@@ -64,6 +65,7 @@ function syncAccentFromStorage(overrideHex = null) {
 
 document.addEventListener('DOMContentLoaded', async () => {
   const capsule = document.getElementById('island-capsule');
+  const stageEl = capsule?.parentElement || document.querySelector('.island-stage');
   const mainEl = document.getElementById('island-main');
   const dotEl = document.getElementById('island-dot');
   const titleEl = document.getElementById('island-title');
@@ -131,6 +133,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let accordionRafId = null;
   let toastRafId = null;
   let toastHeightRafId = null;
+  let capsuleResizeRafId = null;
   let powerWarningTickTimer = null;
   let currentWindowHeight = BASE_ISLAND_HEIGHT;
 
@@ -370,6 +373,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       cancelAnimationFrame(toastHeightRafId);
       toastHeightRafId = null;
     }
+    if (capsuleResizeRafId !== null) {
+      cancelAnimationFrame(capsuleResizeRafId);
+      capsuleResizeRafId = null;
+    }
   };
 
   const clearTimers = () => {
@@ -480,15 +487,99 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
-  const measureToastHeight = () => {
-    const capH = capsule ? Math.max(capsule.offsetHeight, capsule.scrollHeight) : 0;
-    const toastH = toastViewEl ? Math.max(toastViewEl.offsetHeight, toastViewEl.scrollHeight) : 0;
-    const rawH = Math.max(capH, toastH > 20 ? toastH + 26 : 0);
-    if (rawH > 20) {
-      return Math.max(72, Math.min(260, Math.ceil(rawH) + HEIGHT_BUFFER_PX));
+  const measureCapsuleWindowHeight = (maxCap = NOTIF_MAX_HEIGHT, minCap = 72) => {
+    if (!capsule) return BASE_ISLAND_HEIGHT + HEIGHT_BUFFER_PX;
+    const rectH = Math.max(
+      capsule.getBoundingClientRect().height || 0,
+      capsule.offsetHeight || 0,
+    );
+    let stagePad = 3;
+    if (stageEl) {
+      const cs = getComputedStyle(stageEl);
+      stagePad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    }
+    if (rectH > 20) {
+      return Math.max(minCap, Math.min(maxCap, Math.ceil(rectH + stagePad) + HEIGHT_BUFFER_PX));
     }
     return BASE_ISLAND_HEIGHT + HEIGHT_BUFFER_PX;
   };
+
+  const measureToastHeight = () => {
+    const capWindowH = measureCapsuleWindowHeight(NOTIF_MAX_HEIGHT, 72);
+    const toastH = toastViewEl ? Math.max(toastViewEl.offsetHeight, toastViewEl.scrollHeight) : 0;
+    if (toastH > 20) {
+      return Math.max(
+        capWindowH,
+        Math.min(NOTIF_MAX_HEIGHT, Math.ceil(toastH + 29) + HEIGHT_BUFFER_PX),
+      );
+    }
+    return capWindowH;
+  };
+
+  if (typeof ResizeObserver === 'function' && capsule) {
+    const capsuleResizeObserver = new ResizeObserver(() => {
+      if (
+        islandSleeping
+        || !isVisible
+        || isHiding
+        || toastClosing
+        || activeLayer === 'none'
+        || capsule.classList.contains('is-measuring')
+      ) {
+        return;
+      }
+      if (capsuleResizeRafId !== null) return;
+      capsuleResizeRafId = requestAnimationFrame(() => {
+        capsuleResizeRafId = null;
+        if (
+          islandSleeping
+          || !isVisible
+          || isHiding
+          || toastClosing
+          || activeLayer === 'none'
+          || capsule.classList.contains('is-measuring')
+        ) {
+          return;
+        }
+        if (activeLayer === 'sys-notif') {
+          updateSysScrollFade();
+          const nextH = measureCapsuleWindowHeight(NOTIF_MAX_HEIGHT, 78);
+          if (
+            Math.abs(nextH - currentWindowHeight) >= 2
+            && (nextH > currentWindowHeight || windowShrinkTimer === null)
+          ) {
+            currentWindowHeight = nextH;
+            invoke('set_island_notification_mode', {
+              active: true,
+              expanded: sysNotifExpanded,
+              height: nextH,
+            }).catch(() => {});
+          }
+        } else if (activeLayer === 'toast') {
+          const nextH = measureToastHeight();
+          if (Math.abs(nextH - currentWindowHeight) >= 2) {
+            currentWindowHeight = nextH;
+            invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: nextH }).catch(() => {});
+          }
+        } else if (activeLayer === 'media') {
+          const nextH = measureCapsuleWindowHeight(460, 72);
+          if (
+            nextH - currentWindowHeight >= 2
+            || (windowShrinkTimer === null
+              && accordionRafId === null
+              && !isMixerOpen
+              && !isDevicesOpen
+              && !isAwakeOpen
+              && Math.abs(nextH - currentWindowHeight) >= 2)
+          ) {
+            currentWindowHeight = nextH;
+            invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: nextH }).catch(() => {});
+          }
+        }
+      });
+    });
+    capsuleResizeObserver.observe(capsule);
+  }
 
   const setLayerDom = (layer) => {
     activeLayer = layer;
@@ -1055,7 +1146,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     isAwakeOpen = false;
     isPointerInside = false;
 
-    document.body.classList.remove('slate-sleeping');
+    // Measure with transitions disabled so final wrapped text height is accurate immediately.
+    capsule.classList.add('is-measuring');
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
     awakeWrapEl?.classList.remove('is-open');
@@ -1090,7 +1182,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       toastProgressEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
     }
 
+    void capsule.offsetWidth;
+    void capsule.offsetHeight;
     const initH = measureToastHeight();
+    capsule.classList.remove('is-measuring');
+    document.body.classList.remove('slate-sleeping');
+    void capsule.offsetHeight;
     currentWindowHeight = initH;
     invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: initH }).catch(() => {});
 
@@ -1494,7 +1591,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     isAwakeOpen = false;
     isPointerInside = false;
 
-    document.body.classList.remove('slate-sleeping');
+    // Keep transitions disabled until width/height are measured at final target width (364/416px).
+    capsule.classList.add('is-measuring');
     mixerWrapEl?.classList.remove('is-open');
     devicesWrapEl?.classList.remove('is-open');
     awakeWrapEl?.classList.remove('is-open');
@@ -1547,12 +1645,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (sysVideoPlayEl) sysVideoPlayEl.hidden = item.mediaKind !== 'video';
     }
 
-    // Measure actual visual line count (> 3 lines => slightly expanded scrollable mode)
+    // Measure actual visual line count (> 3 lines => expanded scrollable mode) at exact 364px width.
     capsule.classList.remove('notif-compact', 'notif-expanded');
     capsule.classList.add('notif-compact');
     let expanded = false;
     if (sysBodyEl) {
       sysBodyEl.classList.add('is-measuring');
+      void capsule.offsetWidth;
       expanded = sysBodyEl.scrollHeight > 58;
       sysBodyEl.classList.remove('is-measuring');
     }
@@ -1565,8 +1664,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     toastLastTick = 0;
     if (sysProgressEl) sysProgressEl.style.transform = 'scaleX(1)';
 
-    const rawH = Math.ceil((sysViewEl ? sysViewEl.scrollHeight : 72) + 28) + 8;
-    const targetH = Math.max(78, Math.min(260, rawH));
+    void capsule.offsetWidth;
+    void capsule.offsetHeight;
+    const targetH = measureCapsuleWindowHeight(NOTIF_MAX_HEIGHT, 78);
+    capsule.classList.remove('is-measuring');
+    document.body.classList.remove('slate-sleeping');
+    void capsule.offsetHeight;
     if (targetH >= currentWindowHeight) {
       currentWindowHeight = targetH;
       invoke('set_island_notification_mode', {
@@ -1583,7 +1686,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       windowShrinkTimer = setTimeout(() => {
         windowShrinkTimer = null;
         if (activeLayer === 'sys-notif' && !toastClosing) {
-          const freshH = Math.max(78, Math.min(260, Math.ceil((sysViewEl ? sysViewEl.scrollHeight : 72) + 28) + 8));
+          const freshH = measureCapsuleWindowHeight(NOTIF_MAX_HEIGHT, 78);
           currentWindowHeight = freshH;
           invoke('set_island_notification_mode', {
             active: true,
@@ -1600,7 +1703,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (activeLayer === 'sys-notif' && !toastClosing) {
         capsule.classList.add('island-visible');
         updateSysScrollFade();
-        const afterH = Math.max(78, Math.min(260, Math.ceil(capsule.offsetHeight) + 8));
+        const afterH = measureCapsuleWindowHeight(NOTIF_MAX_HEIGHT, 78);
         if (afterH > currentWindowHeight) {
           currentWindowHeight = afterH;
           invoke('set_island_notification_mode', {

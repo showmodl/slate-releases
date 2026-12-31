@@ -157,6 +157,7 @@ const pinnedNoteIds = new Set();
 let pinnedNoteListenersBound = false;
 const panelCache = new Map();
 const createdPanels = new Set();
+const panelContentSigMap = new Map();
 const lastRefreshAt = new Map();
 const webClipEditingSet = new Set();
 const webClipAddingTabSet = new Set();
@@ -417,6 +418,7 @@ function removeWebPanel(widgetId) {
   const panelId = getWebPanelId(widgetId);
   panelCache.delete(panelId);
   createdPanels.delete(panelId);
+  panelContentSigMap.delete(panelId);
   lastRefreshAt.delete(widgetId);
   webClipEditingSet.delete(widgetId);
   webClipAddingTabSet.delete(widgetId);
@@ -454,13 +456,10 @@ function syncPanelVisibility(panelId, payload, widgetId = null) {
   if (unchanged) return;
 
   const isWebClip = Boolean(widgetId);
+  const contentSig = `${payload.url || ''}\0${payload.clipSelector || ''}\0${payload.clipActions || ''}\0${payload.clipProfile || ''}`;
+  const prevSig = panelContentSigMap.get(panelId);
   const urlOrClipChanged =
-    payload.visible &&
-    (!prev ||
-      prev.url !== payload.url ||
-      prev.clipSelector !== payload.clipSelector ||
-      prev.clipActions !== payload.clipActions ||
-      prev.clipProfile !== payload.clipProfile);
+    payload.visible && (!createdPanels.has(panelId) || prevSig !== contentSig);
 
   // Store requested state immediately to deduplicate rAF spam, then reconcile with Rust reply.
   panelCache.set(panelId, payload);
@@ -483,6 +482,7 @@ function syncPanelVisibility(panelId, payload, widgetId = null) {
           return;
         }
         createdPanels.add(panelId);
+        panelContentSigMap.set(panelId, contentSig);
       } else {
         if (panelCache.get(panelId) === payload) {
           panelCache.set(panelId, { ...payload, visible: false });
@@ -494,6 +494,7 @@ function syncPanelVisibility(panelId, payload, widgetId = null) {
         panelCache.delete(panelId);
       }
       createdPanels.delete(panelId);
+      panelContentSigMap.delete(panelId);
       const message = typeof err === 'string' ? err : err?.message || String(err || '');
       if (isWebClip) {
         setWebPanelLoadState(widgetId, { status: 'error', error: message });
@@ -2860,7 +2861,7 @@ function renderWebClipBody(bodyEl, widget, state) {
     const isLoading = !isAdding && !isSleeping && hasUrl && !isError && ls?.status === 'loading';
 
     sleepEl.hidden = !isSleeping;
-    loadingEl.hidden = isAdding || isSleeping || isError;
+    loadingEl.hidden = !isLoading;
     loadingLabel.textContent = widget.data.selector
       ? t('webclip.placeholderLoadingClip')
       : t('webclip.loadingSite');
@@ -3182,6 +3183,7 @@ function renderWebClipBody(bodyEl, widget, state) {
     const panelId = getWebPanelId(widget.id);
     webPanelStatusMap.set(widget.id, { status: 'loading', error: '' });
     panelCache.delete(panelId);
+    panelContentSigMap.delete(panelId);
     updatePlaceholder();
     syncAllWebPanels();
   };

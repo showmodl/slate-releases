@@ -25,6 +25,124 @@ pub struct SweepCandidate {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PocketWindowBinding {
+    pub hwnd: isize,
+    pub exe_name: String,
+    pub exe_path: Option<String>,
+    pub title: String,
+    pub aumid: Option<String>,
+    pub class_name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PocketToggleAction {
+    Unavailable,
+    Dismiss {
+        pocket_hwnd: isize,
+        restore_hwnd: Option<isize>,
+    },
+    Summon {
+        pocket_hwnd: isize,
+        new_prev_hwnd: Option<isize>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PocketMatchCandidate {
+    pub hwnd: isize,
+    pub exe_name: String,
+    pub exe_path: Option<String>,
+    pub aumid: Option<String>,
+    pub class_name: String,
+}
+
+/// Smart `Alt+Q` state machine: dismisses ONLY when pocket window is truly foreground;
+/// if user clicked away to another app, re-summons pocket window and remembers the new `prev_hwnd`.
+pub fn decide_pocket_toggle(
+    resolved_pocket_hwnd: Option<isize>,
+    current_fg_hwnd: isize,
+    current_fg_is_own_pid: bool,
+    saved_prev_hwnd: isize,
+    saved_prev_is_valid_external: bool,
+) -> PocketToggleAction {
+    let Some(pocket_hwnd) = resolved_pocket_hwnd.filter(|&h| h != 0) else {
+        return PocketToggleAction::Unavailable;
+    };
+    if current_fg_hwnd == pocket_hwnd {
+        let restore_hwnd = (saved_prev_hwnd != 0
+            && saved_prev_hwnd != pocket_hwnd
+            && saved_prev_is_valid_external)
+            .then_some(saved_prev_hwnd);
+        PocketToggleAction::Dismiss {
+            pocket_hwnd,
+            restore_hwnd,
+        }
+    } else {
+        let new_prev_hwnd =
+            (current_fg_hwnd != 0 && !current_fg_is_own_pid).then_some(current_fg_hwnd);
+        PocketToggleAction::Summon {
+            pocket_hwnd,
+            new_prev_hwnd,
+        }
+    }
+}
+
+/// Fallback matcher when a pinned pocket window's HWND died (e.g. app restarted).
+/// Priority: exact AUMID -> normalized exe path -> exe name + window class -> exe name.
+pub fn match_pocket_fallback_hwnd(
+    binding: &PocketWindowBinding,
+    candidates: &[PocketMatchCandidate],
+) -> Option<isize> {
+    if let Some(want_aumid) = binding.aumid.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && let Some(found) = candidates.iter().find(|c| {
+            c.aumid
+                .as_deref()
+                .is_some_and(|a| a.eq_ignore_ascii_case(want_aumid))
+        })
+    {
+        return Some(found.hwnd);
+    }
+
+    if let Some(want_path) = binding
+        .exe_path
+        .as_deref()
+        .map(crate::window_focus::norm)
+        .filter(|s| !s.is_empty())
+        && let Some(found) = candidates.iter().find(|c| {
+            c.exe_path
+                .as_deref()
+                .is_some_and(|p| crate::window_focus::norm(p) == want_path)
+        })
+    {
+        return Some(found.hwnd);
+    }
+
+    let want_exe = binding.exe_name.trim().to_ascii_lowercase();
+    if !want_exe.is_empty() {
+        if let Some(want_cls) = binding
+            .class_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && let Some(found) = candidates.iter().find(|c| {
+                c.exe_name.eq_ignore_ascii_case(&want_exe)
+                    && c.class_name.eq_ignore_ascii_case(want_cls)
+            })
+        {
+            return Some(found.hwnd);
+        }
+        if let Some(found) = candidates
+            .iter()
+            .find(|c| c.exe_name.eq_ignore_ascii_case(&want_exe))
+        {
+            return Some(found.hwnd);
+        }
+    }
+    None
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LiveWindowEntry {
     pub hwnd: isize,
     pub pid: u32,
@@ -39,6 +157,7 @@ pub struct LiveWindowEntry {
     pub is_minimized: bool,
     pub is_elevated: bool,
     pub is_current: bool,
+    pub is_pocket: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -48,6 +167,7 @@ pub struct LiveWindowsPayload {
     pub active_hwnd: isize,
     pub swept_count: usize,
     pub sweep_candidate_count: usize,
+    pub pocket_window: Option<PocketWindowBinding>,
 }
 
 fn friendly_app_name(exe_name: &str) -> String {
@@ -272,19 +392,23 @@ pub fn select_windows_to_sweep(
 #[cfg(windows)]
 mod win_switch {
     use super::{
-        parse_window_display_label, select_windows_to_sweep, validate_side_by_side_pair,
-        LiveWindowEntry, LiveWindowsPayload, SweepCandidate,
+        decide_pocket_toggle, match_pocket_fallback_hwnd, parse_window_display_label,
+        select_windows_to_sweep, validate_side_by_side_pair, LiveWindowEntry, LiveWindowsPayload,
+        PocketMatchCandidate, PocketToggleAction, PocketWindowBinding, SweepCandidate,
     };
+    use crate::settings::{PocketWindowPref, SettingsState};
     use crate::window_layouts::target_window_rect_with_dwm_insets;
     use crate::window_manager::{
         collect_work_monitors, enumerate_raw_user_windows, extract_exe_basename, get_mru_hwnds,
-        get_window_rects, is_explorer_file_window_class, is_process_elevated, RectI32, WorkMonitor,
+        get_window_aumid, get_window_class, get_window_rects, get_window_title,
+        is_explorer_file_window_class, is_process_elevated, RectI32, WorkMonitor,
     };
     use std::collections::HashMap;
     use std::ffi::c_void;
     use std::path::Path;
     use std::sync::{Mutex, OnceLock};
     use std::time::Duration;
+    use tauri::Manager;
     use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, HWND, LPARAM, WPARAM};
     use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
     use windows::Win32::System::Threading::{
@@ -299,8 +423,15 @@ mod win_switch {
         WS_THICKFRAME,
     };
 
+    #[derive(Default)]
+    struct PocketRuntimeState {
+        binding: Option<PocketWindowBinding>,
+        prev_hwnd: isize,
+    }
+
     static ICON_PATH_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     static LAST_SWEPT_HWNDS: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
+    static POCKET_STATE: OnceLock<Mutex<PocketRuntimeState>> = OnceLock::new();
 
     fn icon_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
         ICON_PATH_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -308,6 +439,249 @@ mod win_switch {
 
     fn swept_slot() -> &'static Mutex<Vec<isize>> {
         LAST_SWEPT_HWNDS.get_or_init(|| Mutex::new(Vec::new()))
+    }
+
+    fn pocket_slot() -> &'static Mutex<PocketRuntimeState> {
+        POCKET_STATE.get_or_init(|| Mutex::new(PocketRuntimeState::default()))
+    }
+
+    pub fn record_swept_hwnds(hwnds: Vec<isize>) {
+        if let Ok(mut slot) = swept_slot().lock() {
+            *slot = hwnds;
+        }
+    }
+
+    pub fn init_pocket_from_settings(app: &tauri::AppHandle) {
+        let Some(pref) = app
+            .try_state::<SettingsState>()
+            .and_then(|s| s.pocket_window())
+        else {
+            return;
+        };
+        if let Ok(mut st) = pocket_slot().lock() {
+            st.binding = Some(PocketWindowBinding {
+                hwnd: 0,
+                exe_name: pref.exe_name,
+                exe_path: pref.exe_path,
+                title: pref.title,
+                aumid: pref.aumid,
+                class_name: pref.class_name,
+            });
+            st.prev_hwnd = 0;
+        }
+    }
+
+    fn resolve_live_pocket_hwnd() -> (Option<PocketWindowBinding>, Option<isize>) {
+        let binding = match pocket_slot().lock() {
+            Ok(st) => st.binding.clone(),
+            Err(_) => return (None, None),
+        };
+        let Some(mut cur) = binding else {
+            return (None, None);
+        };
+        let own_pid = unsafe { GetCurrentProcessId() };
+        if cur.hwnd != 0 {
+            let hwnd = HWND(cur.hwnd as *mut c_void);
+            let alive = unsafe { IsWindow(hwnd).as_bool() }
+                && !is_splash_popup(hwnd)
+                && window_pid(hwnd) != own_pid;
+            if alive {
+                return (Some(cur.clone()), Some(cur.hwnd));
+            }
+        }
+
+        let want_aumid = cur.aumid.is_some();
+        let candidates: Vec<PocketMatchCandidate> = enumerate_raw_user_windows(true)
+            .into_iter()
+            .filter(|w| !is_splash_popup(w.hwnd))
+            .map(|w| {
+                let exe_name = w
+                    .exe_path
+                    .as_deref()
+                    .map(extract_exe_basename)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| w.class.clone());
+                let aumid = if want_aumid {
+                    get_window_aumid(w.hwnd)
+                } else {
+                    None
+                };
+                PocketMatchCandidate {
+                    hwnd: w.hwnd.0 as isize,
+                    exe_name,
+                    exe_path: w.exe_path,
+                    aumid,
+                    class_name: w.class,
+                }
+            })
+            .collect();
+
+        let matched = match_pocket_fallback_hwnd(&cur, &candidates);
+        cur.hwnd = matched.unwrap_or(0);
+        if let Ok(mut st) = pocket_slot().lock() {
+            if let Some(ref mut b) = st.binding {
+                b.hwnd = cur.hwnd;
+            }
+        }
+        (Some(cur), matched)
+    }
+
+    pub fn get_pocket_window() -> Option<PocketWindowBinding> {
+        resolve_live_pocket_hwnd().0
+    }
+
+    pub fn set_pocket_window(
+        app: &tauri::AppHandle,
+        hwnd_raw: isize,
+    ) -> Result<PocketWindowBinding, String> {
+        if hwnd_raw == 0 {
+            return Err("invalid_hwnd".to_string());
+        }
+        let hwnd = HWND(hwnd_raw as *mut c_void);
+        if !unsafe { IsWindow(hwnd).as_bool() } {
+            return Err("window_closed".to_string());
+        }
+        let pid = window_pid(hwnd);
+        if pid == 0 || pid == unsafe { GetCurrentProcessId() } {
+            return Err("invalid_window".to_string());
+        }
+
+        let class_name = get_window_class(hwnd);
+        let title = get_window_title(hwnd);
+        let aumid = get_window_aumid(hwnd);
+        let exe_path = enumerate_raw_user_windows(true)
+            .into_iter()
+            .find(|w| w.hwnd.0 as isize == hwnd_raw)
+            .and_then(|w| w.exe_path);
+        let exe_name = exe_path
+            .as_deref()
+            .map(extract_exe_basename)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| class_name.clone());
+
+        let binding = PocketWindowBinding {
+            hwnd: hwnd_raw,
+            exe_name: exe_name.clone(),
+            exe_path: exe_path.clone(),
+            title: title.clone(),
+            aumid: aumid.clone(),
+            class_name: (!class_name.is_empty()).then_some(class_name),
+        };
+        if let Ok(mut st) = pocket_slot().lock() {
+            st.binding = Some(binding.clone());
+            st.prev_hwnd = 0;
+        }
+        let _ = crate::settings::set_pocket_window_pref(
+            app,
+            Some(PocketWindowPref {
+                exe_name,
+                exe_path,
+                aumid,
+                class_name: binding.class_name.clone(),
+                title,
+            }),
+        );
+        Ok(binding)
+    }
+
+    pub fn clear_pocket_window(app: &tauri::AppHandle) -> Result<(), String> {
+        if let Ok(mut st) = pocket_slot().lock() {
+            st.binding = None;
+            st.prev_hwnd = 0;
+        }
+        crate::settings::set_pocket_window_pref(app, None)
+    }
+
+    fn show_pocket_hint(app: &tauri::AppHandle, title: &str, subtitle: &str) {
+        crate::island::push_pocket_hint_toast(app, title.to_string(), subtitle.to_string());
+    }
+
+    pub fn toggle_pocket_window_for_hotkey(app: &tauri::AppHandle) -> Result<String, String> {
+        let lang = crate::settings::app_effective_language(app);
+        let (binding_opt, resolved_hwnd) = resolve_live_pocket_hwnd();
+        let Some(binding) = binding_opt else {
+            let (t, s) = match lang.as_str() {
+                "en" => ("Pocket window not set", "Pin any window in Alt+Space"),
+                "uk" => ("Кишенькове вікно не задано", "Закріпіть вікно в Alt+Space"),
+                _ => ("Карманное окно не задано", "Закрепите окно в Alt+Space"),
+            };
+            show_pocket_hint(app, t, s);
+            return Ok("unassigned".to_string());
+        };
+        if resolved_hwnd.is_none() {
+            let app_label = if binding.exe_name.is_empty() {
+                binding.title.as_str()
+            } else {
+                binding.exe_name.as_str()
+            };
+            let (t, s) = match lang.as_str() {
+                "en" => ("Pocket app is closed", app_label),
+                "uk" => ("Програму закрито", app_label),
+                _ => ("Приложение закрыто", app_label),
+            };
+            show_pocket_hint(app, t, s);
+            return Ok("closed".to_string());
+        }
+
+        let own_pid = unsafe { GetCurrentProcessId() };
+        let fg = unsafe { GetForegroundWindow() };
+        let fg_raw = fg.0 as isize;
+        let fg_is_own = fg_raw != 0 && window_pid(fg) == own_pid;
+        let saved_prev = pocket_slot().lock().map(|s| s.prev_hwnd).unwrap_or(0);
+        let saved_prev_valid = if saved_prev != 0 {
+            let prev_hwnd = HWND(saved_prev as *mut c_void);
+            unsafe {
+                IsWindow(prev_hwnd).as_bool()
+                    && IsWindowVisible(prev_hwnd).as_bool()
+                    && window_pid(prev_hwnd) != own_pid
+            }
+        } else {
+            false
+        };
+
+        match decide_pocket_toggle(
+            resolved_hwnd,
+            fg_raw,
+            fg_is_own,
+            saved_prev,
+            saved_prev_valid,
+        ) {
+            PocketToggleAction::Unavailable => Ok("closed".to_string()),
+            PocketToggleAction::Dismiss {
+                pocket_hwnd,
+                restore_hwnd,
+            } => {
+                if let Ok(mut st) = pocket_slot().lock() {
+                    st.prev_hwnd = 0;
+                }
+                let p_hwnd = HWND(pocket_hwnd as *mut c_void);
+                unsafe {
+                    let _ = ShowWindowAsync(p_hwnd, SW_MINIMIZE);
+                }
+                if let Some(prev) = restore_hwnd {
+                    let _ = focus_live_window(prev);
+                }
+                Ok("dismissed".to_string())
+            }
+            PocketToggleAction::Summon {
+                pocket_hwnd,
+                new_prev_hwnd,
+            } => {
+                if let Some(prev) = new_prev_hwnd
+                    && let Ok(mut st) = pocket_slot().lock()
+                {
+                    st.prev_hwnd = prev;
+                }
+                let p_hwnd = HWND(pocket_hwnd as *mut c_void);
+                if unsafe { IsIconic(p_hwnd).as_bool() && !IsHungAppWindow(p_hwnd).as_bool() } {
+                    unsafe {
+                        let _ = ShowWindowAsync(p_hwnd, SW_RESTORE);
+                    }
+                }
+                focus_live_window(pocket_hwnd)?;
+                Ok("summoned".to_string())
+            }
+        }
     }
 
     fn is_splash_popup(hwnd: HWND) -> bool {
@@ -389,6 +763,7 @@ mod win_switch {
 
     pub fn list_live_windows(app: &tauri::AppHandle) -> LiveWindowsPayload {
         let active_hwnd = crate::quick_capture::last_external_hwnd();
+        let (pocket_window, pocket_hwnd_live) = resolve_live_pocket_hwnd();
         let mru = get_mru_hwnds();
         let mru_pos: HashMap<isize, usize> =
             mru.iter().enumerate().map(|(i, &h)| (h, i)).collect();
@@ -468,6 +843,7 @@ mod win_switch {
                 is_minimized: w.is_iconic,
                 is_elevated,
                 is_current: active_hwnd != 0 && hwnd_raw == active_hwnd,
+                is_pocket: pocket_hwnd_live.is_some_and(|p| p == hwnd_raw),
             });
         }
 
@@ -507,6 +883,7 @@ mod win_switch {
             active_hwnd,
             swept_count,
             sweep_candidate_count,
+            pocket_window,
         }
     }
 
@@ -732,8 +1109,25 @@ mod win_switch {
 
 #[cfg(not(windows))]
 mod win_switch {
-    use super::LiveWindowsPayload;
+    use super::{LiveWindowsPayload, PocketWindowBinding};
 
+    pub fn record_swept_hwnds(_hwnds: Vec<isize>) {}
+    pub fn init_pocket_from_settings(_app: &tauri::AppHandle) {}
+    pub fn get_pocket_window() -> Option<PocketWindowBinding> {
+        None
+    }
+    pub fn set_pocket_window(
+        _app: &tauri::AppHandle,
+        _hwnd_raw: isize,
+    ) -> Result<PocketWindowBinding, String> {
+        Err("windows_only".to_string())
+    }
+    pub fn clear_pocket_window(_app: &tauri::AppHandle) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn toggle_pocket_window_for_hotkey(_app: &tauri::AppHandle) -> Result<String, String> {
+        Err("windows_only".to_string())
+    }
     pub fn list_live_windows(_app: &tauri::AppHandle) -> LiveWindowsPayload {
         LiveWindowsPayload::default()
     }
@@ -805,11 +1199,49 @@ pub fn undo_sweep_windows() -> Result<usize, String> {
     Ok(win_switch::undo_sweep_windows())
 }
 
+pub fn init_pocket_from_settings(app: &tauri::AppHandle) {
+    win_switch::init_pocket_from_settings(app);
+}
+
+pub fn record_swept_hwnds(hwnds: Vec<isize>) {
+    win_switch::record_swept_hwnds(hwnds);
+}
+
+pub fn toggle_pocket_window_for_hotkey(app: &tauri::AppHandle) -> Result<String, String> {
+    win_switch::toggle_pocket_window_for_hotkey(app)
+}
+
+#[tauri::command]
+pub fn get_pocket_window() -> Option<PocketWindowBinding> {
+    win_switch::get_pocket_window()
+}
+
+#[tauri::command]
+pub fn set_pocket_window(
+    app: tauri::AppHandle,
+    hwnd: isize,
+) -> Result<PocketWindowBinding, String> {
+    win_switch::set_pocket_window(&app, hwnd)
+}
+
+#[tauri::command]
+pub fn clear_pocket_window(app: tauri::AppHandle) -> Result<(), String> {
+    win_switch::clear_pocket_window(&app)
+}
+
+#[tauri::command]
+pub async fn toggle_pocket_window(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || win_switch::toggle_pocket_window_for_hotkey(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_window_display_label, select_windows_to_sweep, validate_side_by_side_pair,
-        SweepCandidate,
+        decide_pocket_toggle, match_pocket_fallback_hwnd, parse_window_display_label,
+        select_windows_to_sweep, validate_side_by_side_pair, PocketMatchCandidate,
+        PocketToggleAction, PocketWindowBinding, SweepCandidate,
     };
     use crate::window_manager::RectI32;
 
@@ -891,5 +1323,105 @@ mod tests {
         assert_eq!(validate_side_by_side_pair(10, 0), Err("cannot_split_same_window"));
         assert_eq!(validate_side_by_side_pair(10, 10), Err("cannot_split_same_window"));
         assert!(validate_side_by_side_pair(10, 20).is_ok());
+    }
+
+    #[test]
+    fn pocket_toggle_state_machine_summon_dismiss_focus_loss_and_dead_prev() {
+        // Unavailable when closed
+        assert_eq!(
+            decide_pocket_toggle(None, 100, false, 0, false),
+            PocketToggleAction::Unavailable
+        );
+        // Summon from external app saves prev_hwnd
+        assert_eq!(
+            decide_pocket_toggle(Some(500), 100, false, 0, false),
+            PocketToggleAction::Summon {
+                pocket_hwnd: 500,
+                new_prev_hwnd: Some(100),
+            }
+        );
+        // Dismiss when pocket window is ACTUALLY foreground and prev is valid external
+        assert_eq!(
+            decide_pocket_toggle(Some(500), 500, false, 100, true),
+            PocketToggleAction::Dismiss {
+                pocket_hwnd: 500,
+                restore_hwnd: Some(100),
+            }
+        );
+        // Dismiss when prev closed/invalid -> minimize without restoring
+        assert_eq!(
+            decide_pocket_toggle(Some(500), 500, false, 100, false),
+            PocketToggleAction::Dismiss {
+                pocket_hwnd: 500,
+                restore_hwnd: None,
+            }
+        );
+        // User clicked another window (200) -> next Alt+Q MUST re-summon and update prev to 200
+        assert_eq!(
+            decide_pocket_toggle(Some(500), 200, false, 100, true),
+            PocketToggleAction::Summon {
+                pocket_hwnd: 500,
+                new_prev_hwnd: Some(200),
+            }
+        );
+        // Foreground is Slate's own window -> summon without saving own HWND as prev
+        assert_eq!(
+            decide_pocket_toggle(Some(500), 999, true, 100, true),
+            PocketToggleAction::Summon {
+                pocket_hwnd: 500,
+                new_prev_hwnd: None,
+            }
+        );
+    }
+
+    #[test]
+    fn pocket_fallback_matches_aumid_exe_path_and_class_priority() {
+        let binding = PocketWindowBinding {
+            hwnd: 0,
+            exe_name: "Telegram.exe".to_string(),
+            exe_path: Some(r"C:\Users\Me\Telegram\Telegram.exe".to_string()),
+            title: "Saved".to_string(),
+            aumid: Some("Telegram.TelegramDesktop".to_string()),
+            class_name: Some("Qt5152QWindowIcon".to_string()),
+        };
+        let cands = vec![
+            PocketMatchCandidate {
+                hwnd: 1,
+                exe_name: "Telegram.exe".to_string(),
+                exe_path: Some(r"D:\Other\Telegram.exe".to_string()),
+                aumid: None,
+                class_name: "Other".to_string(),
+            },
+            PocketMatchCandidate {
+                hwnd: 2,
+                exe_name: "Telegram.exe".to_string(),
+                exe_path: Some(r"c:\users\me\telegram\telegram.exe".to_string()),
+                aumid: None,
+                class_name: "Other".to_string(),
+            },
+            PocketMatchCandidate {
+                hwnd: 3,
+                exe_name: "Other.exe".to_string(),
+                exe_path: None,
+                aumid: Some("telegram.telegramdesktop".to_string()),
+                class_name: "App".to_string(),
+            },
+        ];
+        // AUMID wins first
+        assert_eq!(match_pocket_fallback_hwnd(&binding, &cands), Some(3));
+        // Without AUMID match, normalized exe_path wins next
+        let no_aumid = PocketWindowBinding {
+            aumid: None,
+            ..binding.clone()
+        };
+        assert_eq!(match_pocket_fallback_hwnd(&no_aumid, &cands[..2]), Some(2));
+        // Without exe_path, exe_name + class_name fallback matches
+        let exe_only = PocketWindowBinding {
+            aumid: None,
+            exe_path: None,
+            class_name: Some("Qt5152QWindowIcon".to_string()),
+            ..binding
+        };
+        assert_eq!(match_pocket_fallback_hwnd(&exe_only, &cands[..2]), Some(1));
     }
 }

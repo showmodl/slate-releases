@@ -759,9 +759,16 @@ pub fn palette_dispatch_bridge(
         && let Ok(slots) = serde_json::from_value::<Vec<crate::window_layouts::WindowLayoutSlot>>(raw_slots.clone())
     {
         let hide_after = payload.get("hideMainAfter").and_then(|v| v.as_bool());
+        let sweep_others = payload.get("sweepOthers").and_then(|v| v.as_bool());
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = crate::window_layouts::apply_window_layout(app_clone, slots, hide_after).await;
+            let _ = crate::window_layouts::apply_window_layout(
+                app_clone,
+                slots,
+                hide_after,
+                sweep_others,
+            )
+            .await;
         });
         return Ok(());
     }

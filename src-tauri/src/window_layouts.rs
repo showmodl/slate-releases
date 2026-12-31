@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use windows::core::{Interface, VARIANT};
 use windows::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, HWND, RPC_E_CHANGED_MODE, S_FALSE, S_OK,
+    ERROR_ACCESS_DENIED, HWND, LPARAM, RPC_E_CHANGED_MODE, S_FALSE, S_OK, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     MonitorFromRect, MonitorFromWindow, MONITOR_DEFAULTTONEAREST,
@@ -19,13 +19,17 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER,
     COINIT_APARTMENTTHREADED,
 };
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId,
+};
 use windows::Win32::UI::Shell::{IShellWindows, IWebBrowserApp, ShellWindows};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetWindowLongW, GetWindowPlacement, IsHungAppWindow,
-    IsIconic, IsWindow, IsZoomed, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
-    ShowWindow, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL,
-    WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
+    AllowSetForegroundWindow, BringWindowToTop, GetForegroundWindow, GetWindowLongW,
+    GetWindowPlacement, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsZoomed,
+    PostMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow,
+    ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, HWND_TOP, SC_MINIMIZE, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+    WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WM_SYSCOMMAND, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
 };
 
 use crate::window_focus::{file_url_to_path, launch_new_instance, norm, resolve_exe_target_path};
@@ -83,6 +87,17 @@ pub struct ApplyLayoutReport {
     pub launched: usize,
     pub skipped_admin: usize,
     pub missing: usize,
+    #[serde(default)]
+    pub swept: usize,
+}
+
+pub fn should_include_in_scene_capture(
+    pid: u32,
+    own_pid: u32,
+    is_minimized: bool,
+    include_minimized: bool,
+) -> bool {
+    pid != 0 && pid != own_pid && (include_minimized || !is_minimized)
 }
 
 fn round4(v: f64) -> f64 {
@@ -291,9 +306,13 @@ struct EnumeratedWindow {
 fn enumerate_candidate_windows(include_minimized: bool) -> Vec<EnumeratedWindow> {
     let explorer_folders = collect_explorer_folders();
     let raw = enumerate_raw_user_windows(include_minimized);
+    let own_pid = unsafe { windows::Win32::System::Threading::GetCurrentProcessId() };
     let mut items: Vec<EnumeratedWindow> = Vec::with_capacity(raw.len());
 
     for w in raw {
+        if !should_include_in_scene_capture(w.pid, own_pid, w.is_iconic, include_minimized) {
+            continue;
+        }
         let is_explorer_win = is_explorer_cls(&w.class);
         if is_explorer_win {
             let tabs = explorer_folders
@@ -622,34 +641,130 @@ fn position_hwnd_on_monitor(
     }
 }
 
-fn bring_layout_windows_to_front(placed_hwnds: &[HWND]) {
-    if placed_hwnds.is_empty() {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneSweepCandidate {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub is_minimized: bool,
+    pub is_topmost: bool,
+    pub is_elevated: bool,
+}
+
+/// Pure sweep filter for scene focus: minimizes every visible external non-topmost,
+/// non-elevated user window (including maximized apps like Discord) except Slate and scene slots.
+pub fn select_scene_sweep_targets(
+    candidates: &[SceneSweepCandidate],
+    used_hwnds: &HashSet<isize>,
+    own_pid: u32,
+) -> Vec<isize> {
+    candidates
+        .iter()
+        .filter(|c| {
+            c.hwnd != 0
+                && c.pid != 0
+                && c.pid != own_pid
+                && !used_hwnds.contains(&c.hwnd)
+                && !c.is_minimized
+                && !c.is_topmost
+                && !c.is_elevated
+        })
+        .map(|c| c.hwnd)
+        .collect()
+}
+
+fn sweep_unrelated_scene_windows(used_hwnds: &HashSet<isize>) -> Vec<isize> {
+    let own_pid = unsafe { GetCurrentProcessId() };
+    let candidates: Vec<SceneSweepCandidate> = enumerate_raw_user_windows(false)
+        .into_iter()
+        .map(|w| {
+            let hwnd = w.hwnd;
+            let is_topmost =
+                (unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0) != 0;
+            let is_minimized = w.is_iconic || unsafe { IsIconic(hwnd).as_bool() };
+            let is_elevated = crate::window_manager::is_process_elevated(w.pid);
+            SceneSweepCandidate {
+                hwnd: hwnd.0 as isize,
+                pid: w.pid,
+                is_minimized,
+                is_topmost,
+                is_elevated,
+            }
+        })
+        .collect();
+
+    let to_sweep = select_scene_sweep_targets(&candidates, used_hwnds, own_pid);
+    if to_sweep.is_empty() {
+        return to_sweep;
+    }
+
+    // Pass 1: strictly async SW_MINIMIZE (never SW_HIDE).
+    for &h in &to_sweep {
+        let hwnd = HWND(h as *mut c_void);
+        unsafe {
+            if IsWindow(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+                let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+            }
+        }
+    }
+
+    // Pass 2: async WM_SYSCOMMAND/SC_MINIMIZE fallback for borderless/maximized Electron/Chromium windows (e.g. Discord).
+    std::thread::sleep(Duration::from_millis(45));
+    let mut sent_fallback = false;
+    for &h in &to_sweep {
+        let hwnd = HWND(h as *mut c_void);
+        unsafe {
+            if IsWindow(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+                let _ = PostMessageW(hwnd, WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+                sent_fallback = true;
+            }
+        }
+    }
+    if sent_fallback {
+        std::thread::sleep(Duration::from_millis(35));
+    }
+    to_sweep
+}
+
+fn focus_scene_window(hwnd: HWND) {
+    unsafe {
+        if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() {
+            return;
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        let fg = GetForegroundWindow();
+        if fg != hwnd
+            && !fg.0.is_null()
+            && !IsHungAppWindow(fg).as_bool()
+            && !IsHungAppWindow(hwnd).as_bool()
+        {
+            let cur_tid = GetCurrentThreadId();
+            let fg_tid = GetWindowThreadProcessId(fg, None);
+            if fg_tid != 0 && fg_tid != cur_tid {
+                let attached = AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+                let _ = BringWindowToTop(hwnd);
+                let _ = SetForegroundWindow(hwnd);
+                if attached {
+                    let _ = AttachThreadInput(cur_tid, fg_tid, false);
+                }
+            }
+        }
+    }
+}
+
+fn raise_and_focus_scene_windows(placed_raw: &[isize]) {
+    if placed_raw.is_empty() {
         return;
     }
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
-        for &hwnd in placed_hwnds {
-            let was_topmost = (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
-            if !was_topmost {
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_NOTOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            } else {
+        for &raw in placed_raw.iter().rev() {
+            let hwnd = HWND(raw as *mut c_void);
+            if !hwnd.0.is_null() && IsWindow(hwnd).as_bool() {
                 let _ = SetWindowPos(
                     hwnd,
                     HWND_TOP,
@@ -657,14 +772,12 @@ fn bring_layout_windows_to_front(placed_hwnds: &[HWND]) {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
                 );
             }
         }
-        if let Some(&last_hwnd) = placed_hwnds.last() {
-            let _ = SetForegroundWindow(last_hwnd);
-        }
     }
+    focus_scene_window(HWND(placed_raw[0] as *mut c_void));
 }
 
 fn is_valid_rect_coords(r: RectI32) -> bool {
@@ -722,9 +835,12 @@ fn get_capture_rect_and_monitor(hwnd: HWND) -> Option<(RectI32, WorkMonitor, boo
 }
 
 #[tauri::command]
-pub async fn capture_open_windows_layout() -> Result<Vec<WindowLayoutSlot>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let windows = enumerate_candidate_windows(true);
+pub async fn capture_open_windows_layout(
+    include_minimized: Option<bool>,
+) -> Result<Vec<WindowLayoutSlot>, String> {
+    let include_min = include_minimized.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || {
+        let windows = enumerate_candidate_windows(include_min);
         let mut slots = Vec::with_capacity(windows.len());
 
         for (idx, item) in windows.into_iter().enumerate() {
@@ -759,19 +875,24 @@ pub async fn apply_window_layout(
     app: tauri::AppHandle,
     slots: Vec<WindowLayoutSlot>,
     hide_main_after: Option<bool>,
+    sweep_others: Option<bool>,
 ) -> Result<ApplyLayoutReport, String> {
-    let report = tauri::async_runtime::spawn_blocking(move || {
+    let do_sweep = sweep_others.unwrap_or(false);
+    let (report, placed_raw) = tauri::async_runtime::spawn_blocking(move || {
         let monitors = collect_work_monitors();
         if monitors.is_empty() {
-            return ApplyLayoutReport {
-                missing: slots.len(),
-                ..ApplyLayoutReport::default()
-            };
+            return (
+                ApplyLayoutReport {
+                    missing: slots.len(),
+                    ..ApplyLayoutReport::default()
+                },
+                Vec::new(),
+            );
         }
 
         let mut report = ApplyLayoutReport::default();
         let mut used_hwnds: HashSet<isize> = HashSet::new();
-        let mut placed_hwnds: Vec<HWND> = Vec::new();
+        let mut placed_raw: Vec<isize> = Vec::new();
         let mut candidates = enumerate_candidate_windows(true);
 
         for slot in &slots {
@@ -807,7 +928,7 @@ pub async fn apply_window_layout(
             used_hwnds.insert(hwnd.0 as isize);
             match position_hwnd_on_monitor(hwnd, slot, target_mon) {
                 Ok(()) => {
-                    placed_hwnds.push(hwnd);
+                    placed_raw.push(hwnd.0 as isize);
                     if was_launched {
                         report.launched += 1;
                     } else {
@@ -823,19 +944,42 @@ pub async fn apply_window_layout(
             }
         }
 
-        // Raise the entire layout group ABOVE background apps BEFORE hiding Slate.
-        if !placed_hwnds.is_empty() {
-            bring_layout_windows_to_front(&placed_hwnds);
-            std::thread::sleep(Duration::from_millis(30));
+        if !placed_raw.is_empty() {
+            // Strictly SW_MINIMIZE unrelated background windows (never SW_HIDE) before hiding Slate.
+            if do_sweep {
+                let swept_hwnds = sweep_unrelated_scene_windows(&used_hwnds);
+                report.swept = swept_hwnds.len();
+                if !swept_hwnds.is_empty() {
+                    crate::window_switcher::record_swept_hwnds(swept_hwnds);
+                }
+            }
+
+            // Transfer foreground permission while Slate still owns the lock so hiding `main`
+            // does not hand activation to an unrelated background window.
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+                let _ = SetForegroundWindow(HWND(placed_raw[0] as *mut c_void));
+            }
         }
 
-        report
+        (report, placed_raw)
     })
     .await
     .map_err(|e| e.to_string())?;
 
-    if hide_main_after.unwrap_or(false) && (report.placed > 0 || report.launched > 0) {
+    let did_hide_main = hide_main_after.unwrap_or(false) && (report.placed > 0 || report.launched > 0);
+    if did_hide_main {
         crate::system_app::hide_main_window_to_tray(&app);
+    }
+
+    if !placed_raw.is_empty() {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            if did_hide_main {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            raise_and_focus_scene_windows(&placed_raw);
+        })
+        .await;
     }
 
     Ok(report)
@@ -1201,5 +1345,45 @@ mod tests {
             super::find_matching_hwnd(&candidates, &used, &slot_elevated),
             Some(h_elevated)
         );
+    }
+
+    #[test]
+    fn scene_capture_filter_excludes_own_pid_and_minimized_windows() {
+        use super::should_include_in_scene_capture;
+
+        let own = 4242_u32;
+        assert!(!should_include_in_scene_capture(0, own, false, false));
+        assert!(!should_include_in_scene_capture(own, own, false, false));
+        assert!(!should_include_in_scene_capture(own, own, false, true));
+        assert!(!should_include_in_scene_capture(999, own, true, false));
+        assert!(should_include_in_scene_capture(999, own, true, true));
+        assert!(should_include_in_scene_capture(999, own, false, false));
+    }
+
+    #[test]
+    fn select_scene_sweep_targets_sweeps_unrelated_maximized_and_protects_scene_and_slate() {
+        use super::{select_scene_sweep_targets, SceneSweepCandidate};
+        use std::collections::HashSet;
+
+        let own_pid = 4242_u32;
+        let used: HashSet<isize> = [101, 102, 103].into_iter().collect();
+        let candidates = vec![
+            // Scene windows must stay open.
+            SceneSweepCandidate { hwnd: 101, pid: 1001, is_minimized: false, is_topmost: false, is_elevated: false },
+            SceneSweepCandidate { hwnd: 102, pid: 1002, is_minimized: false, is_topmost: false, is_elevated: false },
+            // Unrelated visible maximized window (e.g. Discord) MUST be swept.
+            SceneSweepCandidate { hwnd: 201, pid: 2001, is_minimized: false, is_topmost: false, is_elevated: false },
+            // Slate's own process must be skipped.
+            SceneSweepCandidate { hwnd: 301, pid: own_pid, is_minimized: false, is_topmost: false, is_elevated: false },
+            // Invalid handles/PIDs must be skipped.
+            SceneSweepCandidate { hwnd: 0, pid: 2002, is_minimized: false, is_topmost: false, is_elevated: false },
+            SceneSweepCandidate { hwnd: 302, pid: 0, is_minimized: false, is_topmost: false, is_elevated: false },
+            // Already-minimized, topmost, and elevated windows must be skipped.
+            SceneSweepCandidate { hwnd: 303, pid: 2003, is_minimized: true, is_topmost: false, is_elevated: false },
+            SceneSweepCandidate { hwnd: 304, pid: 2004, is_minimized: false, is_topmost: true, is_elevated: false },
+            SceneSweepCandidate { hwnd: 305, pid: 2005, is_minimized: false, is_topmost: false, is_elevated: true },
+        ];
+
+        assert_eq!(select_scene_sweep_targets(&candidates, &used, own_pid), vec![201]);
     }
 }

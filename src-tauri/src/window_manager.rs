@@ -964,8 +964,9 @@ mod win_impl {
 
 #[cfg(windows)]
 pub(crate) use win_impl::{
-    collect_work_monitors, enumerate_raw_user_windows, find_window_by_exe_norm, get_window_rects,
-    get_window_title, is_explorer_file_window, query_monitor_info,
+    collect_work_monitors, enumerate_raw_user_windows, find_window_by_exe_norm, get_window_aumid,
+    get_window_class, get_window_rects, get_window_title, is_explorer_file_window,
+    query_monitor_info,
 };
 #[cfg(windows)]
 #[allow(unused_imports)]

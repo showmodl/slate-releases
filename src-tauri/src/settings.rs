@@ -20,6 +20,7 @@ pub const DEFAULT_HOTKEY_TOGGLE_AI_PANEL: &str = "Alt+Shift+A";
 pub const DEFAULT_HOTKEY_SCREEN_OCR: &str = "Alt+Shift+T";
 pub const DEFAULT_HOTKEY_SCREEN_PIN: &str = "Alt+Shift+P";
 pub const DEFAULT_HOTKEY_COLOR_PICKER: &str = "Alt+Shift+C";
+pub const DEFAULT_HOTKEY_PEEK_WINDOW: &str = "Alt+Q";
 const DISPLAY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 
 static DISPLAY_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -57,6 +58,10 @@ fn default_hotkey_color_picker() -> String {
     DEFAULT_HOTKEY_COLOR_PICKER.to_string()
 }
 
+fn default_hotkey_peek_window() -> String {
+    DEFAULT_HOTKEY_PEEK_WINDOW.to_string()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HotkeySettings {
@@ -76,6 +81,8 @@ pub struct HotkeySettings {
     pub screen_pin: String,
     #[serde(default = "default_hotkey_color_picker", alias = "color_picker")]
     pub color_picker: String,
+    #[serde(default = "default_hotkey_peek_window", alias = "peek_window")]
+    pub peek_window: String,
 }
 
 impl Default for HotkeySettings {
@@ -89,6 +96,7 @@ impl Default for HotkeySettings {
             screen_ocr: default_hotkey_screen_ocr(),
             screen_pin: default_hotkey_screen_pin(),
             color_picker: default_hotkey_color_picker(),
+            peek_window: default_hotkey_peek_window(),
         }
     }
 }
@@ -283,6 +291,20 @@ pub struct SavedWindowPos {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PocketWindowPref {
+    pub exe_name: String,
+    #[serde(default)]
+    pub exe_path: Option<String>,
+    #[serde(default)]
+    pub aumid: Option<String>,
+    #[serde(default)]
+    pub class_name: Option<String>,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     #[serde(default = "default_settings_schema_version", alias = "schemaVersion")]
@@ -334,6 +356,8 @@ pub struct AppSettings {
     pub auto_sleep_web_panels: bool,
     #[serde(default, alias = "quickCapturePos")]
     pub quick_capture_pos: Option<SavedWindowPos>,
+    #[serde(default, alias = "pocketWindow")]
+    pub pocket_window: Option<PocketWindowPref>,
 }
 
 pub(crate) fn default_surface_shell() -> String {
@@ -367,6 +391,7 @@ impl Default for AppSettings {
             material_you_seed: None,
             auto_sleep_web_panels: false,
             quick_capture_pos: None,
+            pocket_window: None,
         }
     }
 }
@@ -469,6 +494,10 @@ impl SettingsState {
             .lock()
             .ok()
             .and_then(|s| s.quick_capture_pos.map(|p| (p.x, p.y)))
+    }
+
+    pub fn pocket_window(&self) -> Option<PocketWindowPref> {
+        self.0.lock().ok().and_then(|s| s.pocket_window.clone())
     }
 
     pub fn close_to_tray(&self) -> bool {
@@ -659,6 +688,8 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
         .unwrap_or_else(|_| default_hotkey_screen_pin());
     settings.hotkeys.color_picker = normalize_optional_shortcut_str(&settings.hotkeys.color_picker)
         .unwrap_or_else(|_| default_hotkey_color_picker());
+    settings.hotkeys.peek_window = normalize_optional_shortcut_str(&settings.hotkeys.peek_window)
+        .unwrap_or_else(|_| default_hotkey_peek_window());
 
     if settings.hotkeys.toggle_main == DEFAULT_HOTKEY_TOGGLE_MAIN {
         if let Ok(legacy) = normalize_shortcut_str(&settings.toggle_hotkey) {
@@ -681,6 +712,7 @@ fn deduplicate_hotkeys(hk: &mut HotkeySettings) {
         DEFAULT_HOTKEY_SCREEN_PIN,
         DEFAULT_HOTKEY_COLOR_PICKER,
         DEFAULT_HOTKEY_TOGGLE_AI_PANEL,
+        DEFAULT_HOTKEY_PEEK_WINDOW,
     ];
     let mut used: HashSet<String> = HashSet::new();
     let slots = [
@@ -692,6 +724,7 @@ fn deduplicate_hotkeys(hk: &mut HotkeySettings) {
         (&mut hk.screen_pin, DEFAULT_HOTKEY_SCREEN_PIN, true),
         (&mut hk.color_picker, DEFAULT_HOTKEY_COLOR_PICKER, true),
         (&mut hk.toggle_ai_panel, DEFAULT_HOTKEY_TOGGLE_AI_PANEL, true),
+        (&mut hk.peek_window, DEFAULT_HOTKEY_PEEK_WINDOW, true),
     ];
     for (slot, own_default, optional) in slots {
         if slot.is_empty() {
@@ -1342,9 +1375,31 @@ pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettings
             .auto_sleep_web_panels
             .unwrap_or(prev.auto_sleep_web_panels),
         quick_capture_pos: prev.quick_capture_pos,
+        pocket_window: prev.pocket_window.clone(),
     };
     normalize_settings(&mut full);
     full
+}
+
+pub fn set_pocket_window_pref(
+    app: &tauri::AppHandle,
+    pref: Option<PocketWindowPref>,
+) -> Result<(), String> {
+    let Some(state) = app.try_state::<SettingsState>() else {
+        return Ok(());
+    };
+    let updated = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|_| "SettingsState lock poisoned".to_string())?;
+        if guard.pocket_window == pref {
+            return Ok(());
+        }
+        guard.pocket_window = pref;
+        guard.clone()
+    };
+    save_settings_atomic(app, &updated)
 }
 
 pub fn set_quick_capture_pos(
@@ -1806,6 +1861,8 @@ mod tests {
         assert_eq!(legacy.hotkeys.screen_ocr, "Alt+Shift+T");
         assert_eq!(legacy.hotkeys.screen_pin, "Alt+Shift+P");
         assert_eq!(legacy.hotkeys.color_picker, "Alt+Shift+C");
+        assert_eq!(legacy.hotkeys.peek_window, "Alt+Q");
+        assert!(legacy.pocket_window.is_none());
         assert!(legacy.disable_hotkeys_in_fullscreen_games);
 
         // Old settings.json containing removed clipboardHistory must deserialize cleanly.
@@ -1934,13 +1991,14 @@ mod tests {
             defs.screen_ocr,
             defs.screen_pin,
             defs.color_picker,
+            defs.peek_window,
         ];
         let mut set = std::collections::HashSet::new();
         for raw in fields {
             let norm = super::normalize_shortcut_str(&raw).expect("valid default hotkey");
             assert!(set.insert(norm), "duplicate default hotkey: {raw}");
         }
-        assert_eq!(set.len(), 8);
+        assert_eq!(set.len(), 9);
     }
 
     #[test]
@@ -1967,6 +2025,7 @@ mod tests {
             &cfg.hotkeys.screen_ocr,
             &cfg.hotkeys.screen_pin,
             &cfg.hotkeys.color_picker,
+            &cfg.hotkeys.peek_window,
         ] {
             if !val.is_empty() {
                 assert!(seen.insert(val.clone()), "collision remained: {val}");

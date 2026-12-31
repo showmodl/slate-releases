@@ -4,7 +4,12 @@ import {
   getSpaceDisplayName,
   getSpaceIconSvgMarkup,
 } from './spaces.js';
-import { loadWindowLayouts, applyWindowLayoutById } from './window-layouts.js';
+import {
+  loadWindowLayouts,
+  applyWindowLayoutById,
+  loadAllSpaceScenes,
+  applySpaceSceneOneClick,
+} from './window-layouts.js';
 import { evaluatePaletteQuery, refreshCurrencyRatesIfNeeded } from './palette-calc.js';
 import {
   getSnippets,
@@ -572,6 +577,10 @@ const ICON_PATHS = {
     '<path d="M7 12h10"/>',
     '<path d="M10 18h4"/>',
   ],
+  pocket: [
+    '<path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7V6Z"/>',
+    '<path d="M8 9h8"/>',
+  ],
 };
 
 const GAME_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd']);
@@ -906,6 +915,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     screenOcr: 'Alt + Shift + T',
     screenPin: 'Alt + Shift + P',
     colorPicker: 'Alt + Shift + C',
+    peekWindow: 'Alt + Q',
   };
 
   const formatHotkeyLabel = (raw) =>
@@ -924,6 +934,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       screenOcr: typeof hk.screenOcr === 'string' ? formatHotkeyLabel(hk.screenOcr) : 'Alt + Shift + T',
       screenPin: typeof hk.screenPin === 'string' ? formatHotkeyLabel(hk.screenPin) : 'Alt + Shift + P',
       colorPicker: typeof hk.colorPicker === 'string' ? formatHotkeyLabel(hk.colorPicker) : 'Alt + Shift + C',
+      peekWindow: typeof hk.peekWindow === 'string' ? formatHotkeyLabel(hk.peekWindow) : 'Alt + Q',
     };
   };
 
@@ -1015,6 +1026,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       isCurrent: Boolean(w.isCurrent),
       isMinimized: Boolean(w.isMinimized),
       isElevated: Boolean(w.isElevated),
+      isPocket: Boolean(w.isPocket),
     };
   };
 
@@ -1129,6 +1141,23 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         keywords: 'layout snap windows grid',
         kind: 'layout',
         layoutId: layout.id,
+      });
+    }
+
+    // 3b) 1-Click Space Scenes
+    const savedScenes = loadAllSpaceScenes();
+    for (const space of availableSpaces) {
+      const scene = savedScenes[space.id];
+      if (!scene || !Array.isArray(scene.slots) || scene.slots.length === 0) continue;
+      items.push({
+        id: `scene:${space.id}`,
+        category: 'layout',
+        icon: 'layout',
+        title: t('palette.sceneItemTitle', { name: space.name }),
+        subtitle: t('palette.sceneWindowsMeta', { count: scene.slots.length }),
+        keywords: `scene focus windows ${space.name} сцена фокус окна вікна`,
+        kind: 'space-scene',
+        spaceId: space.id,
       });
     }
 
@@ -1953,7 +1982,10 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       const catEl = document.createElement('span');
       catEl.className = 'pal-item-cat';
       if (isLiveWin) {
-        if (item.isCurrent) {
+        if (item.isPocket) {
+          catEl.textContent = t('palette.winPocketBadge');
+          catEl.classList.add('is-pocket');
+        } else if (item.isCurrent) {
           catEl.textContent = t('palette.winCurrentBadge');
           catEl.classList.add('is-current');
         } else if (item.isElevated) {
@@ -1973,6 +2005,26 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
       const isSlateItem = item.kind === 'slate-item';
       const isLinkItem = isSlateItem && item.entityType === 'link';
+
+      if (isLiveWin) {
+        const pocketBtn = document.createElement('button');
+        pocketBtn.type = 'button';
+        pocketBtn.className = `pal-win-btn${item.isPocket ? ' is-pocket' : ''}`;
+        const hkLabel = paletteHotkeys.peekWindow || 'Alt + Q';
+        const pocketLabel = item.isPocket
+          ? t('palette.winPocketUnpinBtn')
+          : t('palette.winPocketPinBtn', { hotkey: hkLabel });
+        pocketBtn.title = pocketLabel;
+        pocketBtn.setAttribute('aria-label', pocketLabel);
+        pocketBtn.setAttribute('aria-pressed', item.isPocket ? 'true' : 'false');
+        pocketBtn.appendChild(makeIcon('pocket', 13));
+        pocketBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          executeTogglePocketPin(item);
+        });
+        actionsWrap.appendChild(pocketBtn);
+      }
 
       if (isLiveWin && !item.isElevated) {
         if (!item.isCurrent) {
@@ -2279,6 +2331,9 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       } else if (item.kind === 'layout') {
         await onClose(false);
         await applyWindowLayoutById(item.layoutId, { invoke });
+      } else if (item.kind === 'space-scene') {
+        await onClose(false);
+        await applySpaceSceneOneClick(item.spaceId, invoke);
       } else if (item.kind === 'switch-space') {
         await onClose(false);
         await invoke('focus_main_from_toast');
@@ -2300,6 +2355,31 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       }
     } catch {
       // ignore transient action error
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  const executeTogglePocketPin = async (item) => {
+    if (!item || item.kind !== 'live-window' || isExecuting) return;
+    isExecuting = true;
+    try {
+      if (item.isPocket) {
+        await invoke('clear_pocket_window');
+        setStatus(t('palette.winPocketClearedStatus'), 1600);
+      } else {
+        await invoke('set_pocket_window', { hwnd: item.hwnd });
+        setStatus(
+          t('palette.winPocketPinnedStatus', {
+            name: item.title,
+            hotkey: paletteHotkeys.peekWindow || 'Alt + Q',
+          }),
+          2000,
+        );
+      }
+      await refreshLiveWindows({ preserveSelection: true });
+    } catch {
+      // ignore transient error
     } finally {
       isExecuting = false;
     }

@@ -846,6 +846,24 @@ pub fn push_diagnostics_marker_toast(app: &tauri::AppHandle) {
     let _ = push_notification_internal(app, payload);
 }
 
+pub fn push_pocket_hint_toast(app: &tauri::AppHandle, title: String, subtitle: String) {
+    let payload = IslandNotificationPayload {
+        id: "pocket-hint".to_string(),
+        kind: "pocket_hint".to_string(),
+        title,
+        subtitle,
+        urgency: "calm".to_string(),
+        duration_ms: 2400,
+        sound: "none".to_string(),
+        interactive: false,
+        actions: Vec::new(),
+        ocr_text: None,
+        detected_url: None,
+        accent_color: None,
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
 pub fn push_bug_report_sent_toast(app: &tauri::AppHandle) {
     let payload = IslandNotificationPayload {
         id: "bug-report-sent".to_string(),

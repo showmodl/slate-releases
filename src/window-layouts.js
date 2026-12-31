@@ -3,6 +3,101 @@ import { createChromeIconSvg } from './ui-icons.js';
 
 export const WINDOW_LAYOUTS_KEY = 'slate_window_layouts';
 export const HIDE_AFTER_LAYOUT_KEY = 'slate_window_layouts_hide_after';
+export const SPACE_SCENES_KEY = 'slate_space_scenes_v1';
+
+export function loadAllSpaceScenes() {
+  try {
+    const raw = localStorage.getItem(SPACE_SCENES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
+export function loadSpaceScene(spaceId) {
+  if (!spaceId) return null;
+  const scene = loadAllSpaceScenes()[spaceId];
+  if (!scene || !Array.isArray(scene.slots) || scene.slots.length === 0) return null;
+  return scene;
+}
+
+export function saveSpaceScene(spaceId, slots) {
+  if (!spaceId || !Array.isArray(slots)) return null;
+  const cleanSlots = slots
+    .filter((s) => s && typeof s.exePath === 'string' && s.exePath.trim())
+    .map((s) => ({
+      ...s,
+      ...normalizeSlotGeometry(s),
+      launchIfMissing: s.launchIfMissing !== false,
+    }));
+  const all = loadAllSpaceScenes();
+  if (cleanSlots.length === 0) {
+    delete all[spaceId];
+  } else {
+    all[spaceId] = {
+      spaceId,
+      updatedAt: Date.now(),
+      slots: cleanSlots,
+    };
+  }
+  try {
+    localStorage.setItem(SPACE_SCENES_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('slate:space-scene-changed', { detail: { spaceId } }));
+  return all[spaceId] || null;
+}
+
+export function clearSpaceScene(spaceId) {
+  if (!spaceId) return;
+  const all = loadAllSpaceScenes();
+  if (!(spaceId in all)) return;
+  delete all[spaceId];
+  try {
+    localStorage.setItem(SPACE_SCENES_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('slate:space-scene-changed', { detail: { spaceId } }));
+}
+
+export function describeSpaceSceneApps(scene) {
+  const slots = Array.isArray(scene?.slots) ? scene.slots : [];
+  return slots
+    .map((s) => cleanAppDisplayName(s.title, s.exePath, Boolean(s.isFolder)))
+    .filter(Boolean)
+    .slice(0, 5)
+    .join(', ');
+}
+
+export async function captureSpaceSceneOneClick(spaceId, invoke) {
+  const fn = invoke || ctxInvoke || window.__TAURI__?.core?.invoke;
+  if (!spaceId || typeof fn !== 'function') return { count: 0, scene: null };
+  const rawSlots = await fn('capture_open_windows_layout', { includeMinimized: false });
+  const list = Array.isArray(rawSlots) ? rawSlots : [];
+  if (list.length === 0) {
+    return { count: 0, scene: null };
+  }
+  const scene = saveSpaceScene(spaceId, list);
+  return { count: scene?.slots?.length || 0, scene };
+}
+
+export async function applySpaceSceneOneClick(spaceId, invoke) {
+  const fn = invoke || ctxInvoke || window.__TAURI__?.core?.invoke;
+  if (!spaceId || typeof fn !== 'function') return null;
+  const scene = loadSpaceScene(spaceId);
+  if (!scene || !Array.isArray(scene.slots) || scene.slots.length === 0) return null;
+  const activeSlots = scene.slots.map(toRustSlot);
+  return fn('apply_window_layout', {
+    slots: activeSlots,
+    hideMainAfter: true,
+    sweepOthers: true,
+  });
+}
 
 const SNAP_TEMPLATES = [
   {

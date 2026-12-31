@@ -479,6 +479,7 @@
 }
 
 :root[data-surface="material-you"] .dock-active-pill,
+:root[data-surface="material-you"] .topbar-scene-group,
 :root[data-surface="material-you"] .topbar-routine-group,
 :root[data-surface="material-you"] .widgets-open-item.is-focused {
   background: var(--my-primary-container, #2d4368);
@@ -492,10 +493,13 @@
   color: var(--my-on-primary-container, #dce8ff);
 }
 
+:root[data-surface="material-you"] .topbar-scene-group,
 :root[data-surface="material-you"] .topbar-routine-group {
   border-radius: 999px;
 }
 
+:root[data-surface="material-you"] .topbar-scene-primary,
+:root[data-surface="material-you"] .topbar-scene-more,
 :root[data-surface="material-you"] .topbar-routine-run,
 :root[data-surface="material-you"] .topbar-routine-cfg {
   color: var(--my-on-primary-container, #dce8ff);
@@ -861,6 +865,7 @@
 :root[data-surface="native-fluent"] .routine-select,
 :root[data-surface="native-fluent"] .routine-modal .shelf-action-btn,
 :root[data-surface="native-fluent"] .routine-modal .shelf-link-input,
+:root[data-surface="native-fluent"] .topbar-scene-group,
 :root[data-surface="native-fluent"] .topbar-routine-group {
   background: #343438;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1028,20 +1033,40 @@
   box-shadow: none;
 }
 
+:root[data-surface="soft-paper"] .topbar-scene-group,
 :root[data-surface="soft-paper"] .topbar-routine-group {
   background: var(--paper-elev);
   border-color: var(--paper-border);
   box-shadow: none;
 }
 
+:root[data-surface="soft-paper"] .topbar-scene-primary,
+:root[data-surface="soft-paper"] .topbar-scene-more,
 :root[data-surface="soft-paper"] .topbar-routine-run,
 :root[data-surface="soft-paper"] .topbar-routine-cfg {
   color: var(--paper-ink);
   border-left-color: var(--paper-border);
 }
 
+:root[data-surface="soft-paper"] .topbar-scene-primary:hover,
+:root[data-surface="soft-paper"] .topbar-scene-more:hover,
 :root[data-surface="soft-paper"] .topbar-routine-run:hover,
 :root[data-surface="soft-paper"] .topbar-routine-cfg:hover {
+  background: var(--paper-hover);
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .topbar-scene-menu {
+  background: var(--paper-card);
+  border-color: var(--paper-border);
+  box-shadow: 0 10px 26px rgba(38, 35, 31, 0.16);
+}
+
+:root[data-surface="soft-paper"] .topbar-scene-menu-item {
+  color: var(--paper-ink);
+}
+
+:root[data-surface="soft-paper"] .topbar-scene-menu-item:hover {
   background: var(--paper-hover);
   color: var(--paper-ink);
 }

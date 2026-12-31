@@ -222,6 +222,7 @@ pub fn run() {
             clipboard::init_clipboard_manager(app.handle());
             notifications::start_notification_listener(app.handle(), &initial_settings);
             window_manager::start_win_event_watcher(app.handle());
+            window_switcher::init_pocket_from_settings(app.handle());
             let _ = hotkeys::init_hotkeys(app.handle(), &initial_settings);
 
             // Load persisted custom games filter immediately, then warm lightweight install-dir filter in background.
@@ -387,6 +388,10 @@ pub fn run() {
             window_switcher::minimize_live_window,
             window_switcher::sweep_background_windows,
             window_switcher::undo_sweep_windows,
+            window_switcher::get_pocket_window,
+            window_switcher::set_pocket_window,
+            window_switcher::clear_pocket_window,
+            window_switcher::toggle_pocket_window,
             media_audio::get_media_state,
             media_audio::get_media_sessions,
             media_audio::get_audio_media_snapshot,

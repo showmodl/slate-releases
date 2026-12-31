@@ -52,8 +52,14 @@ import {
   initWindowLayouts,
   openWindowLayoutsModal,
   applyWindowLayoutById,
+  loadSpaceScene,
+  captureSpaceSceneOneClick,
+  applySpaceSceneOneClick,
+  clearSpaceScene,
+  describeSpaceSceneApps,
   WINDOW_LAYOUTS_KEY,
   HIDE_AFTER_LAYOUT_KEY,
+  SPACE_SCENES_KEY,
 } from './window-layouts.js';
 import { initPowerTimerTopbar } from './power-timer.js';
 import { initModuleBridge } from './module-bridge.js';
@@ -215,6 +221,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const settingsBtn = document.getElementById('btn-settings');
   const windowCloseBtn = document.getElementById('btn-window-close');
   const widgetsDrawerBtn = document.getElementById('btn-widgets-drawer');
+  const sceneGroupEl = document.getElementById('topbar-scene-group');
+  const topScenePrimaryBtn = document.getElementById('btn-topbar-scene-primary');
+  const topSceneMoreBtn = document.getElementById('btn-topbar-scene-more');
   const routineGroupEl = document.getElementById('topbar-routine-group');
   const topRoutineRunBtn = document.getElementById('btn-topbar-routine-run');
   const topRoutineCfgBtn = document.getElementById('btn-topbar-routine-config');
@@ -514,12 +523,73 @@ document.addEventListener('DOMContentLoaded', async () => {
         : t('topbar.routineRunTitle');
   };
 
+  let sceneFeedbackTimer = null;
+  let sceneMenuEl = null;
+
+  const closeSceneMenu = () => {
+    if (!sceneMenuEl) return;
+    sceneMenuEl.remove();
+    sceneMenuEl = null;
+  };
+
+  const syncTopbarScene = (spaceId = activeSpaceId) => {
+    if (!sceneGroupEl || !topScenePrimaryBtn || !topSceneMoreBtn) return;
+    const sp = getSpaceById(spaceId);
+    const isPureGames = !sp || isPureGamesSpace(sp);
+    sceneGroupEl.hidden = isPureGames;
+    if (isPureGames) {
+      closeSceneMenu();
+      return;
+    }
+    const scene = loadSpaceScene(spaceId);
+    if (sceneFeedbackTimer !== null) return;
+    topSceneMoreBtn.title = t('topbar.sceneMoreTitle');
+    topSceneMoreBtn.setAttribute('aria-label', t('topbar.sceneMoreTitle'));
+    if (scene) {
+      const count = scene.slots.length;
+      const apps = describeSpaceSceneApps(scene);
+      topScenePrimaryBtn.classList.add('has-scene');
+      topScenePrimaryBtn.textContent = t('topbar.sceneFocus', { count });
+      topScenePrimaryBtn.title = t('topbar.sceneFocusTitle', { apps: apps || String(count) });
+    } else {
+      topScenePrimaryBtn.classList.remove('has-scene');
+      topScenePrimaryBtn.textContent = t('topbar.sceneRemember');
+      topScenePrimaryBtn.title = t('topbar.sceneRememberTitle');
+    }
+  };
+
+  const showSceneFeedback = (text) => {
+    if (!topScenePrimaryBtn) return;
+    if (sceneFeedbackTimer !== null) clearTimeout(sceneFeedbackTimer);
+    topScenePrimaryBtn.classList.add('is-feedback');
+    topScenePrimaryBtn.textContent = text;
+    sceneFeedbackTimer = setTimeout(() => {
+      sceneFeedbackTimer = null;
+      topScenePrimaryBtn.classList.remove('is-feedback');
+      syncTopbarScene(activeSpaceId);
+    }, 1500);
+  };
+
+  const captureCurrentSpaceScene = async (spaceId = activeSpaceId) => {
+    try {
+      const { count } = await captureSpaceSceneOneClick(spaceId, tauriInvoke);
+      if (count > 0) {
+        showSceneFeedback(t('topbar.sceneSavedFeedback', { count }));
+      } else {
+        showSceneFeedback(t('topbar.sceneEmptyFeedback'));
+      }
+    } catch {
+      showSceneFeedback(t('topbar.sceneEmptyFeedback'));
+    }
+  };
+
   const syncTopbarForSpace = (spaceId) => {
     const sp = getSpaceById(spaceId);
     const isPureGames = !sp || isPureGamesSpace(sp);
     if (routineGroupEl) routineGroupEl.hidden = isPureGames;
     if (widgetsDrawerBtn) widgetsDrawerBtn.hidden = isPureGames;
     if (windowLayoutsBtn) windowLayoutsBtn.hidden = isPureGames;
+    syncTopbarScene(spaceId);
     syncTopRoutineTooltip(spaceId);
   };
 
@@ -988,6 +1058,85 @@ document.addEventListener('DOMContentLoaded', async () => {
     const sp = getSpaceById(activeSpaceId);
     if (sp && !isPureGamesSpace(sp)) {
       triggerSpaceRoutine(activeSpaceId, topRoutineRunBtn);
+    }
+  });
+
+  topScenePrimaryBtn?.addEventListener('click', async () => {
+    const sp = getSpaceById(activeSpaceId);
+    if (!sp || isPureGamesSpace(sp)) return;
+    closeSceneMenu();
+    const scene = loadSpaceScene(activeSpaceId);
+    if (!scene) {
+      await captureCurrentSpaceScene(activeSpaceId);
+    } else {
+      await applySpaceSceneOneClick(activeSpaceId, tauriInvoke).catch(() => {});
+    }
+  });
+
+  topSceneMoreBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (sceneMenuEl) {
+      closeSceneMenu();
+      return;
+    }
+    const sp = getSpaceById(activeSpaceId);
+    if (!sp || isPureGamesSpace(sp)) return;
+    const scene = loadSpaceScene(activeSpaceId);
+    const menu = document.createElement('div');
+    menu.className = 'topbar-scene-menu';
+    menu.setAttribute('role', 'menu');
+
+    const addItem = (label, onClick, isDanger = false) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `topbar-scene-menu-item${isDanger ? ' is-danger' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeSceneMenu();
+        onClick();
+      });
+      menu.appendChild(btn);
+    };
+
+    addItem(t('topbar.sceneUpdateMenu'), () => {
+      captureCurrentSpaceScene(activeSpaceId);
+    });
+    addItem(t('topbar.sceneConfigureMenu'), () => {
+      openWindowLayoutsModal();
+    });
+    if (scene) {
+      addItem(t('topbar.sceneClearMenu'), () => {
+        clearSpaceScene(activeSpaceId);
+        syncTopbarScene(activeSpaceId);
+      }, true);
+    }
+
+    const rect = topSceneMoreBtn.getBoundingClientRect();
+    menu.style.top = `${Math.round(rect.bottom + 6)}px`;
+    menu.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
+    document.body.appendChild(menu);
+    sceneMenuEl = menu;
+
+    const onOutside = (ev) => {
+      if (!menu.contains(ev.target) && ev.target !== topSceneMoreBtn) {
+        closeSceneMenu();
+        window.removeEventListener('pointerdown', onOutside, true);
+      }
+    };
+    window.addEventListener('pointerdown', onOutside, true);
+  });
+
+  window.addEventListener('slate:space-scene-changed', (e) => {
+    if (!e.detail?.spaceId || e.detail.spaceId === activeSpaceId) {
+      syncTopbarScene(activeSpaceId);
+    }
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === SPACE_SCENES_KEY) {
+      syncTopbarScene(activeSpaceId);
     }
   });
 
@@ -3594,6 +3743,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           { field: 'screenOcr', labelKey: 'settings.hotkeyScreenOcr' },
           { field: 'screenPin', labelKey: 'settings.hotkeyScreenPin', clearable: true },
           { field: 'colorPicker', labelKey: 'settings.hotkeyColorPicker', clearable: true },
+          { field: 'peekWindow', labelKey: 'settings.hotkeyPeekWindow', clearable: true },
         ];
         const hkRowRefs = {};
         hkActions.forEach(({ field, labelKey, clearable }) => {
@@ -4489,6 +4639,10 @@ document.addEventListener('DOMContentLoaded', async () => {
               typeof loadedCfg?.hotkeys?.colorPicker === 'string'
                 ? loadedCfg.hotkeys.colorPicker
                 : 'Alt+Shift+C',
+            peekWindow:
+              typeof loadedCfg?.hotkeys?.peekWindow === 'string'
+                ? loadedCfg.hotkeys.peekWindow
+                : 'Alt+Q',
           },
           disable_hotkeys_in_fullscreen_games:
             typeof loadedCfg?.disable_hotkeys_in_fullscreen_games === 'boolean'
@@ -4592,6 +4746,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           screenOcr: 'Alt+Shift+T',
           screenPin: 'Alt+Shift+P',
           colorPicker: 'Alt+Shift+C',
+          peekWindow: 'Alt+Q',
         };
         let hotkeyStatusMap = new Map();
 
@@ -6413,6 +6568,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     renderDockTabs();
     syncDockPill(false);
+    syncTopbarScene(activeSpaceId);
     syncTopRoutineTooltip(activeSpaceId);
     renderKeepAwakeTopUi();
     applyTopMicStatus(lastTopMicStatus);
@@ -6631,6 +6787,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (actionType === 'apply-layout' && actionId) {
       await applyWindowLayoutById(actionId, { invoke: tauriInvoke });
+      return;
+    }
+    if (actionType === 'run-scene' && actionId) {
+      await applySpaceSceneOneClick(actionId, tauriInvoke);
       return;
     }
     if (isMainSleeping) setMainSleeping(false);

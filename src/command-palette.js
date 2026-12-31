@@ -315,33 +315,38 @@ export function searchCommands(items, rawQuery, usageMap = {}, pinnedIds = null)
     const cancelItem = byId.get('power:cancel');
     if (cancelItem) pushItem(cancelItem, Number.POSITIVE_INFINITY);
 
-    // 2) All user-pinned commands in exact pin order (silently skipping missing IDs).
+    // 2) Live open windows in MRU order (primary Alt+Tab replacement).
+    const liveItems = list.filter((it) => it.category === 'window');
+    for (const w of liveItems.slice(0, 6)) pushItem(w, Number.POSITIVE_INFINITY);
+
+    // 3) All user-pinned commands in exact pin order (silently skipping missing IDs).
     for (const id of pinnedList) {
       pushItem(byId.get(id), Number.POSITIVE_INFINITY);
     }
 
-    // Keep compact ~11 rows, or all pinned items plus a couple quick fallbacks if many are pinned.
+    // Keep compact ~11 rows, or all live/pinned items plus quick fallbacks if many are present.
     const emptyCap = Math.max(EMPTY_MAX_ITEMS, picked.length);
 
-    // 3) Up to 4 most frequently used unpinned commands.
+    // 4) Up to 3 most frequently used unpinned commands.
     const usedItems = list
       .filter(
         (item) =>
           item.id !== 'power:cancel' &&
+          item.category !== 'window' &&
           !seen.has(item.id) &&
           (Number(usageMap?.[item.id]?.count) || 0) > 0,
       )
       .sort((a, b) => frecencyScore(usageMap[b.id]) - frecencyScore(usageMap[a.id]))
-      .slice(0, 4);
+      .slice(0, 3);
     for (const item of usedItems) pushItem(item, emptyCap);
 
-    // 4) Up to 2 routines / layouts.
+    // 5) Up to 2 routines / layouts.
     const quickContexts = list.filter(
       (it) => !seen.has(it.id) && (it.category === 'routine' || it.category === 'layout'),
     );
     for (const item of quickContexts.slice(0, 2)) pushItem(item, emptyCap);
 
-    // 5) Core Slate actions.
+    // 6) Core Slate actions.
     for (const id of DEFAULT_PINNED_IDS) {
       pushItem(byId.get(id), emptyCap);
     }
@@ -350,7 +355,7 @@ export function searchCommands(items, rawQuery, usageMap = {}, pinnedIds = null)
 
   const flipped = getFlippedVariants(query).map((v) => v.toLowerCase());
   const scored = [];
-  const catOrder = { snippet: 0, power: 1, routine: 2, layout: 3, slate: 4, app: 5 };
+  const catOrder = { window: 0, snippet: 1, power: 2, routine: 3, layout: 4, slate: 5, app: 6 };
 
   const scoreTrigger = (triggerLower, q) => {
     if (!triggerLower || !q) return 0;
@@ -382,9 +387,10 @@ export function searchCommands(items, rawQuery, usageMap = {}, pinnedIds = null)
     if (best > 0) {
       const freq = frecencyScore(usageMap?.[item.id]);
       const pinBonus = pinnedSet.has(item.id) ? 120 : 0;
+      const liveBonus = item.category === 'window' ? 90 : 0;
       scored.push({
         item,
-        score: best + freq + pinBonus,
+        score: best + freq + pinBonus + liveBonus,
         catRank: catOrder[item.category] ?? 9,
       });
     }
@@ -551,6 +557,21 @@ const ICON_PATHS = {
     '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/>',
     '<path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
   ],
+  window: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<path d="M3 9h18"/>',
+  ],
+  split: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<path d="M12 4v16"/>',
+  ],
+  minimize: ['<path d="M6 12h12"/>'],
+  close: ['<path d="M6 6l12 12"/>', '<path d="m18 6-12 12"/>'],
+  sweep: [
+    '<path d="M3 6h18"/>',
+    '<path d="M7 12h10"/>',
+    '<path d="M10 18h4"/>',
+  ],
 };
 
 const GAME_EXTS = new Set(['exe', 'lnk', 'bat', 'cmd']);
@@ -619,6 +640,7 @@ function countRoutineActions(cfg, layoutIds) {
 
 function categoryLabel(cat) {
   switch (cat) {
+    case 'window': return t('palette.catWindow');
     case 'file': return t('palette.catFile');
     case 'folder': return t('palette.catFolder');
     case 'snippet': return t('palette.catSnippet');
@@ -770,13 +792,23 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   statusEl.className = 'pal-inline-status';
   statusEl.setAttribute('aria-live', 'polite');
 
-  searchWrap.append(searchIcon, searchInput, statusEl);
+  const sweepBtn = document.createElement('button');
+  sweepBtn.type = 'button';
+  sweepBtn.id = 'pal-sweep-btn';
+  sweepBtn.className = 'pal-sweep-btn';
+  sweepBtn.hidden = true;
+
+  searchWrap.append(searchIcon, searchInput, statusEl, sweepBtn);
 
   const listEl = document.createElement('div');
   listEl.className = 'pal-list';
   listEl.setAttribute('role', 'listbox');
 
-  searchViewEl.append(searchWrap, listEl);
+  const winHintEl = document.createElement('div');
+  winHintEl.className = 'pal-win-hint';
+  winHintEl.hidden = true;
+
+  searchViewEl.append(searchWrap, listEl, winHintEl);
 
   // Embedded Snippets Manager view (inside Commands tab)
   const snippetsMgrEl = document.createElement('div');
@@ -849,6 +881,11 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
   let installedApps = [];
   let appsLoaded = false;
+  let liveWindows = [];
+  let sweptCount = 0;
+  let sweepCandidateCount = 0;
+  let userMovedSelection = false;
+  let liveLoadSeq = 0;
   let activeFileResults = [];
   let fileSearchTimer = null;
   let fileSearchSeq = 0;
@@ -935,6 +972,63 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     snipVarsHint.textContent = t('palette.snippets.varsHint');
     snipCancelBtn.textContent = t('common.cancel');
     snipSaveBtn.textContent = t('common.save');
+    winHintEl.textContent = t('palette.winHintBar');
+    updateSweepButton();
+  };
+
+  const updateSweepButton = () => {
+    if (sweptCount > 0) {
+      sweepBtn.hidden = false;
+      sweepBtn.classList.add('is-undo');
+      sweepBtn.replaceChildren(makeIcon('sweep', 12), document.createTextNode(t('palette.winUndoSweepBtn', { count: sweptCount })));
+      sweepBtn.title = t('palette.winUndoSweepCmd');
+      sweepBtn.dataset.mode = 'undo';
+    } else if (sweepCandidateCount > 0) {
+      sweepBtn.hidden = false;
+      sweepBtn.classList.remove('is-undo');
+      sweepBtn.replaceChildren(makeIcon('sweep', 12), document.createTextNode(t('palette.winSweepBtn', { count: sweepCandidateCount })));
+      sweepBtn.title = t('palette.winSweepCmd');
+      sweepBtn.dataset.mode = 'sweep';
+    } else {
+      sweepBtn.hidden = true;
+      sweepBtn.dataset.mode = '';
+    }
+  };
+
+  const toLiveWindowItem = (w) => {
+    const metaParts = [];
+    if (w.appName) metaParts.push(w.appName);
+    if (w.folderPath) metaParts.push(w.folderPath);
+    if (w.monitorIndex > 1) metaParts.push(t('palette.winMonitorBadge', { n: w.monitorIndex }));
+    if (w.isMinimized) metaParts.push(t('palette.winMinimizedBadge'));
+    if (w.isElevated) metaParts.push(t('palette.winAdminBadge'));
+    return {
+      id: `win:${w.hwnd}`,
+      category: 'window',
+      icon: 'window',
+      title: w.primaryTitle || w.title || w.appName || 'Window',
+      subtitle: metaParts.join(' · '),
+      keywords: `${w.title || ''} ${w.appName || ''} ${w.exeName || ''} ${w.folderPath || ''}`,
+      kind: 'live-window',
+      hwnd: w.hwnd,
+      iconPath: w.iconPath || '',
+      isCurrent: Boolean(w.isCurrent),
+      isMinimized: Boolean(w.isMinimized),
+      isElevated: Boolean(w.isElevated),
+    };
+  };
+
+  const resolvePreferredInitialWindowIndex = (items) => {
+    // Rule #2: with empty query, default-select the 2nd MRU window (first non-current live window)
+    // so Alt+Space -> Enter works as an instant A <-> B toggle.
+    const prevIdx = items.findIndex((it) => it.kind === 'live-window' && !it.isCurrent);
+    if (prevIdx >= 0) return prevIdx;
+    return 0;
+  };
+
+  const syncWinHintVisibility = () => {
+    const cur = visibleItems[selectedIdx];
+    winHintEl.hidden = !(cur && cur.kind === 'live-window');
   };
 
   const buildItems = () => {
@@ -952,6 +1046,34 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         subtitle: t('palette.powerRemainingMeta', { time: formatRemaining(powerStatus.remainingSecs) }),
         keywords: 'power timer cancel stop off',
         kind: 'power-cancel',
+      });
+    }
+
+    // 1b) Live open windows in MRU order
+    for (const w of liveWindows) {
+      if (w && w.hwnd) items.push(toLiveWindowItem(w));
+    }
+
+    // 1c) Focus Sweep / Undo Sweep commands
+    if (sweptCount > 0) {
+      items.push({
+        id: 'window:undo-sweep',
+        category: 'slate',
+        icon: 'sweep',
+        title: t('palette.winUndoSweepCmd'),
+        subtitle: t('palette.winUndoSweepBtn', { count: sweptCount }),
+        keywords: 'restore undo sweep windows minimize clean desk вернуть окна чистый стол повернути',
+        kind: 'window-undo-sweep',
+      });
+    } else if (sweepCandidateCount > 0) {
+      items.push({
+        id: 'window:sweep',
+        category: 'slate',
+        icon: 'sweep',
+        title: t('palette.winSweepCmd'),
+        subtitle: t('palette.winSweepMeta', { count: sweepCandidateCount }),
+        keywords: 'clean desk sweep minimize focus alt tab чистый стол свернуть окна чистий стіл згорнути',
+        kind: 'window-sweep',
       });
     }
 
@@ -1646,6 +1768,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       empty.className = 'pal-empty';
       empty.textContent = t('palette.emptySearch');
       listEl.replaceChildren(empty);
+      syncWinHintVisibility();
       return;
     }
     if (preferredId) {
@@ -1774,6 +1897,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       }
 
       const pinned = pinnedSet.has(item.id);
+      const isLiveWin = item.kind === 'live-window';
       const isFileItem = item.kind === 'file';
       const isAppItem = item.kind === 'app';
       const isLocalPathItem = (isFileItem || isAppItem) && hasLocalFilePath(item);
@@ -1798,7 +1922,20 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
       const iconWrap = document.createElement('span');
       iconWrap.className = 'pal-item-icon';
-      iconWrap.appendChild(makeIcon(item.icon, 15));
+      if (isLiveWin && item.iconPath && typeof window.__TAURI__?.core?.convertFileSrc === 'function') {
+        const img = document.createElement('img');
+        img.className = 'pal-win-icon-img';
+        img.src = window.__TAURI__.core.convertFileSrc(item.iconPath);
+        img.alt = '';
+        img.decoding = 'async';
+        img.draggable = false;
+        img.addEventListener('error', () => {
+          iconWrap.replaceChildren(makeIcon('window', 15));
+        }, { once: true });
+        iconWrap.appendChild(img);
+      } else {
+        iconWrap.appendChild(makeIcon(item.icon, 15));
+      }
 
       const main = document.createElement('span');
       main.className = 'pal-item-main';
@@ -1815,13 +1952,73 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
       const catEl = document.createElement('span');
       catEl.className = 'pal-item-cat';
-      catEl.textContent = categoryLabel(item.category);
+      if (isLiveWin) {
+        if (item.isCurrent) {
+          catEl.textContent = t('palette.winCurrentBadge');
+          catEl.classList.add('is-current');
+        } else if (item.isElevated) {
+          catEl.textContent = t('palette.winAdminBadge');
+          catEl.classList.add('is-admin');
+        } else if (item.isMinimized) {
+          catEl.textContent = t('palette.winMinimizedBadge');
+        } else {
+          catEl.textContent = categoryLabel(item.category);
+        }
+      } else {
+        catEl.textContent = categoryLabel(item.category);
+      }
 
       const actionsWrap = document.createElement('span');
       actionsWrap.className = 'pal-item-actions';
 
       const isSlateItem = item.kind === 'slate-item';
       const isLinkItem = isSlateItem && item.entityType === 'link';
+
+      if (isLiveWin && !item.isElevated) {
+        if (!item.isCurrent) {
+          const splitBtn = document.createElement('button');
+          splitBtn.type = 'button';
+          splitBtn.className = 'pal-win-btn';
+          const splitLabel = t('palette.winSplitBtn');
+          splitBtn.title = splitLabel;
+          splitBtn.setAttribute('aria-label', splitLabel);
+          splitBtn.appendChild(makeIcon('split', 13));
+          splitBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            executeSnapSideBySide(item);
+          });
+          actionsWrap.appendChild(splitBtn);
+        }
+        if (!item.isMinimized) {
+          const minBtn = document.createElement('button');
+          minBtn.type = 'button';
+          minBtn.className = 'pal-win-btn';
+          const minLabel = t('palette.winMinimizeBtn');
+          minBtn.title = minLabel;
+          minBtn.setAttribute('aria-label', minLabel);
+          minBtn.appendChild(makeIcon('minimize', 13));
+          minBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            executeMinimizeWindow(item);
+          });
+          actionsWrap.appendChild(minBtn);
+        }
+        const closeWinBtn = document.createElement('button');
+        closeWinBtn.type = 'button';
+        closeWinBtn.className = 'pal-win-btn is-danger';
+        const closeLabel = t('palette.winCloseBtn');
+        closeWinBtn.title = closeLabel;
+        closeWinBtn.setAttribute('aria-label', closeLabel);
+        closeWinBtn.appendChild(makeIcon('close', 13));
+        closeWinBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          executeCloseWindow(item);
+        });
+        actionsWrap.appendChild(closeWinBtn);
+      }
 
       if (isLinkItem) {
         const copyLinkBtn = document.createElement('button');
@@ -1873,7 +2070,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         actionsWrap.appendChild(moreBtn);
       }
 
-      if (!isSlateItem) {
+      if (!isSlateItem && !isLiveWin) {
         const pinBtn = document.createElement('button');
         pinBtn.type = 'button';
         pinBtn.className = `palette-pin-btn${pinned ? ' is-pinned' : ''}`;
@@ -1915,6 +2112,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       frag.appendChild(row);
     });
     listEl.replaceChildren(frag);
+    syncWinHintVisibility();
   };
 
   const updateSelectionVisual = () => {
@@ -1925,6 +2123,30 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       row.setAttribute('aria-selected', active ? 'true' : 'false');
       if (active) row.scrollIntoView({ block: 'nearest' });
     });
+    syncWinHintVisibility();
+  };
+
+  const refreshLiveWindows = async ({ preserveSelection = false } = {}) => {
+    const seq = ++liveLoadSeq;
+    const prevId = preserveSelection ? visibleItems[selectedIdx]?.id || null : null;
+    try {
+      const payload = await invoke('list_live_windows');
+      if (seq !== liveLoadSeq || !payload || typeof payload !== 'object') return;
+      liveWindows = Array.isArray(payload.windows) ? payload.windows : [];
+      sweptCount = Number(payload.sweptCount) || 0;
+      sweepCandidateCount = Number(payload.sweepCandidateCount) || 0;
+      updateSweepButton();
+      buildItems();
+      if (!preserveSelection && !userMovedSelection && !searchInput.value.trim()) {
+        const usage = loadPaletteUsage();
+        const pinnedIds = getPinnedCommandIds();
+        const preview = searchCommands(allItems, '', usage, pinnedIds);
+        selectedIdx = resolvePreferredInitialWindowIndex(preview);
+      }
+      renderList(prevId);
+    } catch {
+      // ignore transient Win32 listing error
+    }
   };
 
   const refreshDynamicData = async (forceAppsRefresh = false) => {
@@ -2021,7 +2243,13 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
       recordPaletteUsage(item.id);
 
-      if (item.kind === 'file') {
+      if (item.kind === 'live-window') {
+        await invoke('focus_live_window', { hwnd: item.hwnd });
+      } else if (item.kind === 'window-sweep') {
+        await executeSweepAction();
+      } else if (item.kind === 'window-undo-sweep') {
+        await executeUndoSweepAction();
+      } else if (item.kind === 'file') {
         await onClose(false);
         await invoke('open_local_path', { path: item.path });
       } else if (item.kind === 'snippet') {
@@ -2076,6 +2304,114 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       isExecuting = false;
     }
   };
+
+  const executeSnapSideBySide = async (item) => {
+    if (!item || item.kind !== 'live-window' || isExecuting) return;
+    if (item.isCurrent) {
+      setStatus(t('palette.winCannotSplitSelf'), 1800);
+      return;
+    }
+    if (item.isElevated) {
+      setStatus(t('palette.winElevatedBlocked'), 2000);
+      return;
+    }
+    isExecuting = true;
+    try {
+      await invoke('snap_window_side_by_side', { targetHwnd: item.hwnd });
+    } catch (err) {
+      const code = String(err || '');
+      if (code.includes('cannot_split_same_window')) {
+        setStatus(t('palette.winCannotSplitSelf'), 1800);
+      } else if (code.includes('elevated_window')) {
+        setStatus(t('palette.winElevatedBlocked'), 2000);
+      }
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  const executeMinimizeWindow = async (item) => {
+    if (!item || item.kind !== 'live-window' || isExecuting) return;
+    if (item.isElevated) {
+      setStatus(t('palette.winElevatedBlocked'), 2000);
+      return;
+    }
+    isExecuting = true;
+    try {
+      await invoke('minimize_live_window', { hwnd: item.hwnd });
+      setStatus(t('palette.winMinimizedStatus'), 1200);
+      setTimeout(() => {
+        refreshLiveWindows({ preserveSelection: true });
+      }, 90);
+    } catch {
+      setStatus(t('palette.winElevatedBlocked'), 2000);
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  const executeCloseWindow = async (item) => {
+    if (!item || item.kind !== 'live-window' || isExecuting) return;
+    if (item.isElevated) {
+      setStatus(t('palette.winElevatedBlocked'), 2000);
+      return;
+    }
+    isExecuting = true;
+    try {
+      await invoke('close_live_window', { hwnd: item.hwnd });
+      setStatus(t('palette.winClosedStatus'), 1400);
+      setTimeout(() => {
+        refreshLiveWindows({ preserveSelection: true });
+      }, 150);
+    } catch {
+      setStatus(t('palette.winElevatedBlocked'), 2000);
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  const executeSweepAction = async () => {
+    if (isExecuting) return;
+    isExecuting = true;
+    try {
+      const count = Number(await invoke('sweep_background_windows')) || 0;
+      setStatus(t('palette.winSweepDone', { count }), 1800);
+      setTimeout(() => {
+        refreshLiveWindows({ preserveSelection: false });
+      }, 120);
+    } catch {
+      // ignore transient error
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  const executeUndoSweepAction = async () => {
+    if (isExecuting) return;
+    isExecuting = true;
+    try {
+      const count = Number(await invoke('undo_sweep_windows')) || 0;
+      setStatus(t('palette.winUndoSweepDone', { count }), 1800);
+      setTimeout(() => {
+        refreshLiveWindows({ preserveSelection: false });
+      }, 120);
+    } catch {
+      // ignore transient error
+    } finally {
+      isExecuting = false;
+    }
+  };
+
+  sweepBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (sweepBtn.dataset.mode === 'undo') {
+      executeUndoSweepAction();
+    } else if (sweepBtn.dataset.mode === 'sweep') {
+      executeSweepAction();
+    }
+    focusSearch();
+  });
 
   const executeCopyLink = async (item) => {
     if (!item || item.kind !== 'slate-item' || item.entityType !== 'link' || !item.payload?.url || isExecuting) return;
@@ -2242,6 +2578,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
 
   searchInput.addEventListener('input', () => {
     closeActionMenu();
+    userMovedSelection = true;
     selectedIdx = 0;
     scheduleQrLookup(searchInput.value);
     scheduleFileSearch(searchInput.value);
@@ -2281,13 +2618,49 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     if (e.key === 'ArrowDown') {
       if (visibleItems.length === 0) return;
       e.preventDefault();
+      userMovedSelection = true;
       selectedIdx = (selectedIdx + 1) % visibleItems.length;
       updateSelectionVisual();
     } else if (e.key === 'ArrowUp') {
       if (visibleItems.length === 0) return;
       e.preventDefault();
+      userMovedSelection = true;
       selectedIdx = (selectedIdx - 1 + visibleItems.length) % visibleItems.length;
       updateSelectionVisual();
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.code === 'KeyW' || e.key.toLowerCase() === 'w')
+    ) {
+      const target = visibleItems[selectedIdx];
+      if (target && target.kind === 'live-window') {
+        e.preventDefault();
+        executeCloseWindow(target);
+      }
+    } else if (
+      e.key === 'Delete' &&
+      e.shiftKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey
+    ) {
+      const target = visibleItems[selectedIdx];
+      if (target && target.kind === 'live-window') {
+        e.preventDefault();
+        executeCloseWindow(target);
+      }
+    } else if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.code === 'KeyM' || e.key.toLowerCase() === 'm')
+    ) {
+      const target = visibleItems[selectedIdx];
+      if (target && target.kind === 'live-window') {
+        e.preventDefault();
+        executeMinimizeWindow(target);
+      }
     } else if (
       (e.ctrlKey || e.metaKey) &&
       !e.altKey &&
@@ -2305,7 +2678,9 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       const target = visibleItems[selectedIdx];
       if (!target) return;
       e.preventDefault();
-      if (target.kind === 'slate-item' && target.entityType === 'link') {
+      if (target.kind === 'live-window') {
+        executeSnapSideBySide(target);
+      } else if (target.kind === 'slate-item' && target.entityType === 'link') {
         executeCopyLink(target);
       } else {
         executePaletteItem(target);
@@ -2333,9 +2708,12 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     }
     if (!searchInput.value) return false;
     searchInput.value = '';
-    selectedIdx = 0;
+    userMovedSelection = false;
     clearQrState();
     scheduleFileSearch('');
+    const usage = loadPaletteUsage();
+    const pinnedIds = getPinnedCommandIds();
+    selectedIdx = resolvePreferredInitialWindowIndex(searchCommands(allItems, '', usage, pinnedIds));
     renderList();
     searchInput.focus();
     return true;
@@ -2364,12 +2742,14 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     activeFileResults = [];
     clearQrState();
     searchInput.value = '';
+    userMovedSelection = false;
     selectedIdx = 0;
     setStatus('');
     refreshSlateSearchIndex();
     applyTranslationsLocal();
     buildItems();
     renderList();
+    refreshLiveWindows({ preserveSelection: false });
     refreshDynamicData(false);
     focusSearch();
   };

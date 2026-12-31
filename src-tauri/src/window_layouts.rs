@@ -21,11 +21,11 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{IShellWindows, IWebBrowserApp, ShellWindows};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetWindowLongW, GetWindowPlacement,
+    AllowSetForegroundWindow, GetWindowLongW, GetWindowPlacement, IsHungAppWindow,
     IsIconic, IsWindow, IsZoomed, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
-    ShowWindow, ASFW_ANY, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL, WINDOWPLACEMENT,
-    WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
+    ShowWindow, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+    WINDOWPLACEMENT, WINDOWPLACEMENT_FLAGS, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
 };
 
 use crate::window_focus::{file_url_to_path, launch_new_instance, norm, resolve_exe_target_path};
@@ -191,7 +191,7 @@ fn collect_explorer_folders_on_sta() -> HashMap<isize, Vec<String>> {
     map
 }
 
-fn collect_explorer_folders() -> HashMap<isize, Vec<String>> {
+pub(crate) fn collect_explorer_folders() -> HashMap<isize, Vec<String>> {
     let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     if hr == S_OK || hr == S_FALSE {
         let _guard = LocalStaGuard(true);
@@ -499,10 +499,14 @@ fn clear_restore_to_maximized_flag(flags: u32) -> u32 {
 }
 
 #[allow(unsafe_op_in_unsafe_fn)]
-unsafe fn restore_window_for_layout(hwnd: HWND, should_maximize: bool) {
+pub(crate) unsafe fn restore_window_for_layout(hwnd: HWND, should_maximize: bool) {
     let was_iconic = IsIconic(hwnd).as_bool();
     let was_zoomed = IsZoomed(hwnd).as_bool();
     if !was_iconic && !was_zoomed {
+        return;
+    }
+    if IsHungAppWindow(hwnd).as_bool() {
+        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         return;
     }
 

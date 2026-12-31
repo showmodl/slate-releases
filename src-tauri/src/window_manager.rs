@@ -3,6 +3,24 @@
 //! elevation checks, and an event-driven `SetWinEventHook` foreground watcher (0% idle CPU).
 
 use serde::Serialize;
+use std::collections::VecDeque;
+
+pub const MAX_MRU_ENTRIES: usize = 64;
+
+pub fn mru_touch(ring: &mut VecDeque<isize>, hwnd: isize, cap: usize) {
+    if hwnd == 0 || cap == 0 {
+        return;
+    }
+    ring.retain(|&h| h != hwnd);
+    ring.push_front(hwnd);
+    if ring.len() > cap {
+        ring.truncate(cap);
+    }
+}
+
+pub fn mru_remove(ring: &mut VecDeque<isize>, hwnd: isize) {
+    ring.retain(|&h| h != hwnd);
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RectI32 {
@@ -201,14 +219,14 @@ pub fn should_accept_win_event(
 mod win_impl {
     use super::{
         extract_exe_basename, foreground_snapshot_changed, is_application_frame_host_exe,
-        is_explorer_file_window_class, is_ignored_host_exe, is_ignored_window_class,
-        should_accept_win_event, should_skip_by_ex_style, should_skip_by_owner,
+        is_explorer_file_window_class, is_ignored_host_exe, is_ignored_window_class, mru_remove,
+        mru_touch, should_accept_win_event, should_skip_by_ex_style, should_skip_by_owner,
         ForegroundSnapshot, RectI32, WinEventKind, WindowSnapshot, WorkMonitor,
         EVT_OBJECT_CLOAKED, EVT_OBJECT_CREATE, EVT_OBJECT_DESTROY, EVT_OBJECT_NAMECHANGE,
         EVT_OBJECT_UNCLOAKED, EVT_SYSTEM_FOREGROUND, EVT_SYSTEM_MINIMIZEEND,
-        EVT_SYSTEM_MINIMIZESTART, EVT_SYSTEM_MOVESIZEEND,
+        EVT_SYSTEM_MINIMIZESTART, EVT_SYSTEM_MOVESIZEEND, MAX_MRU_ENTRIES,
     };
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::ffi::c_void;
     use std::mem::size_of;
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
@@ -333,6 +351,7 @@ mod win_impl {
     static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
     static LIFECYCLE_REGISTRY: OnceLock<Mutex<HashMap<isize, WindowLifecycleEntry>>> =
         OnceLock::new();
+    static MRU_HWNDS: OnceLock<Mutex<VecDeque<isize>>> = OnceLock::new();
 
     fn fg_watch() -> &'static (
         watch::Sender<ForegroundSnapshot>,
@@ -343,6 +362,29 @@ mod win_impl {
 
     fn lifecycle_registry() -> &'static Mutex<HashMap<isize, WindowLifecycleEntry>> {
         LIFECYCLE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn mru_ring() -> &'static Mutex<VecDeque<isize>> {
+        MRU_HWNDS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_MRU_ENTRIES)))
+    }
+
+    fn record_mru_hwnd(hwnd: isize) {
+        if let Ok(mut ring) = mru_ring().lock() {
+            mru_touch(&mut ring, hwnd, MAX_MRU_ENTRIES);
+        }
+    }
+
+    fn remove_mru_hwnd(hwnd: isize) {
+        if let Ok(mut ring) = mru_ring().lock() {
+            mru_remove(&mut ring, hwnd);
+        }
+    }
+
+    pub fn get_mru_hwnds() -> Vec<isize> {
+        mru_ring()
+            .lock()
+            .map(|r| r.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     fn wide_buf_to_string(buf: &[u16]) -> String {
@@ -775,6 +817,7 @@ mod win_impl {
         };
         if ev.kind == WinEventKind::Destroyed {
             reg.remove(&ev.hwnd);
+            remove_mru_hwnd(ev.hwnd);
             return;
         }
         if reg.len() >= MAX_LIFECYCLE_ENTRIES && !reg.contains_key(&ev.hwnd) {
@@ -832,6 +875,7 @@ mod win_impl {
         let initial = query_foreground_snapshot_direct();
         if initial.hwnd != 0 {
             CURRENT_FG_HWND.store(initial.hwnd, Ordering::Relaxed);
+            record_mru_hwnd(initial.hwnd);
             watch_tx.send_replace(initial.clone());
         }
 
@@ -847,6 +891,9 @@ mod win_impl {
                 while let Some(ev) = rx.blocking_recv() {
                     match ev.kind {
                         WinEventKind::Foreground | WinEventKind::NameChange => {
+                            if ev.kind == WinEventKind::Foreground {
+                                record_mru_hwnd(ev.hwnd);
+                            }
                             if ev.kind == WinEventKind::NameChange
                                 && ev.hwnd != CURRENT_FG_HWND.load(Ordering::Relaxed)
                             {
@@ -923,9 +970,14 @@ pub(crate) use win_impl::{
 #[cfg(windows)]
 #[allow(unused_imports)]
 pub use win_impl::{
-    enumerate_user_windows, get_foreground_snapshot, is_process_elevated, start_win_event_watcher,
-    stop_win_event_watcher, subscribe_foreground,
+    enumerate_user_windows, get_foreground_snapshot, get_mru_hwnds, is_process_elevated,
+    start_win_event_watcher, stop_win_event_watcher, subscribe_foreground,
 };
+
+#[cfg(not(windows))]
+pub fn get_mru_hwnds() -> Vec<isize> {
+    Vec::new()
+}
 
 #[cfg(not(windows))]
 pub fn get_foreground_snapshot() -> ForegroundSnapshot {
@@ -1062,5 +1114,29 @@ mod tests {
         let mut diff_title = base.clone();
         diff_title.window_title = "General".to_string();
         assert!(foreground_snapshot_changed(&base, &diff_title));
+    }
+
+    #[test]
+    fn mru_ring_tracks_order_deduplicates_and_removes_destroyed() {
+        use super::{mru_remove, mru_touch};
+        use std::collections::VecDeque;
+
+        let mut ring = VecDeque::new();
+        mru_touch(&mut ring, 0, 3);
+        assert!(ring.is_empty());
+
+        mru_touch(&mut ring, 10, 3);
+        mru_touch(&mut ring, 20, 3);
+        mru_touch(&mut ring, 30, 3);
+        assert_eq!(ring.iter().copied().collect::<Vec<_>>(), vec![30, 20, 10]);
+
+        mru_touch(&mut ring, 10, 3);
+        assert_eq!(ring.iter().copied().collect::<Vec<_>>(), vec![10, 30, 20]);
+
+        mru_touch(&mut ring, 40, 3);
+        assert_eq!(ring.iter().copied().collect::<Vec<_>>(), vec![40, 10, 30]);
+
+        mru_remove(&mut ring, 10);
+        assert_eq!(ring.iter().copied().collect::<Vec<_>>(), vec![40, 30]);
     }
 }

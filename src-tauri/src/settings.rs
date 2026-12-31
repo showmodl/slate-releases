@@ -276,6 +276,12 @@ fn default_settings_schema_version() -> u32 {
     SETTINGS_SCHEMA_VERSION
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWindowPos {
+    pub x: i32,
+    pub y: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -326,6 +332,8 @@ pub struct AppSettings {
     pub material_you_seed: Option<String>,
     #[serde(default, alias = "autoSleepWebPanels")]
     pub auto_sleep_web_panels: bool,
+    #[serde(default, alias = "quickCapturePos")]
+    pub quick_capture_pos: Option<SavedWindowPos>,
 }
 
 pub(crate) fn default_surface_shell() -> String {
@@ -358,6 +366,7 @@ impl Default for AppSettings {
             surface_lite_in_game_mode: true,
             material_you_seed: None,
             auto_sleep_web_panels: false,
+            quick_capture_pos: None,
         }
     }
 }
@@ -453,6 +462,13 @@ impl SettingsState {
             .ok()
             .and_then(|s| s.target_monitor.clone())
             .filter(|s| !s.trim().is_empty())
+    }
+
+    pub fn quick_capture_pos(&self) -> Option<(i32, i32)> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|s| s.quick_capture_pos.map(|p| (p.x, p.y)))
     }
 
     pub fn close_to_tray(&self) -> bool {
@@ -1325,9 +1341,32 @@ pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettings
         auto_sleep_web_panels: settings
             .auto_sleep_web_panels
             .unwrap_or(prev.auto_sleep_web_panels),
+        quick_capture_pos: prev.quick_capture_pos,
     };
     normalize_settings(&mut full);
     full
+}
+
+pub fn set_quick_capture_pos(
+    app: &tauri::AppHandle,
+    pos: Option<(i32, i32)>,
+) -> Result<(), String> {
+    let next = pos.map(|(x, y)| SavedWindowPos { x, y });
+    let Some(state) = app.try_state::<SettingsState>() else {
+        return Ok(());
+    };
+    let updated = {
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|_| "SettingsState lock poisoned".to_string())?;
+        if guard.quick_capture_pos == next {
+            return Ok(());
+        }
+        guard.quick_capture_pos = next;
+        guard.clone()
+    };
+    save_settings_atomic(app, &updated)
 }
 
 #[tauri::command]
@@ -1839,6 +1878,25 @@ mod tests {
         let mut off = super::UpdateAppSettingsInput::default();
         off.auto_sleep_web_panels = Some(false);
         assert!(!super::merge_app_settings(&prev, off).auto_sleep_web_panels);
+    }
+
+    #[test]
+    fn quick_capture_pos_backward_compat_and_preserved_on_merge() {
+        let legacy: AppSettings =
+            serde_json::from_str(r#"{"launch_at_startup":false,"close_to_tray":true}"#)
+                .expect("legacy AppSettings without quick_capture_pos");
+        assert_eq!(legacy.quick_capture_pos, None);
+
+        let with_pos: AppSettings =
+            serde_json::from_str(r#"{"quickCapturePos":{"x":-400,"y":120}}"#)
+                .expect("AppSettings with quickCapturePos");
+        assert_eq!(
+            with_pos.quick_capture_pos,
+            Some(super::SavedWindowPos { x: -400, y: 120 })
+        );
+
+        let merged = super::merge_app_settings(&with_pos, super::UpdateAppSettingsInput::default());
+        assert_eq!(merged.quick_capture_pos, with_pos.quick_capture_pos);
     }
 
     #[test]

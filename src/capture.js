@@ -80,6 +80,7 @@ function syncAccentFromStorage() {
 document.addEventListener('DOMContentLoaded', async () => {
   await initI18n();
   const shell = document.querySelector('.capture-shell');
+  const headerEl = document.querySelector('.qp-header');
   const tabsContainer = document.querySelector('.qp-tabs');
   const tabPaletteBtn = document.getElementById('qp-tab-palette');
   const tabNoteBtn = document.getElementById('qp-tab-note');
@@ -122,6 +123,79 @@ document.addEventListener('DOMContentLoaded', async () => {
     e.preventDefault();
     e.stopPropagation();
     hidePanel();
+  });
+
+  const DRAG_IGNORE_SELECTOR =
+    'button, input, textarea, select, option, a, [role="tab"], [role="option"], [role="listbox"], .qp-tabs, .qp-close-btn, .pal-list, .clip-list, .pal-item, .clip-card, .capture-input, .capture-space-select, .capture-type-btn, .capture-save-btn';
+
+  const isWindowDragZone = (ev) => {
+    const target = ev.target;
+    if (!(target instanceof Element)) return false;
+    if (target.closest(DRAG_IGNORE_SELECTOR)) return false;
+    if (ev.offsetX > target.clientWidth || ev.offsetY > target.clientHeight) return false;
+    return (
+      Boolean(target.closest('.qp-header')) ||
+      target === shell ||
+      target.classList.contains('capture-bottom')
+    );
+  };
+
+  const clearDraggingClass = () => {
+    headerEl?.classList.remove('is-window-dragging');
+  };
+
+  shell?.addEventListener('pointerdown', (downEvent) => {
+    if (
+      downEvent.button !== 0 ||
+      downEvent.ctrlKey ||
+      downEvent.altKey ||
+      downEvent.metaKey ||
+      downEvent.detail >= 2 ||
+      !isWindowDragZone(downEvent)
+    ) {
+      return;
+    }
+
+    const startX = downEvent.clientX;
+    const startY = downEvent.clientY;
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+    const onEnd = () => {
+      cleanup();
+      clearDraggingClass();
+    };
+    const onMove = (moveEv) => {
+      if ((moveEv.buttons & 1) === 0) {
+        onEnd();
+        return;
+      }
+      if (Math.hypot(moveEv.clientX - startX, moveEv.clientY - startY) < 3) return;
+      cleanup();
+      headerEl?.classList.add('is-window-dragging');
+      const win =
+        window.__TAURI__?.window?.getCurrentWindow?.() ||
+        window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.();
+      const dragPromise = win?.startDragging?.();
+      if (dragPromise && typeof dragPromise.finally === 'function') {
+        dragPromise.catch(() => {}).finally(clearDraggingClass);
+      } else {
+        window.addEventListener('pointerup', clearDraggingClass, { once: true });
+        window.addEventListener('blur', clearDraggingClass, { once: true });
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  });
+
+  shell?.addEventListener('dblclick', (ev) => {
+    if (!isWindowDragZone(ev)) return;
+    ev.preventDefault();
+    invoke('reset_quick_capture_position').catch(() => {});
   });
 
   let tabOrder = loadTabOrder();

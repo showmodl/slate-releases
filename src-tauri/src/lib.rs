@@ -42,6 +42,7 @@ mod web_panels;
 mod window_focus;
 mod window_layouts;
 mod window_manager;
+mod window_switcher;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -374,10 +375,18 @@ pub fn run() {
             routines::run_workspace_routine,
             quick_capture::open_quick_capture,
             quick_capture::set_quick_capture_mode,
+            quick_capture::reset_quick_capture_position,
             quick_capture::hide_quick_capture,
             quick_capture::submit_quick_capture,
             quick_capture::palette_navigate_item,
             quick_capture::palette_dispatch_bridge,
+            window_switcher::list_live_windows,
+            window_switcher::focus_live_window,
+            window_switcher::snap_window_side_by_side,
+            window_switcher::close_live_window,
+            window_switcher::minimize_live_window,
+            window_switcher::sweep_background_windows,
+            window_switcher::undo_sweep_windows,
             media_audio::get_media_state,
             media_audio::get_media_sessions,
             media_audio::get_audio_media_snapshot,

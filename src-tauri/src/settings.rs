@@ -21,6 +21,7 @@ pub const DEFAULT_HOTKEY_SCREEN_OCR: &str = "Alt+Shift+T";
 pub const DEFAULT_HOTKEY_SCREEN_PIN: &str = "Alt+Shift+P";
 pub const DEFAULT_HOTKEY_COLOR_PICKER: &str = "Alt+Shift+C";
 pub const DEFAULT_HOTKEY_PEEK_WINDOW: &str = "Alt+Q";
+pub const DEFAULT_HOTKEY_QUICK_CLIPBOARD: &str = "Alt+V";
 const DISPLAY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 
 static DISPLAY_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -62,6 +63,10 @@ fn default_hotkey_peek_window() -> String {
     DEFAULT_HOTKEY_PEEK_WINDOW.to_string()
 }
 
+fn default_hotkey_quick_clipboard() -> String {
+    DEFAULT_HOTKEY_QUICK_CLIPBOARD.to_string()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HotkeySettings {
@@ -83,6 +88,8 @@ pub struct HotkeySettings {
     pub color_picker: String,
     #[serde(default = "default_hotkey_peek_window", alias = "peek_window")]
     pub peek_window: String,
+    #[serde(default = "default_hotkey_quick_clipboard", alias = "quick_clipboard")]
+    pub quick_clipboard: String,
 }
 
 impl Default for HotkeySettings {
@@ -97,6 +104,7 @@ impl Default for HotkeySettings {
             screen_pin: default_hotkey_screen_pin(),
             color_picker: default_hotkey_color_picker(),
             peek_window: default_hotkey_peek_window(),
+            quick_clipboard: default_hotkey_quick_clipboard(),
         }
     }
 }
@@ -690,6 +698,9 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
         .unwrap_or_else(|_| default_hotkey_color_picker());
     settings.hotkeys.peek_window = normalize_optional_shortcut_str(&settings.hotkeys.peek_window)
         .unwrap_or_else(|_| default_hotkey_peek_window());
+    settings.hotkeys.quick_clipboard =
+        normalize_optional_shortcut_str(&settings.hotkeys.quick_clipboard)
+            .unwrap_or_else(|_| default_hotkey_quick_clipboard());
 
     if settings.hotkeys.toggle_main == DEFAULT_HOTKEY_TOGGLE_MAIN {
         if let Ok(legacy) = normalize_shortcut_str(&settings.toggle_hotkey) {
@@ -713,6 +724,7 @@ fn deduplicate_hotkeys(hk: &mut HotkeySettings) {
         DEFAULT_HOTKEY_COLOR_PICKER,
         DEFAULT_HOTKEY_TOGGLE_AI_PANEL,
         DEFAULT_HOTKEY_PEEK_WINDOW,
+        DEFAULT_HOTKEY_QUICK_CLIPBOARD,
     ];
     let mut used: HashSet<String> = HashSet::new();
     let slots = [
@@ -725,6 +737,7 @@ fn deduplicate_hotkeys(hk: &mut HotkeySettings) {
         (&mut hk.color_picker, DEFAULT_HOTKEY_COLOR_PICKER, true),
         (&mut hk.toggle_ai_panel, DEFAULT_HOTKEY_TOGGLE_AI_PANEL, true),
         (&mut hk.peek_window, DEFAULT_HOTKEY_PEEK_WINDOW, true),
+        (&mut hk.quick_clipboard, DEFAULT_HOTKEY_QUICK_CLIPBOARD, true),
     ];
     for (slot, own_default, optional) in slots {
         if slot.is_empty() {

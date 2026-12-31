@@ -127,7 +127,7 @@ body, html {
   align-items: center;
   flex-wrap: nowrap;
   gap: 9px;
-  max-width: 644px;
+  max-width: 684px;
   min-width: 0;
   overflow: hidden;
   padding: 5px 11px 5px 13px;
@@ -273,11 +273,13 @@ body, html {
 }
 
 .audio-device-btn {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   background: transparent;
   border: none;
   height: 26px;
-  line-height: 26px;
   flex: 0 1 102px;
   max-width: 102px;
   min-width: 34px;
@@ -288,12 +290,27 @@ body, html {
   color: #9ca3af;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   transition:
     background-color 180ms ease,
     color 180ms ease,
     transform 180ms var(--ease-spring),
     box-shadow 220ms ease;
+}
+
+.audio-device-icon {
+  flex-shrink: 0;
+  opacity: 0.88;
+}
+
+.audio-device-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-device-label[hidden] {
+  display: none;
 }
 
 .audio-device-btn:hover {
@@ -451,6 +468,7 @@ body, html {
   align-items: center;
   min-width: 0;
   flex-shrink: 0;
+  margin-right: -6px;
 }
 
 .top-audio-sources.is-reordering {
@@ -458,8 +476,40 @@ body, html {
   user-select: none;
 }
 
-.top-audio-sources[hidden] {
-  display: none;
+.top-source-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  width: 31px;
+  height: 28px;
+  padding: 1px 5px 1px 0;
+  flex: 0 0 auto;
+  overflow: visible;
+  transition:
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-right 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.top-source-slot.is-entering {
+  width: 0;
+  padding-right: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.top-source-slot.is-leaving {
+  width: 0;
+  padding-right: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition:
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1) 45ms,
+    padding-right 240ms cubic-bezier(0.22, 1, 0.36, 1) 45ms;
+}
+
+.top-audio-sources.is-reordering .top-source-slot {
+  transition: none;
 }
 
 .top-source-drop:not(.is-more) {
@@ -470,7 +520,6 @@ body, html {
   position: relative;
   width: 26px;
   height: 26px;
-  margin-right: 4px;
   padding: 0;
   flex-shrink: 0;
   border-radius: 50%;
@@ -482,17 +531,11 @@ body, html {
   justify-content: center;
   cursor: pointer;
   transition:
-    width 260ms var(--ease-smooth),
-    margin-right 260ms var(--ease-smooth),
-    opacity 240ms var(--ease-smooth),
-    transform 220ms var(--ease-spring),
+    opacity 210ms cubic-bezier(0.22, 1, 0.36, 1) 55ms,
+    transform 250ms var(--ease-spring) 55ms,
     background-color 180ms ease,
     border-color 180ms ease,
     box-shadow 220ms ease;
-}
-
-.top-source-drop:last-child {
-  margin-right: 0;
 }
 
 .top-source-drop:hover {
@@ -524,15 +567,19 @@ body, html {
   transform: none;
 }
 
-.top-source-drop.is-entering,
-.top-source-drop.is-leaving {
-  width: 0;
-  margin-right: 0;
+.top-source-slot.is-entering .top-source-drop {
   opacity: 0;
-  border-width: 0;
-  transform: scale(0.4);
+  transform: scale(0.5);
+  transition: none;
+}
+
+.top-source-slot.is-leaving .top-source-drop {
+  opacity: 0;
+  transform: scale(0.5);
   pointer-events: none;
-  overflow: hidden;
+  transition:
+    opacity 145ms ease 0ms,
+    transform 160ms cubic-bezier(0.4, 0, 1, 1) 0ms;
 }
 
 .top-source-drop-icon {
@@ -853,10 +900,18 @@ body, html {
     gap: 3px;
     padding-left: 5px;
   }
+  .top-audio-sources {
+    margin-right: -3px;
+  }
+  .top-source-slot {
+    width: 25px;
+    height: 24px;
+    padding: 1px 3px 1px 0;
+  }
   .top-source-drop {
     width: 22px;
     height: 22px;
-    margin-right: 2px;
+    margin-right: 0;
   }
   #btn-mute {
     width: 22px;
@@ -877,6 +932,9 @@ body, html {
     max-width: 24px;
     min-width: 24px;
     padding: 0 3px;
+  }
+  .audio-device-label {
+    display: none;
   }
   .top-mic-btn {
     width: 22px;
@@ -1156,13 +1214,13 @@ body, html {
 .workspace-view.is-leaving-left {
   display: flex;
   pointer-events: none;
-  animation: wsLeaveLeft 200ms var(--ease-out-expo) forwards;
+  animation: wsLeaveLeft 240ms var(--ease-out-expo) forwards;
 }
 
 .workspace-view.is-leaving-right {
   display: flex;
   pointer-events: none;
-  animation: wsLeaveRight 200ms var(--ease-out-expo) forwards;
+  animation: wsLeaveRight 240ms var(--ease-out-expo) forwards;
 }
 
 .empty-grid {
@@ -1875,65 +1933,66 @@ body, html {
   white-space: nowrap;
 }
 
+.grid-empty-hint.workspace-empty-card,
 .workspace-empty-card {
   position: absolute;
+  inset: auto;
+  right: auto;
+  bottom: auto;
   left: 50%;
   top: 48%;
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   text-align: center;
-  gap: 9px;
-  max-width: 360px;
-  padding: 28px 34px;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  isolation: isolate;
+  gap: 7px;
+  width: min(226px, calc(100% - 32px));
+  min-height: 196px;
+  padding: 20px 18px 18px;
+  border-radius: 12px;
+  background: rgba(15, 17, 25, 0.86);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
   pointer-events: auto;
 }
 
-.workspace-empty-card::before {
-  content: '';
-  position: absolute;
-  inset: -44px -68px;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.52) 0%, rgba(0, 0, 0, 0.24) 48%, transparent 74%);
-}
-
 .workspace-empty-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: transparent;
-  border: none;
-  color: rgba(255, 255, 255, 0.92);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(var(--accent-rgb), 0.14);
+  border: 1px solid rgba(var(--accent-rgb), 0.24);
+  color: #eef2ff;
   display: flex;
   align-items: center;
   justify-content: center;
-  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.78)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.9));
+  margin-bottom: 2px;
 }
 
 .workspace-empty-title {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
   color: #f8fafc;
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8), 0 1px 3px rgba(0, 0, 0, 0.92);
 }
 
 .workspace-empty-desc {
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: rgba(241, 245, 249, 0.88);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.78), 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: rgba(203, 213, 225, 0.84);
+  max-width: 190px;
 }
 
 .workspace-empty-btn {
-  margin-top: 6px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
+  margin-top: 4px;
+  height: 30px;
+  padding: 0 13px;
+  font-size: 12px;
 }
 
 @keyframes workspaceFadeIn {
@@ -3750,18 +3809,29 @@ body:not(.slate-sleeping) .ai-drawer.is-open .ai-drawer-webhost:not([hidden]) .a
   color: #ffffff;
 }
 
+.topbar-scene-more svg {
+  transition: transform 200ms var(--ease-smooth);
+}
+
+.topbar-scene-more.is-open svg {
+  transform: rotate(180deg);
+}
+
 .topbar-scene-menu {
   position: fixed;
-  z-index: 1200;
-  min-width: 196px;
+  z-index: 3200;
+  min-width: 220px;
   padding: 5px;
-  border-radius: 10px;
-  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(17, 20, 30, 0.96);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--specular-top), 0 18px 42px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transform-origin: top right;
+  animation: slateMenuDropIn 170ms var(--ease-smooth) both;
 }
 
 .topbar-scene-menu-item {
@@ -4132,6 +4202,32 @@ body:not(.slate-sleeping) .ai-drawer.is-open .ai-drawer-webhost:not([hidden]) .a
 }
 
 /* ---------- Per-Tab Theme & Accent Carousel Modal ---------- */
+
+.theme-accent-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+  margin-top: 0;
+  transition:
+    grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-top 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-accent-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.theme-accent-collapse.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-6px);
+  margin-top: -12px;
+  pointer-events: none;
+}
 
 .theme-carousel-wrap {
   display: flex;
@@ -4759,13 +4855,30 @@ body:not(.slate-sleeping) .ai-drawer.is-open .ai-drawer-webhost:not([hidden]) .a
 .audio-mixer-mute {
   width: 24px;
   height: 24px;
+  padding: 0;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: #e5e7eb;
   font-size: 12px;
   cursor: pointer;
+}
+
+.audio-mixer-mute .icon-vol-muted,
+.audio-mixer-mute.is-muted .icon-vol-on {
+  display: none;
+}
+
+.audio-mixer-mute.is-muted .icon-vol-muted {
+  display: block;
+}
+
+.audio-mixer-mute.is-muted {
+  color: #fb7185;
 }
 
 .audio-mixer-mute:hover {
@@ -7512,4 +7625,55 @@ body.slate-sleeping *::after {
 
 .slate-tool-modal-card.is-shelf-drag-over {
   border-color: var(--accent, #6366f1);
+}
+
+/* ---------- Motion Polish (GPU transform/opacity only, 0 infinite animations) ---------- */
+@keyframes slateMenuDropIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.topbar-more-menu {
+  transform-origin: top right;
+  animation: slateMenuDropIn 170ms var(--ease-smooth) both;
+}
+
+.space-context-menu {
+  animation: slateMenuDropIn 160ms var(--ease-smooth) both;
+}
+
+.widgets-drawer,
+.ai-drawer {
+  will-change: transform;
+  transition:
+    transform 270ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 270ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.slate-modal-card {
+  animation: slateModalPopIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.widget-card {
+  transition:
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+
+body.slate-sleeping .top-source-slot,
+body.slate-sleeping .top-source-drop {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-source-slot,
+  .top-source-drop {
+    transition: none !important;
+  }
 }

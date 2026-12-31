@@ -365,6 +365,7 @@ export function mountSurfaceSettingsSection(container, options = {}) {
     getSpaceSurfaceShell,
     setSpaceSurfaceShell,
     clearAllSpaceSurfaceShells,
+    onDisplayedShellChange,
     onStatus,
   } = options;
   const hasPerSpaceScope =
@@ -567,6 +568,9 @@ export function mountSurfaceSettingsSection(container, options = {}) {
 
     const isMy = activeShell === 'material-you';
     myBar.hidden = !isMy;
+    if (typeof onDisplayedShellChange === 'function') {
+      onDisplayedShellChange(activeShell);
+    }
     if (isMy) {
       const seedHex = st.resolvedSeedHex || '#6C8CFF';
       swatchEl.style.background = seedHex;

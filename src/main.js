@@ -65,6 +65,7 @@ import { initPowerTimerTopbar } from './power-timer.js';
 import { initModuleBridge } from './module-bridge.js';
 import { openQuickToolModal, isQuickToolModalType } from './tool-modal.js';
 import {
+  getCurrentSurfaceShell,
   initSurface,
   mountSurfaceSettingsSection,
   normalizeSurfaceShell,
@@ -204,6 +205,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const mixerHiddenListEl = document.getElementById('mixer-hidden-list');
   const musicPlayerEl = document.getElementById('music-player');
   const audioDevBtn = document.getElementById('btn-audio-device');
+  const audioDevLabelEl = document.getElementById('audio-device-label');
   const topMicBtn = document.getElementById('btn-mic-mute');
   let lastTopMicStatus = { available: true, muted: false, deviceName: null };
   const keepAwakeBtn = document.getElementById('btn-keep-awake');
@@ -423,6 +425,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   let lastEmittedIslandAccent = '';
+  let wpCrossfadeGen = 0;
+  let wpCrossfadeTimer = null;
 
   async function applySpaceTheme(spaceId) {
     const theme = getSpaceTheme(spaceId);
@@ -443,6 +447,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (wpLayers.length === 0 || !wallpaperDimEl) return;
 
     const fadeToDefault = () => {
+      wpCrossfadeGen += 1;
+      if (wpCrossfadeTimer !== null) {
+        clearTimeout(wpCrossfadeTimer);
+        wpCrossfadeTimer = null;
+      }
       currentBgKey = '';
       wpLayers.forEach((layer) => {
         layer.style.opacity = '0';
@@ -462,6 +471,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
+      const gen = ++wpCrossfadeGen;
+      if (wpCrossfadeTimer !== null) {
+        clearTimeout(wpCrossfadeTimer);
+        wpCrossfadeTimer = null;
+      }
+
       const prevSlot = activeWpSlot;
       const nextSlot = 1 - activeWpSlot;
       const nextLayer = wpLayers[nextSlot];
@@ -471,14 +486,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       nextLayer.style.opacity = '0';
       nextLayer.style.backgroundImage = bgImageCss;
       nextLayer.style.filter = `blur(${theme.blur}px)`;
+      if (wallpaperDimEl?.parentElement && nextLayer.nextElementSibling !== wallpaperDimEl) {
+        wallpaperDimEl.parentElement.insertBefore(nextLayer, wallpaperDimEl);
+      }
       void nextLayer.offsetWidth;
       nextLayer.style.transition = '';
 
+      // Keep prevLayer fully opaque underneath until nextLayer reaches opacity 1 (zero alpha dip).
+      if (currentBgKey) prevLayer.style.opacity = '1';
       nextLayer.style.opacity = '1';
-      prevLayer.style.opacity = '0';
 
       activeWpSlot = nextSlot;
       currentBgKey = bgKey;
+
+      wpCrossfadeTimer = setTimeout(() => {
+        wpCrossfadeTimer = null;
+        if (gen !== wpCrossfadeGen) return;
+        prevLayer.style.transition = 'none';
+        prevLayer.style.opacity = '0';
+        void prevLayer.offsetWidth;
+        prevLayer.style.transition = '';
+      }, 400);
     };
 
     if (theme.bgType === 'default') {
@@ -535,11 +563,19 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let sceneFeedbackTimer = null;
   let sceneMenuEl = null;
+  let sceneMenuOutsideHandler = null;
 
-  const closeSceneMenu = () => {
+  const closeSceneMenu = (silent = false) => {
     if (!sceneMenuEl) return;
     sceneMenuEl.remove();
     sceneMenuEl = null;
+    if (sceneMenuOutsideHandler) {
+      window.removeEventListener('pointerdown', sceneMenuOutsideHandler, true);
+      sceneMenuOutsideHandler = null;
+    }
+    topSceneMoreBtn?.classList.remove('is-open');
+    topSceneMoreBtn?.setAttribute('aria-expanded', 'false');
+    if (!silent) window.syncWebviewModalOverlay?.();
   };
 
   const syncTopbarScene = (spaceId = activeSpaceId) => {
@@ -548,23 +584,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isPureGames = !sp || isPureGamesSpace(sp);
     sceneGroupEl.hidden = isPureGames;
     if (isPureGames) {
-      closeSceneMenu();
+      closeSceneMenu(true);
       return;
     }
     const scene = loadSpaceScene(spaceId);
+    const { actionCount } = getSpaceRoutineSummary(spaceId);
+    const winCount = scene ? scene.slots.length : 0;
+    const totalCount = winCount + (Number(actionCount) || 0);
     if (sceneFeedbackTimer !== null) return;
     topSceneMoreBtn.title = t('topbar.sceneMoreTitle');
     topSceneMoreBtn.setAttribute('aria-label', t('topbar.sceneMoreTitle'));
-    if (scene) {
-      const count = scene.slots.length;
-      const apps = describeSpaceSceneApps(scene);
+    if (totalCount > 0) {
+      const apps = scene ? describeSpaceSceneApps(scene) : '';
+      const tipParts = [];
+      if (winCount > 0) tipParts.push(t('topbar.sceneFocusTitle', { apps: apps || String(winCount) }));
+      if (actionCount > 0) tipParts.push(t('routines.runTooltipCount', { count: actionCount }));
       topScenePrimaryBtn.classList.add('has-scene');
-      topScenePrimaryBtn.textContent = t('topbar.sceneFocus', { count });
-      topScenePrimaryBtn.title = t('topbar.sceneFocusTitle', { apps: apps || String(count) });
+      topScenePrimaryBtn.textContent = t('topbar.sceneUnifiedRun', { count: totalCount });
+      topScenePrimaryBtn.title = tipParts.join(' · ');
     } else {
       topScenePrimaryBtn.classList.remove('has-scene');
-      topScenePrimaryBtn.textContent = t('topbar.sceneRemember');
-      topScenePrimaryBtn.title = t('topbar.sceneRememberTitle');
+      topScenePrimaryBtn.textContent = t('topbar.sceneUnifiedSetup');
+      topScenePrimaryBtn.title = t('topbar.sceneUnifiedSetupTitle');
     }
   };
 
@@ -596,9 +637,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   const syncTopbarForSpace = (spaceId) => {
     const sp = getSpaceById(spaceId);
     const isPureGames = !sp || isPureGamesSpace(sp);
-    if (routineGroupEl) routineGroupEl.hidden = isPureGames;
+    if (routineGroupEl) routineGroupEl.hidden = true;
     if (widgetsDrawerBtn) widgetsDrawerBtn.hidden = isPureGames;
-    if (windowLayoutsBtn) windowLayoutsBtn.hidden = isPureGames;
+    if (windowLayoutsBtn) windowLayoutsBtn.hidden = true;
     syncTopbarScene(spaceId);
     syncTopRoutineTooltip(spaceId);
   };
@@ -1071,31 +1112,46 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  topScenePrimaryBtn?.addEventListener('click', async () => {
-    const sp = getSpaceById(activeSpaceId);
+  const runUnifiedSpaceScene = async (spaceId = activeSpaceId) => {
+    const sp = getSpaceById(spaceId);
     if (!sp || isPureGamesSpace(sp)) return;
-    closeSceneMenu();
-    const scene = loadSpaceScene(activeSpaceId);
-    if (!scene) {
-      await captureCurrentSpaceScene(activeSpaceId);
-    } else {
-      await applySpaceSceneOneClick(activeSpaceId, tauriInvoke).catch(() => {});
+    const scene = loadSpaceScene(spaceId);
+    const { actionCount } = getSpaceRoutineSummary(spaceId);
+    if (actionCount > 0) {
+      await Promise.resolve(triggerSpaceRoutine(spaceId, topScenePrimaryBtn)).catch(() => {});
     }
-  });
+    if (scene) {
+      await applySpaceSceneOneClick(spaceId, tauriInvoke).catch(() => {});
+    }
+  };
 
-  topSceneMoreBtn?.addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const openSceneMenu = () => {
     if (sceneMenuEl) {
       closeSceneMenu();
       return;
     }
     const sp = getSpaceById(activeSpaceId);
-    if (!sp || isPureGamesSpace(sp)) return;
+    if (!sp || isPureGamesSpace(sp) || !sceneGroupEl) return;
+    closeMoreMenu(true);
+    closeQuickToolsMenu(true);
+    if (typeof isMixerOpen !== 'undefined' && isMixerOpen) {
+      closeAudioMixer(true);
+    }
+
     const scene = loadSpaceScene(activeSpaceId);
+    const { actionCount } = getSpaceRoutineSummary(activeSpaceId);
+    const winCount = scene ? scene.slots.length : 0;
+    const hasAnything = winCount > 0 || actionCount > 0;
+
     const menu = document.createElement('div');
     menu.className = 'topbar-scene-menu';
     menu.setAttribute('role', 'menu');
+
+    const addSep = () => {
+      const sep = document.createElement('div');
+      sep.className = 'space-context-sep';
+      menu.appendChild(sep);
+    };
 
     const addItem = (label, onClick, isDanger = false) => {
       const btn = document.createElement('button');
@@ -1104,38 +1160,86 @@ document.addEventListener('DOMContentLoaded', async () => {
       btn.textContent = label;
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        closeSceneMenu();
+        closeSceneMenu(false);
         onClick();
       });
       menu.appendChild(btn);
     };
 
-    addItem(t('topbar.sceneUpdateMenu'), () => {
-      captureCurrentSpaceScene(activeSpaceId);
-    });
+    if (hasAnything) {
+      addItem(t('topbar.sceneRunNowMenu'), () => {
+        runUnifiedSpaceScene(activeSpaceId);
+      });
+      addSep();
+    }
+
+    addItem(
+      scene
+        ? t('topbar.sceneUpdateCountMenu', { count: winCount })
+        : t('topbar.sceneCaptureWindowsMenu'),
+      () => {
+        captureCurrentSpaceScene(activeSpaceId);
+      },
+    );
+    addItem(
+      actionCount > 0
+        ? t('topbar.sceneAutorunCountMenu', { count: actionCount })
+        : t('topbar.sceneAutorunMenu'),
+      () => {
+        openSpaceRoutineSettings(activeSpaceId);
+      },
+    );
     addItem(t('topbar.sceneConfigureMenu'), () => {
       openWindowLayoutsModal();
     });
     if (scene) {
-      addItem(t('topbar.sceneClearMenu'), () => {
-        clearSpaceScene(activeSpaceId);
-        syncTopbarScene(activeSpaceId);
-      }, true);
+      addSep();
+      addItem(
+        t('topbar.sceneClearMenu'),
+        () => {
+          clearSpaceScene(activeSpaceId);
+          syncTopbarScene(activeSpaceId);
+        },
+        true,
+      );
     }
 
-    const rect = topSceneMoreBtn.getBoundingClientRect();
-    menu.style.top = `${Math.round(rect.bottom + 6)}px`;
+    const rect = sceneGroupEl.getBoundingClientRect();
+    menu.style.top = `${Math.round(rect.bottom + 8)}px`;
     menu.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
     document.body.appendChild(menu);
     sceneMenuEl = menu;
+    topSceneMoreBtn?.classList.add('is-open');
+    topSceneMoreBtn?.setAttribute('aria-expanded', 'true');
+    window.syncWebviewModalOverlay?.();
 
-    const onOutside = (ev) => {
-      if (!menu.contains(ev.target) && ev.target !== topSceneMoreBtn) {
+    sceneMenuOutsideHandler = (ev) => {
+      if (!menu.contains(ev.target) && !sceneGroupEl.contains(ev.target)) {
         closeSceneMenu();
-        window.removeEventListener('pointerdown', onOutside, true);
       }
     };
-    window.addEventListener('pointerdown', onOutside, true);
+    window.addEventListener('pointerdown', sceneMenuOutsideHandler, true);
+  };
+
+  topScenePrimaryBtn?.addEventListener('click', async (e) => {
+    const sp = getSpaceById(activeSpaceId);
+    if (!sp || isPureGamesSpace(sp)) return;
+    const scene = loadSpaceScene(activeSpaceId);
+    const { actionCount } = getSpaceRoutineSummary(activeSpaceId);
+    if (!scene && !(actionCount > 0)) {
+      e.preventDefault();
+      e.stopPropagation();
+      openSceneMenu();
+      return;
+    }
+    closeSceneMenu(false);
+    await runUnifiedSpaceScene(activeSpaceId);
+  });
+
+  topSceneMoreBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openSceneMenu();
   });
 
   window.addEventListener('slate:space-scene-changed', (e) => {
@@ -1160,6 +1264,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.addEventListener('slate:routine-changed', (e) => {
     if (!e.detail?.spaceId || e.detail.spaceId === activeSpaceId) {
       syncTopRoutineTooltip(activeSpaceId);
+      syncTopbarScene(activeSpaceId);
     }
   });
 
@@ -1245,7 +1350,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const PAUSE_GRACE_MS = 1800;
   const UNFREEZE_DELAY_MS = 320;
   const MIXER_ANIM_MS = 220;
-  const DROP_LEAVE_MS = 260;
+  const DROP_LEAVE_MS = 300;
   const PILL_ORDER_KEY = 'slate_audio_pill_order';
   const PILL_DRAG_THRESHOLD_PX = 5;
 
@@ -1417,11 +1522,51 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
   };
 
+  const createSpeakerSvg = (className, muted) => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', className);
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const body = document.createElementNS(ns, 'path');
+    body.setAttribute('d', 'M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z');
+    body.setAttribute('fill', 'currentColor');
+    body.setAttribute('stroke', 'none');
+    svg.appendChild(body);
+    if (muted) {
+      const l1 = document.createElementNS(ns, 'path');
+      l1.setAttribute('d', 'm16 9 5 6');
+      const l2 = document.createElementNS(ns, 'path');
+      l2.setAttribute('d', 'm21 9-5 6');
+      svg.append(l1, l2);
+    } else {
+      const w1 = document.createElementNS(ns, 'path');
+      w1.setAttribute('d', 'M15.4 8.6a5 5 0 0 1 0 6.8');
+      const w2 = document.createElementNS(ns, 'path');
+      w2.setAttribute('d', 'M18.2 6a8.6 8.6 0 0 1 0 12');
+      svg.append(w1, w2);
+    }
+    return svg;
+  };
+
+  const setMuteIconBtnState = (btn, muted) => {
+    if (!btn) return;
+    btn.classList.toggle('is-muted', Boolean(muted));
+    btn.dataset.muted = muted ? '1' : '0';
+  };
+
   const shortenDeviceName = (name) => {
     const clean = localizeAudioDeviceName(String(name || '').trim());
-    if (!clean) return '🎧';
+    if (!clean) return '';
     const base = clean.split('(')[0].trim() || clean;
-    return `🎧 ${base.length > 12 ? base.slice(0, 12) + '…' : base}`;
+    return base.length > 12 ? base.slice(0, 12) + '…' : base;
   };
 
   const syncTopVolumeTooltips = (vol, muted, targetLabel) => {
@@ -1557,7 +1702,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const commitVisiblePillOrderFromDom = () => {
     if (!topSourcesEl) return;
     const pills = Array.from(
-      topSourcesEl.querySelectorAll('.top-source-drop:not(.is-more):not(.is-leaving)'),
+      topSourcesEl.querySelectorAll('.top-source-slot:not(.is-more):not(.is-leaving)'),
     );
     const visibleKeys = pills.map((n) => n.dataset.normKey).filter(Boolean);
     if (visibleKeys.length === 0) return;
@@ -1596,13 +1741,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const createAppDropEntry = (item) => {
+    const slotEl = document.createElement('div');
+    slotEl.className = `top-source-slot is-entering${item.isMore ? ' is-more' : ''}`;
+    slotEl.dataset.dropKey = item.key;
+
     const el = document.createElement('button');
     el.type = 'button';
-    el.className = `top-source-drop is-entering${item.isMore ? ' is-more' : ''}`;
+    el.className = `top-source-drop${item.isMore ? ' is-more' : ''}`;
     el.dataset.dropKey = item.key;
 
     const normKey = item.isMore ? '' : normalizeAudioKey(item.key);
-    if (normKey) el.dataset.normKey = normKey;
+    if (normKey) {
+      slotEl.dataset.normKey = normKey;
+      el.dataset.normKey = normKey;
+    }
+
+    slotEl.appendChild(el);
 
     let imgEl = null;
     let letterEl = null;
@@ -1613,6 +1767,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       normKey,
       isMore: Boolean(item.isMore),
       session: item.session || null,
+      slotEl,
       el,
       imgEl: null,
       letterEl: null,
@@ -1677,10 +1832,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
 
           const pills = Array.from(
-            topSourcesEl.querySelectorAll('.top-source-drop:not(.is-more):not(.is-leaving)'),
+            topSourcesEl.querySelectorAll('.top-source-slot:not(.is-more):not(.is-leaving)'),
           );
           if (pills.length >= 2) {
-            const curIdx = pills.indexOf(el);
+            const curIdx = pills.indexOf(slotEl);
             if (curIdx !== -1) {
               let swapTargetIdx = -1;
               if (curIdx > 0) {
@@ -1698,15 +1853,15 @@ document.addEventListener('DOMContentLoaded', async () => {
               if (swapTargetIdx !== -1) {
                 const oldLefts = new Map(pills.map((p) => [p, p.getBoundingClientRect().left]));
                 if (swapTargetIdx < curIdx) {
-                  topSourcesEl.insertBefore(el, pills[swapTargetIdx]);
+                  topSourcesEl.insertBefore(slotEl, pills[swapTargetIdx]);
                 } else {
                   const afterRef = pills[swapTargetIdx].nextSibling;
-                  topSourcesEl.insertBefore(el, afterRef || null);
+                  topSourcesEl.insertBefore(slotEl, afterRef || null);
                 }
                 const updatedPills = Array.from(
-                  topSourcesEl.querySelectorAll('.top-source-drop:not(.is-more):not(.is-leaving)'),
+                  topSourcesEl.querySelectorAll('.top-source-slot:not(.is-more):not(.is-leaving)'),
                 );
-                animateSiblingReorder(updatedPills, oldLefts, el);
+                animateSiblingReorder(updatedPills, oldLefts, slotEl);
                 commitVisiblePillOrderFromDom();
               }
             }
@@ -1786,15 +1941,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const scheduleDropRemoval = (key, entry) => {
     if (entry.removeTimer) return;
-    entry.el.classList.remove('is-selected', 'is-entering');
-    entry.el.classList.add('is-leaving');
+    entry.el.classList.remove('is-selected');
+    entry.slotEl.classList.remove('is-entering');
+    entry.slotEl.classList.add('is-leaving');
     entry.removeTimer = setTimeout(() => {
       entry.removeTimer = null;
-      entry.el.remove();
+      entry.slotEl.remove();
       topDropsMap.delete(key);
-      if (topDropsMap.size === 0 && topSourcesEl) {
-        topSourcesEl.hidden = true;
-      }
     }, DROP_LEAVE_MS);
   };
 
@@ -1815,11 +1968,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       for (const [key, entry] of topDropsMap.entries()) {
         scheduleDropRemoval(key, entry);
       }
-      if (topDropsMap.size === 0) topSourcesEl.hidden = true;
       return;
     }
 
-    topSourcesEl.hidden = false;
     const visibleApps = activeSources.slice(0, 3);
     const overflowCount = Math.max(0, activeSources.length - visibleApps.length);
     const desired = visibleApps.map((session) => ({
@@ -1838,7 +1989,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    const enteringNodes = [];
+    const enteringSlots = [];
     const activeChildren = Array.from(topSourcesEl.children).filter(
       (n) => !n.classList.contains('is-leaving'),
     );
@@ -1852,23 +2003,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else if (entry.removeTimer) {
         clearTimeout(entry.removeTimer);
         entry.removeTimer = null;
-        entry.el.classList.remove('is-leaving');
+        entry.slotEl.classList.remove('is-leaving');
       }
 
       updateAppDropEntry(entry, item, selectedTarget);
 
       const atSlot = activeChildren[idx];
-      if (atSlot !== entry.el) {
-        topSourcesEl.insertBefore(entry.el, atSlot || null);
-        activeChildren.splice(idx, 0, entry.el);
+      if (atSlot !== entry.slotEl) {
+        topSourcesEl.insertBefore(entry.slotEl, atSlot || null);
+        activeChildren.splice(idx, 0, entry.slotEl);
       }
-      if (isNew) enteringNodes.push(entry.el);
+      if (isNew) enteringSlots.push(entry.slotEl);
     });
 
-    if (enteringNodes.length > 0) {
+    if (enteringSlots.length > 0) {
+      void topSourcesEl.offsetWidth;
       requestAnimationFrame(() => {
-        for (const node of enteringNodes) {
-          node.classList.remove('is-entering');
+        for (const slot of enteringSlots) {
+          slot.classList.remove('is-entering');
         }
       });
     }
@@ -1972,7 +2124,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (audioDevBtn) {
       const localizedDev = state.outputDevice ? localizeAudioDeviceName(state.outputDevice) : '';
-      audioDevBtn.textContent = shortenDeviceName(state.outputDevice);
+      const shortLabel = shortenDeviceName(state.outputDevice);
+      if (audioDevLabelEl) {
+        audioDevLabelEl.textContent = shortLabel;
+        audioDevLabelEl.hidden = !shortLabel;
+      }
       audioDevBtn.title = localizedDev
         ? t('audio.outputDeviceTitle', { name: localizedDev })
         : t('audio.outputDeviceSwitch');
@@ -2191,7 +2347,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.querySelector('.shelf-context-menu, .shelf-edit-popover, .slate-rich-lightbox'),
     );
     const blocked = Boolean(
-      activeModalClose || isMixerOpen || isMoreMenuOpen || isQuickToolsMenuOpen || hasShelfOverlay || isTourOverlayOpen(),
+      activeModalClose || isMixerOpen || isMoreMenuOpen || isQuickToolsMenuOpen || sceneMenuEl || hasShelfOverlay || isTourOverlayOpen(),
     );
     window.dispatchEvent(new CustomEvent('slate:modal-open', { detail: { open: blocked } }));
   };
@@ -2321,6 +2477,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       closeAudioMixer(true);
     }
     closeMoreMenu(true);
+    closeSceneMenu(true);
     const rect = quickToolsBtn.getBoundingClientRect();
     quickToolsMenuEl.hidden = false;
     isQuickToolsMenuOpen = true;
@@ -2339,6 +2496,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       closeAudioMixer(true);
     }
     closeQuickToolsMenu(true);
+    closeSceneMenu(true);
     const rect = topbarMoreBtn.getBoundingClientRect();
     topbarMoreMenuEl.hidden = false;
     isMoreMenuOpen = true;
@@ -2382,17 +2540,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && (isMoreMenuOpen || isQuickToolsMenuOpen)) {
+    if (e.key === 'Escape' && (isMoreMenuOpen || isQuickToolsMenuOpen || sceneMenuEl)) {
       e.preventDefault();
       e.stopPropagation();
       closeMoreMenu();
       closeQuickToolsMenu();
+      closeSceneMenu();
     }
   });
 
   window.addEventListener('resize', () => {
     if (isMoreMenuOpen) closeMoreMenu();
     if (isQuickToolsMenuOpen) closeQuickToolsMenu();
+    if (sceneMenuEl) closeSceneMenu();
   });
 
   const syncMixerModeButtons = () => {
@@ -2469,6 +2629,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const appMuteBtn = document.createElement('button');
     appMuteBtn.type = 'button';
     appMuteBtn.className = 'audio-mixer-mute';
+    appMuteBtn.append(createSpeakerSvg('icon-vol-on', false), createSpeakerSvg('icon-vol-muted', true));
 
     const pickBtn = document.createElement('button');
     pickBtn.type = 'button';
@@ -2553,7 +2714,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentSession.muted = nextMuted;
       if (nextMuted) userSilencedApps.add(currentSession.processName);
       else if (currentSession.volume > 0) userSilencedApps.delete(currentSession.processName);
-      appMuteBtn.textContent = nextMuted ? '🔇' : '🔊';
+      setMuteIconBtnState(appMuteBtn, nextMuted);
       try {
         await tauriInvoke('set_app_session_mute', {
           processName: currentSession.processName,
@@ -2596,7 +2757,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         userSilencedApps.delete(currentSession.processName);
       }
       pctEl.textContent = `${val}%`;
-      appMuteBtn.textContent = val === 0 ? '🔇' : '🔊';
+      setMuteIconBtnState(appMuteBtn, val === 0);
       sendAppVol.schedule(val);
     });
 
@@ -2634,7 +2795,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (draggingMixerProc !== next.processName) {
         slider.value = String(next.volume);
         pctEl.textContent = `${next.volume}%`;
-        appMuteBtn.textContent = next.muted || next.volume === 0 ? '🔇' : '🔊';
+        setMuteIconBtnState(appMuteBtn, next.muted || next.volume === 0);
       }
     };
 
@@ -2695,8 +2856,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (mixerMasterSlider) mixerMasterSlider.value = String(masterVol);
       if (mixerMasterPctEl) mixerMasterPctEl.textContent = `${masterVol}%`;
       if (mixerMasterMuteBtn) {
-        mixerMasterMuteBtn.textContent = mixer.masterMuted || masterVol === 0 ? '🔇' : '🔊';
-        mixerMasterMuteBtn.dataset.muted = mixer.masterMuted ? '1' : '0';
+        setMuteIconBtnState(mixerMasterMuteBtn, mixer.masterMuted || masterVol === 0);
       }
     }
 
@@ -2836,6 +2996,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!audioMixerEl) return;
     closeMoreMenu(true);
     closeQuickToolsMenu(true);
+    closeSceneMenu(true);
     clearTopUnfreezeTimer();
     if (mixerHideTimer !== null) {
       clearTimeout(mixerHideTimer);
@@ -2952,7 +3113,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   mixerMasterSlider?.addEventListener('input', () => {
     const val = Math.max(0, Math.min(100, Number(mixerMasterSlider.value) || 0));
     if (mixerMasterPctEl) mixerMasterPctEl.textContent = `${val}%`;
-    if (mixerMasterMuteBtn) mixerMasterMuteBtn.textContent = val === 0 ? '🔇' : '🔊';
+    if (mixerMasterMuteBtn) setMuteIconBtnState(mixerMasterMuteBtn, val === 0);
     throttledMasterMixer.schedule(val);
   });
 
@@ -3072,6 +3233,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     closeAudioMixer(true);
     closeMoreMenu(true);
     closeQuickToolsMenu(true);
+    closeSceneMenu(true);
     if (activeModalClose) activeModalClose(true);
 
     const overlay = document.createElement('div');
@@ -3816,6 +3978,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           { field: 'toggleMain', labelKey: 'settings.hotkeyToggleMain' },
           { field: 'toggleIsland', labelKey: 'settings.hotkeyToggleIsland' },
           { field: 'quickCapture', labelKey: 'settings.hotkeyQuickCapture' },
+          { field: 'quickClipboard', labelKey: 'settings.hotkeyQuickClipboard', clearable: true },
           { field: 'toggleMicMute', labelKey: 'settings.hotkeyMicMute' },
           { field: 'toggleAiPanel', labelKey: 'settings.hotkeyToggleAiPanel', clearable: true },
           { field: 'screenOcr', labelKey: 'settings.hotkeyScreenOcr' },
@@ -4703,6 +4866,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             toggleMain: loadedCfg?.hotkeys?.toggleMain || 'Control+Alt+S',
             toggleIsland: loadedCfg?.hotkeys?.toggleIsland || 'Alt+M',
             quickCapture: loadedCfg?.hotkeys?.quickCapture || 'Alt+Space',
+            quickClipboard:
+              typeof loadedCfg?.hotkeys?.quickClipboard === 'string'
+                ? loadedCfg.hotkeys.quickClipboard
+                : 'Alt+V',
             toggleMicMute: loadedCfg?.hotkeys?.toggleMicMute || 'Alt+Shift+M',
             toggleAiPanel:
               typeof loadedCfg?.hotkeys?.toggleAiPanel === 'string'
@@ -4819,6 +4986,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           toggleMain: 'Control+Alt+S',
           toggleIsland: 'Alt+M',
           quickCapture: 'Alt+Space',
+          quickClipboard: 'Alt+V',
           toggleMicMute: 'Alt+Shift+M',
           toggleAiPanel: 'Alt+Shift+A',
           screenOcr: 'Alt+Shift+T',
@@ -5840,8 +6008,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         let pendingAccentColor = theme.accent;
 
         // 1. Карусель акцентного цвета
+        const accentCollapse = document.createElement('div');
+        accentCollapse.className = 'theme-accent-collapse';
+        const accentCollapseInner = document.createElement('div');
+        accentCollapseInner.className = 'theme-accent-collapse-inner';
+
         const accentSec = document.createElement('div');
         accentSec.className = 'slate-modal-section';
+        accentCollapseInner.appendChild(accentSec);
+        accentCollapse.appendChild(accentCollapseInner);
+
+        const syncAccentSectionVisibility = (shellId, immediate = false) => {
+          const hide = shellId === 'material-you';
+          if (immediate) accentCollapse.style.transition = 'none';
+          accentCollapse.classList.toggle('is-collapsed', hide);
+          accentCollapse.setAttribute('aria-hidden', hide ? 'true' : 'false');
+          accentCollapse.inert = hide;
+          if (immediate) {
+            void accentCollapse.offsetHeight;
+            accentCollapse.style.transition = '';
+          }
+        };
         const accentLbl = document.createElement('div');
         accentLbl.className = 'slate-section-label';
         accentLbl.textContent = t('theme.accentLabel');
@@ -6214,6 +6401,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           syncBgUi();
           syncGradUi();
           applySpaceTheme(targetSpace);
+          syncAccentSectionVisibility(theme.surfaceShell || getCurrentSurfaceShell(), false);
           emitAccentChanged(theme.accent);
           statusEl.textContent = t('theme.themeReset');
         });
@@ -6237,6 +6425,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             saveAllSpaceThemes(all);
             theme.surfaceShell = null;
           },
+          onDisplayedShellChange: (shellId) => syncAccentSectionVisibility(shellId),
           onStatus: (key, isErr, rawMsg) => {
             statusEl.textContent = rawMsg || (key ? t(key) : '');
             statusEl.classList.toggle('is-error', Boolean(isErr));
@@ -6249,7 +6438,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         bgSec.append(bgHead, bgTabs, gradGrid, imageRow, slidersBox);
-        body.append(surfaceSec, accentSec, bgSec, resetBtn, statusEl);
+        body.append(surfaceSec, accentCollapse, bgSec, resetBtn, statusEl);
+        syncAccentSectionVisibility(theme.surfaceShell || getCurrentSurfaceShell(), true);
 
         syncAccentUi();
         syncWpScopeUi();

@@ -56,7 +56,8 @@ All global shortcuts can be rebound or disabled in **Settings**:
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl + Alt + S` | Show / hide Slate |
-| `Alt + Space` | Open Command Center (live windows, actions, clipboard, files) |
+| `Alt + Space` | Open Command Center (live windows, actions, files) |
+| `Alt + V` | Open Clipboard History |
 | `Alt + Q` | Toggle Pocket Window |
 | `Alt + M` | Toggle Dynamic Island |
 | `Alt + Shift + M` | Toggle global microphone mute |

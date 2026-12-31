@@ -56,6 +56,24 @@ pub struct PocketMatchCandidate {
     pub class_name: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowPlaceMode {
+    LeftHalf,
+    RightHalf,
+    Maximize,
+    PairWithActive,
+}
+
+pub fn parse_window_place_mode(raw: &str) -> Option<WindowPlaceMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "left" | "left_half" => Some(WindowPlaceMode::LeftHalf),
+        "right" | "right_half" => Some(WindowPlaceMode::RightHalf),
+        "maximize" | "max" | "full" => Some(WindowPlaceMode::Maximize),
+        "pair" | "split" | "50/50" => Some(WindowPlaceMode::PairWithActive),
+        _ => None,
+    }
+}
+
 /// Smart `Alt+Q` state machine: dismisses ONLY when pocket window is truly foreground;
 /// if user clicked away to another app, re-summons pocket window and remembers the new `prev_hwnd`.
 pub fn decide_pocket_toggle(
@@ -395,6 +413,7 @@ mod win_switch {
         decide_pocket_toggle, match_pocket_fallback_hwnd, parse_window_display_label,
         select_windows_to_sweep, validate_side_by_side_pair, LiveWindowEntry, LiveWindowsPayload,
         PocketMatchCandidate, PocketToggleAction, PocketWindowBinding, SweepCandidate,
+        WindowPlaceMode,
     };
     use crate::settings::{PocketWindowPref, SettingsState};
     use crate::window_layouts::target_window_rect_with_dwm_insets;
@@ -418,8 +437,8 @@ mod win_switch {
         AllowSetForegroundWindow, BringWindowToTop, GetForegroundWindow, GetWindowLongPtrW,
         GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible,
         PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindowAsync, ASFW_ANY, GWL_EXSTYLE,
-        GWL_STYLE, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SW_MINIMIZE, SW_RESTORE,
-        WM_CLOSE, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+        GWL_STYLE, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SW_MAXIMIZE, SW_MINIMIZE,
+        SW_RESTORE, WM_CLOSE, WS_CAPTION, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
         WS_THICKFRAME,
     };
 
@@ -1027,6 +1046,118 @@ mod win_switch {
         Ok(())
     }
 
+    pub fn place_single_window(
+        hwnd_raw: isize,
+        mode: WindowPlaceMode,
+        active_raw: isize,
+    ) -> Result<(), String> {
+        if mode == WindowPlaceMode::PairWithActive
+            && super::validate_side_by_side_pair(active_raw, hwnd_raw).is_ok()
+            && snap_side_by_side(active_raw, hwnd_raw).is_ok()
+        {
+            return Ok(());
+        }
+
+        if hwnd_raw == 0 {
+            return Err("invalid_hwnd".to_string());
+        }
+        let hwnd = HWND(hwnd_raw as *mut c_void);
+        if !unsafe { IsWindow(hwnd).as_bool() } {
+            return Err("window_closed".to_string());
+        }
+        let own_pid = unsafe { GetCurrentProcessId() };
+        let pid = window_pid(hwnd);
+        if pid == 0 || pid == own_pid {
+            return Err("cannot_split_own_window".to_string());
+        }
+        if is_process_elevated(pid) {
+            return Err("elevated_window".to_string());
+        }
+
+        if mode == WindowPlaceMode::Maximize {
+            unsafe {
+                crate::window_layouts::restore_window_for_layout(hwnd, true);
+                let _ = ShowWindowAsync(hwnd, SW_MAXIMIZE);
+            }
+            let _ = focus_live_window(hwnd_raw);
+            return Ok(());
+        }
+
+        let monitors = collect_work_monitors();
+        let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+        let target_mon = monitors
+            .iter()
+            .find(|m| m.hmonitor == hmon)
+            .or_else(|| monitors.iter().find(|m| m.is_primary))
+            .or_else(|| monitors.first())
+            .ok_or_else(|| "no_monitor".to_string())?;
+
+        let rel = if mode == WindowPlaceMode::LeftHalf {
+            (0.0, 0.0, 0.5, 1.0)
+        } else {
+            (0.5, 0.0, 0.5, 1.0)
+        };
+        let zero_r = RectI32 {
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 100,
+        };
+
+        unsafe {
+            crate::window_layouts::restore_window_for_layout(hwnd, false);
+            let (win_r, ext_r) = get_window_rects(hwnd).unwrap_or((zero_r, zero_r));
+            let (tx, ty, tw, th) =
+                target_window_rect_with_dwm_insets(rel, target_mon.rc_work, win_r, ext_r);
+            if let Err(err) = SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                tx,
+                ty,
+                tw,
+                th,
+                SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            ) && err.code() == ERROR_ACCESS_DENIED.to_hresult()
+            {
+                return Err("elevated_window".to_string());
+            }
+        }
+
+        std::thread::sleep(Duration::from_millis(60));
+        let work_w = (target_mon.rc_work.right - target_mon.rc_work.left).max(1) as f64;
+        unsafe {
+            if IsWindow(hwnd).as_bool()
+                && IsWindowVisible(hwnd).as_bool()
+                && let Some((win_r, ext_r)) = get_window_rects(hwnd)
+            {
+                let desired_l = target_mon.rc_work.left + (rel.0 * work_w).round() as i32;
+                let desired_r =
+                    target_mon.rc_work.left + ((rel.0 + rel.2) * work_w).round() as i32;
+                let err_px = (ext_r.left - desired_l)
+                    .abs()
+                    .max((ext_r.top - target_mon.rc_work.top).abs())
+                    .max((ext_r.right - desired_r).abs())
+                    .max((ext_r.bottom - target_mon.rc_work.bottom).abs());
+                if err_px > 3 {
+                    let (fx, fy, fw, fh) =
+                        target_window_rect_with_dwm_insets(rel, target_mon.rc_work, win_r, ext_r);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOP,
+                        fx,
+                        fy,
+                        fw,
+                        fh,
+                        SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                    );
+                }
+            }
+        }
+
+        let _ = focus_live_window(hwnd_raw);
+        Ok(())
+    }
+
     pub fn close_live_window(hwnd_raw: isize) -> Result<bool, String> {
         if hwnd_raw == 0 {
             return Ok(false);
@@ -1137,6 +1268,13 @@ mod win_switch {
     pub fn snap_side_by_side(_left_raw: isize, _right_raw: isize) -> Result<(), String> {
         Err("windows_only".to_string())
     }
+    pub fn place_single_window(
+        _hwnd_raw: isize,
+        _mode: super::WindowPlaceMode,
+        _active_raw: isize,
+    ) -> Result<(), String> {
+        Err("windows_only".to_string())
+    }
     pub fn close_live_window(_hwnd_raw: isize) -> Result<bool, String> {
         Err("windows_only".to_string())
     }
@@ -1174,6 +1312,23 @@ pub async fn snap_window_side_by_side(
     crate::quick_capture::hide_for_window_action(&app);
     tauri::async_runtime::spawn_blocking(move || {
         win_switch::snap_side_by_side(left_hwnd, target_hwnd)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn place_live_window(
+    app: tauri::AppHandle,
+    target_hwnd: isize,
+    mode: String,
+) -> Result<(), String> {
+    let parsed_mode =
+        parse_window_place_mode(&mode).ok_or_else(|| "invalid_place_mode".to_string())?;
+    let active_hwnd = crate::quick_capture::last_external_hwnd();
+    crate::quick_capture::hide_for_window_action(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        win_switch::place_single_window(target_hwnd, parsed_mode, active_hwnd)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1423,5 +1578,17 @@ mod tests {
             ..binding
         };
         assert_eq!(match_pocket_fallback_hwnd(&exe_only, &cands[..2]), Some(1));
+    }
+
+    #[test]
+    fn parse_window_place_mode_covers_all_snap_directions() {
+        use super::{parse_window_place_mode, WindowPlaceMode};
+
+        assert_eq!(parse_window_place_mode("left"), Some(WindowPlaceMode::LeftHalf));
+        assert_eq!(parse_window_place_mode("RIGHT_HALF"), Some(WindowPlaceMode::RightHalf));
+        assert_eq!(parse_window_place_mode("maximize"), Some(WindowPlaceMode::Maximize));
+        assert_eq!(parse_window_place_mode("pair"), Some(WindowPlaceMode::PairWithActive));
+        assert_eq!(parse_window_place_mode("50/50"), Some(WindowPlaceMode::PairWithActive));
+        assert_eq!(parse_window_place_mode("unknown"), None);
     }
 }

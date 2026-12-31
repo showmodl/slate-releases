@@ -65,7 +65,7 @@
           </button>
         </div>
         <div class="audio-controls">
-          <div id="top-audio-sources" class="top-audio-sources" hidden></div>
+          <div id="top-audio-sources" class="top-audio-sources"></div>
           <button type="button" id="btn-mute" class="audio-mute-btn" title="Mute" data-i18n-title="topbar.muteTitle" aria-label="Mute" data-i18n-aria="topbar.muteTitle">
             <svg class="icon-vol-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
@@ -80,7 +80,14 @@
           </button>
           <input type="range" id="top-volume" min="0" max="100" value="50" title="Volume" data-i18n-title="topbar.volumeTitle" />
           <button type="button" id="btn-audio-mixer" class="audio-mixer-toggle-btn" title="App volume mixer" data-i18n-title="topbar.audioMixerTitle" aria-expanded="false">▾</button>
-          <button id="btn-audio-device" class="audio-device-btn" title="Switch output device" data-i18n-title="topbar.switchOutputTitle">🎧</button>
+          <button id="btn-audio-device" class="audio-device-btn" title="Switch output device" data-i18n-title="topbar.switchOutputTitle">
+            <svg class="audio-device-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+              <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z" />
+              <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z" />
+            </svg>
+            <span class="audio-device-label" id="audio-device-label" hidden></span>
+          </button>
           <button
             type="button"
             id="btn-mic-mute"
@@ -258,7 +265,18 @@
         </div>
       </div>
       <div class="audio-mixer-row is-master">
-        <button type="button" id="mixer-master-mute" class="audio-mixer-mute" title="Mute system audio" data-i18n-title="mixer.muteSystemTitle">🔊</button>
+        <button type="button" id="mixer-master-mute" class="audio-mixer-mute" title="Mute system audio" data-i18n-title="mixer.muteSystemTitle">
+          <svg class="icon-vol-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
+            <path d="M15.4 8.6a5 5 0 0 1 0 6.8" />
+            <path d="M18.2 6a8.6 8.6 0 0 1 0 12" />
+          </svg>
+          <svg class="icon-vol-muted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z" fill="currentColor" stroke="none" />
+            <path d="m16 9 5 6" />
+            <path d="m21 9-5 6" />
+          </svg>
+        </button>
         <span class="audio-mixer-master-name" data-i18n="mixer.systemMaster">System (Master)</span>
         <input type="range" id="mixer-master-slider" class="audio-mixer-slider" min="0" max="100" value="50" />
         <span id="mixer-master-pct" class="audio-mixer-pct">50%</span>

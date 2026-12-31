@@ -778,6 +778,20 @@
   color: var(--paper-ink);
 }
 
+:root[data-surface="soft-paper"] .island-hidden-name {
+  color: var(--paper-ink);
+  opacity: 0.84;
+}
+
+:root[data-surface="soft-paper"] .island-mixer-mute.is-muted {
+  color: #9f2d34;
+}
+
+:root[data-surface="soft-paper"] :is(.island-sys-icon-btn.is-close, .island-sys-icon-btn.is-block):hover {
+  background: rgba(168, 56, 63, 0.16);
+  color: #8c2b32;
+}
+
 :root[data-surface="soft-paper"] .island-sys-media-wrap {
   border-color: var(--paper-border);
   background: var(--paper-elev);

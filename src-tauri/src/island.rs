@@ -13,6 +13,7 @@ static ISLAND_WINDOW_VISIBLE: AtomicBool = AtomicBool::new(false);
 static ISLAND_MEDIA_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ISLAND_JS_READY: AtomicBool = AtomicBool::new(false);
 static SYS_NOTIF_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ISLAND_VIS_GEN: AtomicU64 = AtomicU64::new(0);
 static LAST_REQUESTED_INTERACTIVE: AtomicBool = AtomicBool::new(true);
 static PREV_FOREGROUND_HWND: AtomicIsize = AtomicIsize::new(0);
 static NOTIFICATION_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -52,6 +53,16 @@ enum IslandInputMode {
 #[derive(Clone, Serialize)]
 struct IslandVisibilityPayload {
     visible: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IslandHideRequestPayload {
+    gen_id: u64,
+}
+
+fn should_finalize_hide_gen(expected_gen: u64, current_gen: u64) -> bool {
+    expected_gen != 0 && expected_gen == current_gen
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -582,6 +593,7 @@ fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         return Ok(());
     };
+    ISLAND_VIS_GEN.fetch_add(1, Ordering::SeqCst);
     capture_prev_foreground_hwnd(app);
     crate::power_mem::on_island_shown(app);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
@@ -594,6 +606,7 @@ fn show_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn hide_island_for_app(app: &tauri::AppHandle) -> Result<(), String> {
+    ISLAND_VIS_GEN.fetch_add(1, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
         ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
         set_island_visible(app, false);
@@ -608,6 +621,64 @@ pub fn hide_island_for_app(app: &tauri::AppHandle) -> Result<(), String> {
     apply_island_input_mode(&win, IslandInputMode::Interactive);
     set_island_visible(app, false);
     crate::power_mem::on_island_hidden(app);
+    Ok(())
+}
+
+fn finalize_hide_island_for_gen(app: &tauri::AppHandle, expected_gen: u64) -> Result<(), String> {
+    if !should_finalize_hide_gen(expected_gen, ISLAND_VIS_GEN.load(Ordering::SeqCst)) {
+        return Ok(());
+    }
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+        ISLAND_MEDIA_ACTIVE.store(false, Ordering::SeqCst);
+        SYS_NOTIF_ACTIVE.store(false, Ordering::SeqCst);
+        crate::media_audio::set_island_visible_flag(false);
+        let _ = app.emit("slate://island-sleep", ());
+        crate::power_mem::on_island_hidden(app);
+        return Ok(());
+    };
+    hide_window_win32(&win);
+    ISLAND_WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+    ISLAND_MEDIA_ACTIVE.store(false, Ordering::SeqCst);
+    SYS_NOTIF_ACTIVE.store(false, Ordering::SeqCst);
+    crate::media_audio::set_island_visible_flag(false);
+    resize_island_noactivate(app, &win, ISLAND_WIDTH_LOGICAL, ISLAND_HEIGHT_LOGICAL);
+    apply_island_input_mode(&win, IslandInputMode::Interactive);
+    let _ = app.emit("slate://island-sleep", ());
+    crate::power_mem::on_island_hidden(app);
+    Ok(())
+}
+
+fn request_hide_island_animated(app: &tauri::AppHandle) -> Result<(), String> {
+    if !ISLAND_JS_READY.load(Ordering::SeqCst) || !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) {
+        return hide_island_for_app(app);
+    }
+    let Some(win) = app.get_webview_window(ISLAND_LABEL) else {
+        return hide_island_for_app(app);
+    };
+    let gen_id = ISLAND_VIS_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    ISLAND_MEDIA_ACTIVE.store(false, Ordering::SeqCst);
+    crate::media_audio::set_island_visible_flag(false);
+    // Restore foreground before starting exit animation so Windows grants SetForegroundWindow.
+    restore_prev_foreground_hwnd_if_needed(app, true);
+    apply_island_input_mode(&win, IslandInputMode::ClickThrough);
+    let _ = app.emit("slate://island-request-hide", IslandHideRequestPayload { gen_id });
+    let _ = app.emit(
+        "slate:island-visibility",
+        IslandVisibilityPayload { visible: false },
+    );
+    let app_clone = app.clone();
+    std::thread::Builder::new()
+        .name("slate-island-hide".to_string())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(240));
+            if should_finalize_hide_gen(gen_id, ISLAND_VIS_GEN.load(Ordering::SeqCst))
+                && ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst)
+            {
+                let _ = finalize_hide_island_for_gen(&app_clone, gen_id);
+            }
+        })
+        .ok();
     Ok(())
 }
 
@@ -653,6 +724,7 @@ pub fn push_system_notification(
         return;
     };
 
+    ISLAND_VIS_GEN.fetch_add(1, Ordering::SeqCst);
     SYS_NOTIF_ACTIVE.store(true, Ordering::SeqCst);
     capture_prev_foreground_hwnd(app);
     apply_island_input_mode(&win, IslandInputMode::Interactive);
@@ -673,7 +745,7 @@ fn hide_island_internal(app: &tauri::AppHandle) -> Result<(), String> {
 
 pub fn toggle_island_shortcut(app: &tauri::AppHandle) {
     let _ = if ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) {
-        hide_island_internal(app)
+        request_hide_island_animated(app)
     } else {
         show_island_internal(app)
     };
@@ -708,6 +780,7 @@ pub fn push_notification_internal(
         return Ok(());
     };
 
+    ISLAND_VIS_GEN.fetch_add(1, Ordering::SeqCst);
     if !ISLAND_WINDOW_VISIBLE.load(Ordering::SeqCst) || !win.is_visible().unwrap_or(false) {
         if is_interactive {
             capture_prev_foreground_hwnd(app);
@@ -1089,14 +1162,18 @@ pub fn show_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn hide_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
-    hide_island_internal(&app)
+pub fn hide_dynamic_island(app: tauri::AppHandle, gen_id: Option<u64>) -> Result<(), String> {
+    if let Some(expected_gen) = gen_id {
+        finalize_hide_island_for_gen(&app, expected_gen)
+    } else {
+        hide_island_internal(&app)
+    }
 }
 
 #[tauri::command]
 pub fn toggle_dynamic_island(app: tauri::AppHandle) -> Result<bool, String> {
     if ISLAND_MEDIA_ACTIVE.load(Ordering::SeqCst) {
-        hide_island_internal(&app)?;
+        request_hide_island_animated(&app)?;
         Ok(false)
     } else {
         show_island_internal(&app)?;
@@ -1432,5 +1509,13 @@ mod tests {
                 assert_eq!(y, expected_y);
             }
         }
+    }
+
+    #[test]
+    fn hide_generation_guard_rejects_zero_and_stale_tokens() {
+        assert!(!super::should_finalize_hide_gen(0, 0));
+        assert!(!super::should_finalize_hide_gen(0, 3));
+        assert!(!super::should_finalize_hide_gen(2, 3));
+        assert!(super::should_finalize_hide_gen(3, 3));
     }
 }

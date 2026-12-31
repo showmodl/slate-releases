@@ -108,11 +108,40 @@ document.addEventListener('DOMContentLoaded', async () => {
     const fn = window.__TAURI__?.event?.emit;
     return typeof fn === 'function' ? fn(event, payload) : Promise.resolve();
   };
-  const hidePanel = () =>
-    invoke('hide_quick_capture').catch(() => {
+  const CAPTURE_HIDE_MS = 135;
+  let hideAnimTimer = null;
+
+  const parkShellHidden = () => {
+    if (!shell) return;
+    shell.classList.remove('is-entering', 'is-closing');
+    shell.classList.add('is-parked');
+  };
+
+  const hidePanel = (restoreFocus = true, { immediate = false } = {}) => {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (immediate || reduced) {
+      if (hideAnimTimer !== null) {
+        clearTimeout(hideAnimTimer);
+        hideAnimTimer = null;
+      }
+      parkShellHidden();
+      return invoke('hide_quick_capture', {
+        restoreFocus: Boolean(restoreFocus),
+        immediate: true,
+      }).catch(() => {
+        window.__TAURI__?.window?.getCurrentWindow?.()?.hide?.();
+        window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.()?.hide?.();
+      });
+    }
+    return invoke('hide_quick_capture', {
+      restoreFocus: Boolean(restoreFocus),
+      immediate: false,
+    }).catch(() => {
+      parkShellHidden();
       window.__TAURI__?.window?.getCurrentWindow?.()?.hide?.();
       window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow?.()?.hide?.();
     });
+  };
 
   const stopCloseDrag = (e) => {
     e.stopPropagation();
@@ -204,6 +233,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   let clipboardAutoPaste = true;
   let suppressNextTabClick = false;
   let suppressClickTimer = null;
+  let lastOpenSeq = 0;
+  let lastUserTabSwitchAt = 0;
 
   const refreshClipboardAutoPasteSetting = () => {
     invoke('get_app_settings')
@@ -304,7 +335,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     shellEl: shell,
     invoke,
     emit,
-    onClose: (restoreFocus) => hidePanel(restoreFocus),
+    onClose: (restoreFocus) =>
+      hidePanel(Boolean(restoreFocus), { immediate: restoreFocus === false }),
   });
 
   const clipView = createClipboardTabView({
@@ -332,7 +364,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     return tabOrder[0];
   };
 
-  const switchTab = (nextTab, { notifyRust = true, focus = true } = {}) => {
+  const switchTab = (nextTab, { notifyRust = true, focus = true, animatePanel = false } = {}) => {
+    const prevTab = activeTab;
     activeTab = normalizeTab(nextTab);
     const isPal = activeTab === 'palette';
     const isNote = activeTab === 'note';
@@ -348,6 +381,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (panelPalette) panelPalette.hidden = !isPal;
     if (panelNote) panelNote.hidden = !isNote;
     if (panelClip) panelClip.hidden = !isClip;
+
+    if (animatePanel && prevTab !== activeTab) {
+      const shownPanel = isPal ? panelPalette : isClip ? panelClip : panelNote;
+      if (shownPanel) {
+        shownPanel.classList.remove('is-panel-entering');
+        void shownPanel.offsetWidth;
+        shownPanel.classList.add('is-panel-entering');
+      }
+    }
 
     if (notifyRust) {
       invoke('set_quick_capture_mode', { tab: activeTab }).catch(() => {});
@@ -372,6 +414,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     replayAnim = false,
     notifyRust = false,
   ) => {
+    if (hideAnimTimer !== null) {
+      clearTimeout(hideAnimTimer);
+      hideAnimTimer = null;
+    }
     const resolved = normalizeTab(tab);
     document.body.classList.remove('slate-sleeping');
     syncAccentFromStorage();
@@ -381,10 +427,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     populateSpaces(prefs.spaceId);
     if (clearNoteText) input.value = '';
     syncSaveBtnState();
-    if (replayAnim && shell) {
-      shell.classList.remove('is-entering');
-      void shell.offsetWidth;
-      shell.classList.add('is-entering');
+    if (shell) {
+      shell.classList.remove('is-closing', 'is-parked');
+      if (replayAnim) {
+        shell.classList.remove('is-entering');
+        void shell.offsetWidth;
+        shell.classList.add('is-entering');
+      }
     }
     switchTab(resolved, { notifyRust, focus: true });
     if (resolved !== 'clipboard') {
@@ -437,7 +486,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         e.preventDefault();
         return;
       }
-      switchTab(tabKey);
+      lastUserTabSwitchAt = performance.now();
+      switchTab(tabKey, { notifyRust: true, focus: true, animatePanel: true });
     });
 
     btn.addEventListener('pointerdown', (downEvent) => {
@@ -447,7 +497,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const onMove = (moveEvent) => {
         if (!dragging) {
-          if (Math.abs(moveEvent.clientX - startX) <= 6) return;
+          if (Math.abs(moveEvent.clientX - startX) <= 10) return;
           dragging = true;
           btn.classList.add('is-dragging');
           document.body.classList.add('is-tab-reordering');
@@ -537,25 +587,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (e.ctrlKey && e.key === 'Tab') {
       e.preventDefault();
+      lastUserTabSwitchAt = performance.now();
       const idx = tabOrder.indexOf(activeTab);
       const dir = e.shiftKey ? -1 : 1;
       const next = tabOrder[(idx + dir + tabOrder.length) % tabOrder.length];
-      switchTab(next);
+      switchTab(next, { notifyRust: true, focus: true, animatePanel: true });
       return;
     }
     if (e.altKey && (e.code === 'Digit1' || e.key === '1')) {
       e.preventDefault();
-      switchTab(tabOrder[0]);
+      lastUserTabSwitchAt = performance.now();
+      switchTab(tabOrder[0], { notifyRust: true, focus: true, animatePanel: true });
       return;
     }
     if (e.altKey && (e.code === 'Digit2' || e.key === '2')) {
       e.preventDefault();
-      switchTab(tabOrder[1]);
+      lastUserTabSwitchAt = performance.now();
+      switchTab(tabOrder[1], { notifyRust: true, focus: true, animatePanel: true });
       return;
     }
     if (e.altKey && (e.code === 'Digit3' || e.key === '3')) {
       e.preventDefault();
-      switchTab(tabOrder[2]);
+      lastUserTabSwitchAt = performance.now();
+      switchTab(tabOrder[2], { notifyRust: true, focus: true, animatePanel: true });
       return;
     }
     if (activeTab === 'palette') {
@@ -568,11 +622,40 @@ document.addEventListener('DOMContentLoaded', async () => {
   const listen = window.__TAURI__?.event?.listen;
   if (typeof listen === 'function') {
     listen('slate:capture-open', (ev) => {
+      const seq = Number(ev?.payload?.seq) || 0;
+      if (seq > 0 && seq < lastOpenSeq) return;
+      if (seq > 0) lastOpenSeq = seq;
+      if (document.visibilityState === 'visible' && performance.now() - lastUserTabSwitchAt < 260) {
+        return;
+      }
       const rawTab = ev?.payload?.tab;
-      const isExplicitSecondary = rawTab === 'clipboard' || rawTab === 'note';
-      const targetTab = isExplicitSecondary ? rawTab : tabOrder[0];
-      const needsRustResize = targetTab !== (rawTab || 'palette');
+      const hasExplicitTab = rawTab === 'palette' || rawTab === 'clipboard' || rawTab === 'note';
+      const targetTab = hasExplicitTab ? rawTab : tabOrder[0];
+      const needsRustResize = !hasExplicitTab && targetTab !== 'palette';
       prepareForOpen(targetTab, targetTab === 'note', true, needsRustResize);
+    });
+    listen('slate:capture-begin-hide', (ev) => {
+      const genId = Number(ev?.payload?.genId) || null;
+      if (hideAnimTimer !== null) {
+        clearTimeout(hideAnimTimer);
+        hideAnimTimer = null;
+      }
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const delay = reduced ? 0 : CAPTURE_HIDE_MS;
+      if (shell && delay > 0) {
+        shell.classList.remove('is-entering', 'is-parked');
+        void shell.offsetWidth;
+        shell.classList.add('is-closing');
+      } else {
+        parkShellHidden();
+      }
+      hideAnimTimer = setTimeout(() => {
+        hideAnimTimer = null;
+        parkShellHidden();
+        if (genId) {
+          invoke('hide_quick_capture', { genId }).catch(() => {});
+        }
+      }, delay);
     });
     listen('slate://clipboard-updated', () => {
       clipView.refresh();

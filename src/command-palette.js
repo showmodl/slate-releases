@@ -570,6 +570,18 @@ const ICON_PATHS = {
     '<rect x="3" y="4" width="18" height="16" rx="2"/>',
     '<path d="M12 4v16"/>',
   ],
+  snapLeft: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<rect x="5" y="6" width="6.5" height="12" rx="1" fill="currentColor" stroke="none"/>',
+  ],
+  snapRight: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<rect x="12.5" y="6" width="6.5" height="12" rx="1" fill="currentColor" stroke="none"/>',
+  ],
+  snapMax: [
+    '<rect x="3" y="4" width="18" height="16" rx="2"/>',
+    '<path d="M6.5 9.5V7h2.5M17.5 9.5V7H15M6.5 14.5V17H9M17.5 14.5V17H15"/>',
+  ],
   minimize: ['<path d="M6 12h12"/>'],
   close: ['<path d="M6 6l12 12"/>', '<path d="m18 6-12 12"/>'],
   sweep: [
@@ -807,7 +819,23 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   sweepBtn.className = 'pal-sweep-btn';
   sweepBtn.hidden = true;
 
-  searchWrap.append(searchIcon, searchInput, statusEl, sweepBtn);
+  const scopePillsEl = document.createElement('div');
+  scopePillsEl.className = 'pal-scope-pills';
+  scopePillsEl.setAttribute('role', 'tablist');
+  let activeScope = 'all';
+  const scopeButtons = {};
+  for (const scopeId of ['all', 'windows', 'commands']) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `pal-scope-pill${scopeId === 'all' ? ' is-active' : ''}`;
+    b.dataset.scope = scopeId;
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', scopeId === 'all' ? 'true' : 'false');
+    scopeButtons[scopeId] = b;
+    scopePillsEl.appendChild(b);
+  }
+
+  searchWrap.append(searchIcon, searchInput, statusEl, scopePillsEl);
 
   const listEl = document.createElement('div');
   listEl.className = 'pal-list';
@@ -984,26 +1012,48 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     snipCancelBtn.textContent = t('common.cancel');
     snipSaveBtn.textContent = t('common.save');
     winHintEl.textContent = t('palette.winHintBar');
-    updateSweepButton();
+    syncScopePillsUi();
   };
 
-  const updateSweepButton = () => {
-    if (sweptCount > 0) {
-      sweepBtn.hidden = false;
-      sweepBtn.classList.add('is-undo');
-      sweepBtn.replaceChildren(makeIcon('sweep', 12), document.createTextNode(t('palette.winUndoSweepBtn', { count: sweptCount })));
-      sweepBtn.title = t('palette.winUndoSweepCmd');
-      sweepBtn.dataset.mode = 'undo';
-    } else if (sweepCandidateCount > 0) {
-      sweepBtn.hidden = false;
-      sweepBtn.classList.remove('is-undo');
-      sweepBtn.replaceChildren(makeIcon('sweep', 12), document.createTextNode(t('palette.winSweepBtn', { count: sweepCandidateCount })));
-      sweepBtn.title = t('palette.winSweepCmd');
-      sweepBtn.dataset.mode = 'sweep';
-    } else {
-      sweepBtn.hidden = true;
-      sweepBtn.dataset.mode = '';
+  const syncScopePillsUi = () => {
+    const winCount = Array.isArray(liveWindows) ? liveWindows.length : 0;
+    if (scopeButtons.all) scopeButtons.all.textContent = t('palette.scopeAll');
+    if (scopeButtons.windows) {
+      scopeButtons.windows.textContent =
+        winCount > 0
+          ? `${t('palette.scopeWindows')} · ${winCount}`
+          : t('palette.scopeWindows');
     }
+    if (scopeButtons.commands) scopeButtons.commands.textContent = t('palette.scopeCommands');
+    for (const [id, btn] of Object.entries(scopeButtons)) {
+      const on = id === activeScope;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  };
+
+  const setScope = (nextScope) => {
+    const resolved = nextScope === 'windows' || nextScope === 'commands' ? nextScope : 'all';
+    if (activeScope === resolved) return;
+    activeScope = resolved;
+    userMovedSelection = false;
+    selectedIdx = 0;
+    syncScopePillsUi();
+    renderList();
+    focusSearch();
+  };
+
+  scopePillsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.pal-scope-pill');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setScope(btn.dataset.scope);
+  });
+
+  const updateSweepButton = () => {
+    sweepBtn.hidden = true;
+    sweepBtn.dataset.mode = '';
   };
 
   const toLiveWindowItem = (w) => {
@@ -1065,29 +1115,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     for (const w of liveWindows) {
       if (w && w.hwnd) items.push(toLiveWindowItem(w));
     }
-
-    // 1c) Focus Sweep / Undo Sweep commands
-    if (sweptCount > 0) {
-      items.push({
-        id: 'window:undo-sweep',
-        category: 'slate',
-        icon: 'sweep',
-        title: t('palette.winUndoSweepCmd'),
-        subtitle: t('palette.winUndoSweepBtn', { count: sweptCount }),
-        keywords: 'restore undo sweep windows minimize clean desk вернуть окна чистый стол повернути',
-        kind: 'window-undo-sweep',
-      });
-    } else if (sweepCandidateCount > 0) {
-      items.push({
-        id: 'window:sweep',
-        category: 'slate',
-        icon: 'sweep',
-        title: t('palette.winSweepCmd'),
-        subtitle: t('palette.winSweepMeta', { count: sweepCandidateCount }),
-        keywords: 'clean desk sweep minimize focus alt tab чистый стол свернуть окна чистий стіл згорнути',
-        kind: 'window-sweep',
-      });
-    }
+    syncScopePillsUi();
 
     // 2) Dynamic Spaces switching (in current dock tab order)
     const availableSpaces = loadAvailableSpaces();
@@ -1774,10 +1802,19 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     const trimmedQuery = String(rawQuery || '').trim();
 
     let matched;
-    if (intent.isFileOnly) {
+    if (activeScope === 'windows' && !intent.isFileOnly) {
+      const winOnly = allItems.filter((it) => it.kind === 'live-window');
+      matched = trimmedQuery
+        ? searchCommands(winOnly, rawQuery, usage, pinnedIds)
+        : winOnly;
+    } else if (intent.isFileOnly) {
       matched = fileItems;
     } else {
-      const cmdMatched = searchCommands(allItems, rawQuery, usage, pinnedIds);
+      const sourceItems =
+        activeScope === 'commands'
+          ? allItems.filter((it) => it.kind !== 'live-window')
+          : allItems;
+      const cmdMatched = searchCommands(sourceItems, rawQuery, usage, pinnedIds);
       const slateHits = trimmedQuery.length >= 2
         ? searchSlateItems(rawQuery, slateSearchIndex, {
             limit: 7,
@@ -2057,49 +2094,50 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       }
 
       if (isLiveWin && !item.isElevated) {
+        const snapGroup = document.createElement('div');
+        snapGroup.className = 'pal-win-snap-group';
+
+        const addPlaceBtn = (mode, iconName, labelKey) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'pal-win-snap-btn';
+          const lbl = t(labelKey);
+          b.title = lbl;
+          b.setAttribute('aria-label', lbl);
+          b.appendChild(makeIcon(iconName, 13));
+          b.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            executePlaceWindow(item, mode);
+          });
+          snapGroup.appendChild(b);
+        };
+
+        addPlaceBtn('left', 'snapLeft', 'palette.winSnapLeftBtn');
+        addPlaceBtn('right', 'snapRight', 'palette.winSnapRightBtn');
         if (!item.isCurrent) {
-          const splitBtn = document.createElement('button');
-          splitBtn.type = 'button';
-          splitBtn.className = 'pal-win-btn';
-          const splitLabel = t('palette.winSplitBtn');
-          splitBtn.title = splitLabel;
-          splitBtn.setAttribute('aria-label', splitLabel);
-          splitBtn.appendChild(makeIcon('split', 13));
-          splitBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            executeSnapSideBySide(item);
-          });
-          actionsWrap.appendChild(splitBtn);
+          addPlaceBtn('pair', 'split', 'palette.winSplitBtn');
         }
-        if (!item.isMinimized) {
-          const minBtn = document.createElement('button');
-          minBtn.type = 'button';
-          minBtn.className = 'pal-win-btn';
-          const minLabel = t('palette.winMinimizeBtn');
-          minBtn.title = minLabel;
-          minBtn.setAttribute('aria-label', minLabel);
-          minBtn.appendChild(makeIcon('minimize', 13));
-          minBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            executeMinimizeWindow(item);
-          });
-          actionsWrap.appendChild(minBtn);
-        }
-        const closeWinBtn = document.createElement('button');
-        closeWinBtn.type = 'button';
-        closeWinBtn.className = 'pal-win-btn is-danger';
-        const closeLabel = t('palette.winCloseBtn');
-        closeWinBtn.title = closeLabel;
-        closeWinBtn.setAttribute('aria-label', closeLabel);
-        closeWinBtn.appendChild(makeIcon('close', 13));
-        closeWinBtn.addEventListener('click', (e) => {
+        addPlaceBtn('maximize', 'snapMax', 'palette.winMaximizeBtn');
+        actionsWrap.appendChild(snapGroup);
+      }
+
+      if (isLiveWin) {
+        const moreWinBtn = document.createElement('button');
+        moreWinBtn.type = 'button';
+        moreWinBtn.className = 'palette-more-btn pal-win-more-btn';
+        const moreLabel = t('palette.moreActionsTitle');
+        moreWinBtn.title = moreLabel;
+        moreWinBtn.setAttribute('aria-label', moreLabel);
+        moreWinBtn.appendChild(makeIcon('more', 13));
+        moreWinBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          executeCloseWindow(item);
+          selectedIdx = idx;
+          updateSelectionVisual();
+          openActionMenu(item, moreWinBtn);
         });
-        actionsWrap.appendChild(closeWinBtn);
+        actionsWrap.appendChild(moreWinBtn);
       }
 
       if (isLinkItem) {
@@ -2170,6 +2208,15 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       }
 
       row.append(iconWrap, main, catEl, actionsWrap);
+      if (isLiveWin) {
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          selectedIdx = idx;
+          updateSelectionVisual();
+          openActionMenu(item, row);
+        });
+      }
       if (isLocalPathItem) {
         bindFileDrag(row, item);
         row.addEventListener('contextmenu', (e) => {
@@ -2420,9 +2467,9 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     }
   };
 
-  const executeSnapSideBySide = async (item) => {
+  const executePlaceWindow = async (item, mode) => {
     if (!item || item.kind !== 'live-window' || isExecuting) return;
-    if (item.isCurrent) {
+    if (mode === 'pair' && item.isCurrent) {
       setStatus(t('palette.winCannotSplitSelf'), 1800);
       return;
     }
@@ -2432,7 +2479,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     }
     isExecuting = true;
     try {
-      await invoke('snap_window_side_by_side', { targetHwnd: item.hwnd });
+      await invoke('place_live_window', { targetHwnd: item.hwnd, mode });
     } catch (err) {
       const code = String(err || '');
       if (code.includes('cannot_split_same_window')) {
@@ -2444,6 +2491,8 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       isExecuting = false;
     }
   };
+
+  const executeSnapSideBySide = (item) => executePlaceWindow(item, 'pair');
 
   const executeMinimizeWindow = async (item) => {
     if (!item || item.kind !== 'live-window' || isExecuting) return;
@@ -2567,7 +2616,36 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   };
 
   const buildQuickActions = (item) => {
-    if (!item || (item.kind !== 'file' && item.kind !== 'app') || !hasLocalFilePath(item)) return [];
+    if (!item) return [];
+    if (item.kind === 'live-window') {
+      const hkLabel = paletteHotkeys.peekWindow || 'Alt + Q';
+      const winActions = [];
+      if (!item.isElevated) {
+        winActions.push(
+          { id: 'win-left', icon: 'snapLeft', label: t('palette.winSnapLeftMenu') },
+          { id: 'win-right', icon: 'snapRight', label: t('palette.winSnapRightMenu') },
+        );
+        if (!item.isCurrent) {
+          winActions.push({ id: 'win-pair', icon: 'split', label: t('palette.winSnapPairMenu') });
+        }
+        winActions.push({ id: 'win-max', icon: 'snapMax', label: t('palette.winMaximizeMenu') });
+      }
+      winActions.push({
+        id: 'win-pocket',
+        icon: 'pocket',
+        label: item.isPocket
+          ? t('palette.winPocketUnpinBtn')
+          : t('palette.winPocketPinBtn', { hotkey: hkLabel }),
+      });
+      if (!item.isElevated) {
+        if (!item.isMinimized) {
+          winActions.push({ id: 'win-min', icon: 'minimize', label: t('palette.winMinimizeBtn') });
+        }
+        winActions.push({ id: 'win-close', icon: 'close', label: t('palette.winCloseBtn') });
+      }
+      return winActions;
+    }
+    if ((item.kind !== 'file' && item.kind !== 'app') || !hasLocalFilePath(item)) return [];
     const ext = getFileExtLower(item.path);
     const isApp = item.kind === 'app';
     const isDir = Boolean(item.isDir);
@@ -2593,6 +2671,16 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   const runQuickAction = async (actionId, item) => {
     closeActionMenu();
     if (!item || isExecuting) return;
+    if (item.kind === 'live-window') {
+      if (actionId === 'win-left') await executePlaceWindow(item, 'left');
+      else if (actionId === 'win-right') await executePlaceWindow(item, 'right');
+      else if (actionId === 'win-pair') await executePlaceWindow(item, 'pair');
+      else if (actionId === 'win-max') await executePlaceWindow(item, 'maximize');
+      else if (actionId === 'win-pocket') await executeTogglePocketPin(item);
+      else if (actionId === 'win-min') await executeMinimizeWindow(item);
+      else if (actionId === 'win-close') await executeCloseWindow(item);
+      return;
+    }
     if (actionId === 'reveal') {
       await executeRevealFile(item);
       return;
@@ -2742,6 +2830,24 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
       userMovedSelection = true;
       selectedIdx = (selectedIdx - 1 + visibleItems.length) % visibleItems.length;
       updateSelectionVisual();
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') {
+      const target = visibleItems[selectedIdx];
+      if (target && target.kind === 'live-window') {
+        e.preventDefault();
+        executePlaceWindow(target, 'left');
+      }
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowRight') {
+      const target = visibleItems[selectedIdx];
+      if (target && target.kind === 'live-window') {
+        e.preventDefault();
+        executePlaceWindow(target, 'right');
+      }
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowUp') {
+      const target = visibleItems[selectedIdx];
+      if (target && target.kind === 'live-window') {
+        e.preventDefault();
+        executePlaceWindow(target, 'maximize');
+      }
     } else if (
       (e.ctrlKey || e.metaKey) &&
       !e.altKey &&
@@ -2857,6 +2963,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
     activeFileResults = [];
     clearQrState();
     searchInput.value = '';
+    activeScope = 'all';
     userMovedSelection = false;
     selectedIdx = 0;
     setStatus('');

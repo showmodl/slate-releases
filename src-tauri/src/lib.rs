@@ -384,6 +384,7 @@ pub fn run() {
             window_switcher::list_live_windows,
             window_switcher::focus_live_window,
             window_switcher::snap_window_side_by_side,
+            window_switcher::place_live_window,
             window_switcher::close_live_window,
             window_switcher::minimize_live_window,
             window_switcher::sweep_background_windows,

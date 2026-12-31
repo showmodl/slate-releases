@@ -49,8 +49,17 @@
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
       overflow: hidden;
     }
+    .capture-shell.is-parked {
+      opacity: 0;
+      transform: translateY(-8px) scale(0.972);
+      pointer-events: none;
+    }
     .capture-shell.is-entering {
-      animation: captureEnter 150ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+      animation: captureEnter 195ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .capture-shell.is-closing {
+      animation: captureExit 135ms cubic-bezier(0.4, 0, 1, 1) forwards;
+      pointer-events: none;
     }
     .capture-shell.palette-window-dragging {
       opacity: 0.45;
@@ -59,12 +68,35 @@
     @keyframes captureEnter {
       from {
         opacity: 0;
-        transform: translateY(-6px) scale(0.985);
+        transform: translateY(-9px) scale(0.972);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+    @keyframes captureExit {
+      from {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+      to {
+        opacity: 0;
+        transform: translateY(-6px) scale(0.974);
+      }
+    }
+    @keyframes qpPanelEnter {
+      from {
+        opacity: 0;
+        transform: translateY(4px);
       }
       to {
         opacity: 1;
         transform: none;
       }
+    }
+    .qp-panel.is-panel-entering {
+      animation: qpPanelEnter 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
 
     /* Header */
@@ -839,6 +871,84 @@
     }
     .pal-sweep-btn[hidden] {
       display: none !important;
+    }
+    .pal-scope-pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
+    }
+    .pal-scope-pill {
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.62);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease;
+    }
+    .pal-scope-pill:hover:not(.is-active) {
+      color: #f3f4f6;
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .pal-scope-pill.is-active {
+      background: rgba(var(--accent-rgb), 0.3);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .pal-win-snap-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      opacity: 0.72;
+      transition: opacity 140ms ease, border-color 140ms ease, background 140ms ease;
+    }
+    .pal-item:hover .pal-win-snap-group,
+    .pal-item.is-selected .pal-win-snap-group {
+      opacity: 1;
+      background: rgba(255, 255, 255, 0.07);
+      border-color: rgba(255, 255, 255, 0.14);
+    }
+    .pal-win-snap-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.8);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 130ms ease, color 130ms ease, transform 120ms ease;
+    }
+    .pal-win-snap-btn:hover {
+      background: rgba(var(--accent-rgb), 0.32);
+      color: #ffffff;
+    }
+    .pal-win-snap-btn:active {
+      transform: scale(0.92);
+    }
+    .pal-win-more-btn {
+      opacity: 0.65;
+    }
+    .pal-item:hover .pal-win-more-btn,
+    .pal-item.is-selected .pal-win-more-btn {
+      opacity: 1;
     }
     .pal-win-icon-img {
       width: 18px;

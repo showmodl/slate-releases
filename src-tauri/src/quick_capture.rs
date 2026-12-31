@@ -24,7 +24,20 @@ static LAST_PROGRAMMATIC_MOVE_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_PROGRAMMATIC_POS: OnceLock<Mutex<Option<(i32, i32)>>> = OnceLock::new();
 static PENDING_USER_POS: OnceLock<Mutex<Option<(i32, i32)>>> = OnceLock::new();
 static MOVE_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_OPEN_SEQ: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_VIS_GEN: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_CLOSING: AtomicBool = AtomicBool::new(false);
 static CURRENT_TAB: OnceLock<Mutex<&'static str>> = OnceLock::new();
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureHidePayload {
+    gen_id: u64,
+}
+
+fn should_finalize_capture_hide(expected_gen: u64, current_gen: u64) -> bool {
+    expected_gen != 0 && expected_gen == current_gen
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct MonitorWorkArea {
@@ -92,6 +105,7 @@ struct QuickCapturePayload {
 #[serde(rename_all = "camelCase")]
 struct CaptureOpenPayload {
     tab: String,
+    seq: u64,
 }
 
 fn now_ms() -> u64 {
@@ -396,6 +410,8 @@ fn apply_panel_size(
 }
 
 fn hide_internal(app: &tauri::AppHandle) -> Result<(), String> {
+    CAPTURE_VIS_GEN.fetch_add(1, Ordering::SeqCst);
+    CAPTURE_CLOSING.store(false, Ordering::SeqCst);
     MOVE_SAVE_GEN.fetch_add(1, Ordering::SeqCst);
     flush_pending_user_pos(app);
     LAST_EXTERNAL_HWND.store(0, Ordering::SeqCst);
@@ -403,6 +419,53 @@ fn hide_internal(app: &tauri::AppHandle) -> Result<(), String> {
         win.hide().map_err(|e| e.to_string())?;
     }
     crate::power_mem::on_quick_capture_hidden(app);
+    Ok(())
+}
+
+fn finalize_capture_hide(app: &tauri::AppHandle, expected_gen: u64) -> Result<(), String> {
+    if !should_finalize_capture_hide(expected_gen, CAPTURE_VIS_GEN.load(Ordering::SeqCst)) {
+        return Ok(());
+    }
+    CAPTURE_CLOSING.store(false, Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    crate::power_mem::on_quick_capture_hidden(app);
+    Ok(())
+}
+
+fn request_animated_hide(app: &tauri::AppHandle, restore_focus: bool) -> Result<(), String> {
+    let Some(win) = app.get_webview_window(CAPTURE_LABEL) else {
+        CAPTURE_CLOSING.store(false, Ordering::SeqCst);
+        return Ok(());
+    };
+    if !win.is_visible().unwrap_or(false) {
+        CAPTURE_CLOSING.store(false, Ordering::SeqCst);
+        return Ok(());
+    }
+    if CAPTURE_CLOSING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let gen_id = CAPTURE_VIS_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    MOVE_SAVE_GEN.fetch_add(1, Ordering::SeqCst);
+    flush_pending_user_pos(app);
+    let target_raw = LAST_EXTERNAL_HWND.swap(0, Ordering::SeqCst);
+    if restore_focus && target_raw != 0 {
+        focus_target_hwnd_best_effort(target_raw);
+    }
+    let _ = app.emit_to(
+        CAPTURE_LABEL,
+        "slate:capture-begin-hide",
+        CaptureHidePayload { gen_id },
+    );
+    let app_clone = app.clone();
+    std::thread::Builder::new()
+        .name("slate-capture-hide".to_string())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_millis(190));
+            let _ = finalize_capture_hide(&app_clone, gen_id);
+        })
+        .ok();
     Ok(())
 }
 
@@ -492,8 +555,8 @@ fn send_ctrl_v_to_previous(target_raw: isize) {
         },
     };
 
-    // Explicitly release Alt/Shift/Space modifiers that may linger after Alt+Space.
-    let mut release_inputs = Vec::with_capacity(7);
+    // Explicitly release Alt/Shift/Space/V modifiers that may linger after Alt+Space or Alt+V.
+    let mut release_inputs = Vec::with_capacity(8);
     let mod_vks = [
         VK_MENU.0,
         VK_LMENU.0,
@@ -502,6 +565,7 @@ fn send_ctrl_v_to_previous(target_raw: isize) {
         VK_LSHIFT.0,
         VK_RSHIFT.0,
         VK_SPACE.0,
+        VK_V.0,
     ];
     let mut any_held = false;
     for &vk in &mod_vks {
@@ -538,6 +602,8 @@ fn send_ctrl_v_to_previous(target_raw: isize) {
 fn send_ctrl_v_to_previous(_target_raw: isize) {}
 
 pub fn hide_and_paste_to_previous(app: &tauri::AppHandle) {
+    CAPTURE_VIS_GEN.fetch_add(1, Ordering::SeqCst);
+    CAPTURE_CLOSING.store(false, Ordering::SeqCst);
     MOVE_SAVE_GEN.fetch_add(1, Ordering::SeqCst);
     flush_pending_user_pos(app);
     let target_raw = LAST_EXTERNAL_HWND.swap(0, Ordering::SeqCst);
@@ -559,12 +625,18 @@ pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> R
         return Ok(());
     };
 
-    let already_visible = win.is_visible().unwrap_or(false);
+    CAPTURE_VIS_GEN.fetch_add(1, Ordering::SeqCst);
+    let was_closing = CAPTURE_CLOSING.swap(false, Ordering::SeqCst);
+    let already_visible = win.is_visible().unwrap_or(false) && !was_closing;
     if !already_visible {
         capture_prev_foreground_hwnd(app);
     }
 
     apply_panel_size(app, &win, resolved, !already_visible);
+    if let Ok(mut slot) = current_tab_slot().lock() {
+        *slot = resolved;
+    }
+    let seq = CAPTURE_OPEN_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     LAST_CAPTURE_SHOWN_MS.store(now_ms(), Ordering::Relaxed);
     crate::power_mem::on_quick_capture_shown(app);
     let _ = win.show();
@@ -574,6 +646,7 @@ pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> R
         "slate:capture-open",
         CaptureOpenPayload {
             tab: resolved.to_string(),
+            seq,
         },
     );
     let _ = app.emit_to(
@@ -581,6 +654,7 @@ pub fn open_quick_panel_internal(app: &tauri::AppHandle, tab: Option<&str>) -> R
         "slate:quick-capture-opened",
         CaptureOpenPayload {
             tab: resolved.to_string(),
+            seq,
         },
     );
     Ok(())
@@ -595,12 +669,41 @@ pub fn handle_global_shortcut(app: &tauri::AppHandle, state: ShortcutState) {
         return;
     };
 
-    if win.is_visible().unwrap_or(false) {
-        let _ = hide_internal(app);
+    let is_open = win.is_visible().unwrap_or(false) && !CAPTURE_CLOSING.load(Ordering::SeqCst);
+    if is_open {
+        let cur = current_tab_slot().lock().map(|s| *s).unwrap_or("palette");
+        if cur == "palette" {
+            let _ = request_animated_hide(app, true);
+        } else {
+            let _ = open_quick_panel_internal(app, Some("palette"));
+        }
         return;
     }
 
     let _ = open_quick_panel_internal(app, Some("palette"));
+}
+
+pub fn handle_clipboard_shortcut(app: &tauri::AppHandle, state: ShortcutState) {
+    if state != ShortcutState::Pressed {
+        return;
+    }
+
+    let Some(win) = app.get_webview_window(CAPTURE_LABEL) else {
+        return;
+    };
+
+    let is_open = win.is_visible().unwrap_or(false) && !CAPTURE_CLOSING.load(Ordering::SeqCst);
+    if is_open {
+        let cur = current_tab_slot().lock().map(|s| *s).unwrap_or("palette");
+        if cur == "clipboard" {
+            let _ = request_animated_hide(app, true);
+        } else {
+            let _ = open_quick_panel_internal(app, Some("clipboard"));
+        }
+        return;
+    }
+
+    let _ = open_quick_panel_internal(app, Some("clipboard"));
 }
 
 pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -645,16 +748,12 @@ pub fn setup_quick_capture(app: &tauri::App) -> Result<(), Box<dyn std::error::E
             });
         }
         tauri::WindowEvent::Focused(false) => {
-            if is_file_dragging() {
+            if is_file_dragging() || CAPTURE_CLOSING.load(Ordering::SeqCst) {
                 return;
             }
             let elapsed = now_ms().saturating_sub(LAST_CAPTURE_SHOWN_MS.load(Ordering::Relaxed));
             if elapsed >= FOCUS_GRACE_MS {
-                MOVE_SAVE_GEN.fetch_add(1, Ordering::SeqCst);
-                flush_pending_user_pos(win_for_events.app_handle());
-                LAST_EXTERNAL_HWND.store(0, Ordering::SeqCst);
-                let _ = win_for_events.hide();
-                crate::power_mem::on_quick_capture_hidden(win_for_events.app_handle());
+                let _ = request_animated_hide(win_for_events.app_handle(), false);
             }
         }
         _ => {}
@@ -671,6 +770,9 @@ pub fn open_quick_capture(app: tauri::AppHandle, tab: Option<String>) -> Result<
 #[tauri::command]
 pub fn set_quick_capture_mode(app: tauri::AppHandle, tab: String) -> Result<(), String> {
     let resolved = normalize_tab(Some(&tab));
+    if let Ok(mut slot) = current_tab_slot().lock() {
+        *slot = resolved;
+    }
     if let Some(win) = app.get_webview_window(CAPTURE_LABEL) {
         apply_panel_size(&app, &win, resolved, false);
     }
@@ -713,9 +815,25 @@ pub fn reset_quick_capture_position(app: tauri::AppHandle) -> Result<(), String>
 #[tauri::command]
 pub fn hide_quick_capture(
     app: tauri::AppHandle,
-    _restore_focus: Option<bool>,
+    restore_focus: Option<bool>,
+    gen_id: Option<u64>,
+    immediate: Option<bool>,
 ) -> Result<(), String> {
-    hide_internal(&app)
+    if let Some(expected_gen) = gen_id {
+        return finalize_capture_hide(&app, expected_gen);
+    }
+    if immediate == Some(true) {
+        if restore_focus == Some(true) {
+            let target_raw = LAST_EXTERNAL_HWND.swap(0, Ordering::SeqCst);
+            hide_internal(&app)?;
+            if target_raw != 0 {
+                focus_target_hwnd_best_effort(target_raw);
+            }
+            return Ok(());
+        }
+        return hide_internal(&app);
+    }
+    request_animated_hide(&app, restore_focus.unwrap_or(true))
 }
 
 #[tauri::command]
@@ -847,5 +965,13 @@ mod tests {
             resolve_saved_position(None, 560.0, 432.0, &[primary], Some(primary)),
             Some((680, 304))
         );
+    }
+
+    #[test]
+    fn capture_hide_generation_guard_rejects_zero_and_stale_tokens() {
+        assert!(!super::should_finalize_capture_hide(0, 0));
+        assert!(!super::should_finalize_capture_hide(0, 5));
+        assert!(!super::should_finalize_capture_hide(4, 5));
+        assert!(super::should_finalize_capture_hide(5, 5));
     }
 }

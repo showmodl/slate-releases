@@ -40,7 +40,7 @@
     }
     .island-stage {
       width: 100%;
-      padding: 0 0 3px 0;
+      padding: 0 0 4px 0;
       background: transparent;
       display: flex;
       align-items: flex-start;
@@ -59,15 +59,16 @@
       display: flex;
       flex-direction: column;
       gap: 0;
+      transform-origin: top center;
       opacity: 0;
-      transform: scale(0.97);
+      transform: translateY(-10px) scaleX(0.92) scaleY(0.88);
       transition:
-        max-width 260ms var(--ease-smooth),
-        width 260ms var(--ease-smooth),
+        max-width 280ms var(--ease-smooth),
+        width 280ms var(--ease-smooth),
         padding 240ms var(--ease-smooth),
         border-radius 240ms var(--ease-smooth),
-        opacity 180ms var(--ease-smooth),
-        transform 240ms var(--ease-smooth);
+        opacity 200ms var(--ease-smooth),
+        transform 270ms var(--ease-smooth);
     }
     .island-capsule.is-sys-notif.notif-compact {
       max-width: 364px;
@@ -82,12 +83,14 @@
     .island-capsule.island-visible,
     .island-capsule.is-visible {
       opacity: 1;
-      transform: scale(1);
+      transform: translateY(0) scale(1);
     }
     .island-capsule.island-hiding {
       opacity: 0;
-      transform: scale(0.97);
-      transition: opacity 240ms var(--ease-smooth), transform 240ms var(--ease-smooth);
+      transform: translateY(-9px) scaleX(0.92) scaleY(0.88);
+      transition:
+        opacity 175ms cubic-bezier(0.4, 0, 1, 1),
+        transform 185ms cubic-bezier(0.4, 0, 0.2, 1);
       pointer-events: none;
     }
     .island-capsule.is-measuring,
@@ -606,13 +609,27 @@
     .island-mixer-mute {
       width: 22px;
       height: 22px;
+      padding: 0;
       flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       border: none;
       border-radius: 6px;
       background: transparent;
       color: #e5e7eb;
       font-size: 11.5px;
       cursor: pointer;
+    }
+    .island-mixer-mute .icon-vol-muted,
+    .island-mixer-mute.is-muted .icon-vol-on {
+      display: none;
+    }
+    .island-mixer-mute.is-muted .icon-vol-muted {
+      display: block;
+    }
+    .island-mixer-mute.is-muted {
+      color: #fb7185;
     }
     .island-mixer-mute:hover {
       background: rgba(255, 255, 255, 0.1);

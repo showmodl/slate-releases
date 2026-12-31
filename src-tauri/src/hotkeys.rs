@@ -61,6 +61,7 @@ struct RegisteredHotkeys {
     screen_pin: Option<Shortcut>,
     color_picker: Option<Shortcut>,
     peek_window: Option<Shortcut>,
+    quick_clipboard: Option<Shortcut>,
 }
 
 fn registered_slot() -> &'static Mutex<RegisteredHotkeys> {
@@ -198,6 +199,7 @@ fn normalize_and_validate_hotkeys(hotkeys: &HotkeySettings) -> Result<HotkeySett
         screen_pin: normalize_optional_shortcut_str(&hotkeys.screen_pin)?,
         color_picker: normalize_optional_shortcut_str(&hotkeys.color_picker)?,
         peek_window: normalize_optional_shortcut_str(&hotkeys.peek_window)?,
+        quick_clipboard: normalize_optional_shortcut_str(&hotkeys.quick_clipboard)?,
     };
 
     let all = [
@@ -210,6 +212,7 @@ fn normalize_and_validate_hotkeys(hotkeys: &HotkeySettings) -> Result<HotkeySett
         &normalized.screen_pin,
         &normalized.color_picker,
         &normalized.peek_window,
+        &normalized.quick_clipboard,
     ];
     for i in 0..all.len() {
         if all[i].is_empty() {
@@ -230,12 +233,13 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
 
     let mut next = RegisteredHotkeys::default();
     let mut failed = Vec::new();
-    let mut statuses = Vec::with_capacity(9);
+    let mut statuses = Vec::with_capacity(10);
 
     for (action, raw, optional) in [
         ("toggleMain", hotkeys.toggle_main.as_str(), false),
         ("toggleIsland", hotkeys.toggle_island.as_str(), false),
         ("quickCapture", hotkeys.quick_capture.as_str(), false),
+        ("quickClipboard", hotkeys.quick_clipboard.as_str(), true),
         ("toggleMicMute", hotkeys.toggle_mic_mute.as_str(), false),
         ("toggleAiPanel", hotkeys.toggle_ai_panel.as_str(), true),
         ("screenOcr", hotkeys.screen_ocr.as_str(), false),
@@ -265,6 +269,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
                         "screenPin" => next.screen_pin = Some(sc),
                         "colorPicker" => next.color_picker = Some(sc),
                         "peekWindow" => next.peek_window = Some(sc),
+                        "quickClipboard" => next.quick_clipboard = Some(sc),
                         _ => {}
                     }
                     statuses.push(HotkeyStatus {
@@ -323,16 +328,18 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let pin_sc = parse_optional_shortcut(&hotkeys.screen_pin)?;
     let picker_sc = parse_optional_shortcut(&hotkeys.color_picker)?;
     let peek_sc = parse_optional_shortcut(&hotkeys.peek_window)?;
+    let clip_sc = parse_optional_shortcut(&hotkeys.quick_clipboard)?;
 
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
 
     let mut next = RegisteredHotkeys::default();
-    let mut statuses = Vec::with_capacity(9);
+    let mut statuses = Vec::with_capacity(10);
     for (action, raw, sc_opt) in [
         ("toggleMain", hotkeys.toggle_main.as_str(), Some(main_sc)),
         ("toggleIsland", hotkeys.toggle_island.as_str(), Some(island_sc)),
         ("quickCapture", hotkeys.quick_capture.as_str(), Some(capture_sc)),
+        ("quickClipboard", hotkeys.quick_clipboard.as_str(), clip_sc),
         ("toggleMicMute", hotkeys.toggle_mic_mute.as_str(), Some(mic_sc)),
         ("toggleAiPanel", hotkeys.toggle_ai_panel.as_str(), ai_sc),
         ("screenOcr", hotkeys.screen_ocr.as_str(), Some(ocr_sc)),
@@ -367,6 +374,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
             "screenPin" => next.screen_pin = Some(sc),
             "colorPicker" => next.color_picker = Some(sc),
             "peekWindow" => next.peek_window = Some(sc),
+            "quickClipboard" => next.quick_clipboard = Some(sc),
             _ => {}
         }
         statuses.push(HotkeyStatus {
@@ -469,6 +477,11 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
             return;
         }
         crate::quick_capture::handle_global_shortcut(app, state);
+    } else if reg.quick_clipboard.as_ref() == Some(shortcut) {
+        if guard_games && is_fullscreen_game_active() {
+            return;
+        }
+        crate::quick_capture::handle_clipboard_shortcut(app, state);
     } else if reg.screen_ocr.as_ref() == Some(shortcut) {
         if guard_games && is_fullscreen_game_active() {
             return;

@@ -17,7 +17,7 @@ import { initDiagnosticsLogger } from './diagnostics-logger.js';
 initDiagnosticsLogger({ windowLabel: 'dynamic_island' });
 
 const AUTO_HIDE_MS = 3500;
-const HIDE_ANIM_MS = 240;
+const HIDE_ANIM_MS = 185;
 const ACCORDION_MS = 280;
 const RECENT_AUDIBLE_MS = 15000;
 const ISLAND_WIDTH = 452;
@@ -125,10 +125,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let hideTimer = null;
   let hidingAnimTimer = null;
+  let pendingRustHideGen = null;
   let windowShrinkTimer = null;
   let followUpRefreshTimer = null;
   let unfreezeTimer = null;
   let revealRafId = null;
+  let revealRafId2 = null;
   let revealCheckRafId = null;
   let accordionRafId = null;
   let toastRafId = null;
@@ -357,6 +359,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       cancelAnimationFrame(revealRafId);
       revealRafId = null;
     }
+    if (revealRafId2 !== null) {
+      cancelAnimationFrame(revealRafId2);
+      revealRafId2 = null;
+    }
     if (revealCheckRafId !== null) {
       cancelAnimationFrame(revealCheckRafId);
       revealCheckRafId = null;
@@ -377,6 +383,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       cancelAnimationFrame(capsuleResizeRafId);
       capsuleResizeRafId = null;
     }
+  };
+
+  // Commit the initial hidden transform across two rAFs so WebView2 never skips the enter transition.
+  const scheduleCapsuleReveal = (cb) => {
+    if (revealRafId !== null) cancelAnimationFrame(revealRafId);
+    if (revealRafId2 !== null) {
+      cancelAnimationFrame(revealRafId2);
+      revealRafId2 = null;
+    }
+    void capsule.offsetHeight;
+    revealRafId = requestAnimationFrame(() => {
+      revealRafId = null;
+      revealRafId2 = requestAnimationFrame(() => {
+        revealRafId2 = null;
+        cb();
+      });
+    });
   };
 
   const clearTimers = () => {
@@ -1131,6 +1154,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       clearTimeout(hidingAnimTimer);
       hidingAnimTimer = null;
     }
+    pendingRustHideGen = null;
     if (windowShrinkTimer !== null) {
       clearTimeout(windowShrinkTimer);
       windowShrinkTimer = null;
@@ -1185,16 +1209,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     void capsule.offsetWidth;
     void capsule.offsetHeight;
     const initH = measureToastHeight();
-    capsule.classList.remove('is-measuring');
+    capsule.classList.remove('is-measuring', 'island-visible', 'is-visible');
     document.body.classList.remove('slate-sleeping');
-    void capsule.offsetHeight;
     currentWindowHeight = initH;
     invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: initH }).catch(() => {});
 
-    if (revealRafId !== null) cancelAnimationFrame(revealRafId);
-    revealRafId = requestAnimationFrame(() => {
-      revealRafId = null;
-      if (activeLayer === 'toast' && !toastClosing) {
+    scheduleCapsuleReveal(() => {
+      if (activeLayer === 'toast' && !toastClosing && !isHiding) {
         capsule.classList.add('island-visible');
         syncToastWindowHeight();
         stopToastTimer();
@@ -1575,6 +1596,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       clearTimeout(hidingAnimTimer);
       hidingAnimTimer = null;
     }
+    pendingRustHideGen = null;
     if (windowShrinkTimer !== null) {
       clearTimeout(windowShrinkTimer);
       windowShrinkTimer = null;
@@ -1667,9 +1689,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     void capsule.offsetWidth;
     void capsule.offsetHeight;
     const targetH = measureCapsuleWindowHeight(NOTIF_MAX_HEIGHT, 78);
-    capsule.classList.remove('is-measuring');
+    capsule.classList.remove('is-measuring', 'island-visible', 'is-visible');
     document.body.classList.remove('slate-sleeping');
-    void capsule.offsetHeight;
     if (targetH >= currentWindowHeight) {
       currentWindowHeight = targetH;
       invoke('set_island_notification_mode', {
@@ -1697,10 +1718,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }, 265);
     }
 
-    if (revealRafId !== null) cancelAnimationFrame(revealRafId);
-    revealRafId = requestAnimationFrame(() => {
-      revealRafId = null;
-      if (activeLayer === 'sys-notif' && !toastClosing) {
+    scheduleCapsuleReveal(() => {
+      if (activeLayer === 'sys-notif' && !toastClosing && !isHiding) {
         capsule.classList.add('island-visible');
         updateSysScrollFade();
         const afterH = measureCapsuleWindowHeight(NOTIF_MAX_HEIGHT, 78);
@@ -2279,6 +2298,44 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   };
 
+  const createIslandSpeakerSvg = (className, muted) => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', className);
+    svg.setAttribute('width', '13');
+    svg.setAttribute('height', '13');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    const body = document.createElementNS(ns, 'path');
+    body.setAttribute('d', 'M11 5.5 6.8 9H4a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 4 15h2.8L11 18.5V5.5Z');
+    body.setAttribute('fill', 'currentColor');
+    body.setAttribute('stroke', 'none');
+    svg.appendChild(body);
+    if (muted) {
+      const l1 = document.createElementNS(ns, 'path');
+      l1.setAttribute('d', 'm16 9 5 6');
+      const l2 = document.createElementNS(ns, 'path');
+      l2.setAttribute('d', 'm21 9-5 6');
+      svg.append(l1, l2);
+    } else {
+      const w1 = document.createElementNS(ns, 'path');
+      w1.setAttribute('d', 'M15.4 8.6a5 5 0 0 1 0 6.8');
+      const w2 = document.createElementNS(ns, 'path');
+      w2.setAttribute('d', 'M18.2 6a8.6 8.6 0 0 1 0 12');
+      svg.append(w1, w2);
+    }
+    return svg;
+  };
+
+  const setIslandMuteIconState = (btn, muted) => {
+    btn?.classList.toggle('is-muted', Boolean(muted));
+  };
+
   const buildMasterMixerRow = (masterVol, masterMuted) => {
     let entry = rowCache.get('__master__');
     if (!entry) {
@@ -2289,6 +2346,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       mBtn.type = 'button';
       mBtn.className = 'island-mixer-mute';
       mBtn.title = t('audio.muteSystem');
+      mBtn.append(createIslandSpeakerSvg('icon-vol-on', false), createIslandSpeakerSvg('icon-vol-muted', true));
 
       const pickBtn = document.createElement('button');
       pickBtn.type = 'button';
@@ -2319,7 +2377,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       mBtn.addEventListener('click', async () => {
         const nextMuted = !curMuted;
         curMuted = nextMuted;
-        mBtn.textContent = nextMuted ? '🔇' : '🔊';
+        setIslandMuteIconState(mBtn, nextMuted);
         await invoke('set_master_mute', { muted: nextMuted }).catch(() => {});
         refreshMedia();
       });
@@ -2346,7 +2404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       slider.addEventListener('input', () => {
         const val = Math.max(0, Math.min(100, Number(slider.value) || 0));
         pctEl.textContent = `${val}%`;
-        mBtn.textContent = val === 0 ? '🔇' : '🔊';
+        setIslandMuteIconState(mBtn, val === 0);
         if (val > 0) curMuted = false;
         clearAutoHideTimer();
         throttled.schedule(val);
@@ -2367,7 +2425,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!isDraggingMaster) {
             slider.value = String(vol);
             pctEl.textContent = `${vol}%`;
-            mBtn.textContent = muted || vol === 0 ? '🔇' : '🔊';
+            setIslandMuteIconState(mBtn, muted || vol === 0);
           }
         },
       };
@@ -2388,6 +2446,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const mBtn = document.createElement('button');
       mBtn.type = 'button';
       mBtn.className = 'island-mixer-mute';
+      mBtn.append(createIslandSpeakerSvg('icon-vol-on', false), createIslandSpeakerSvg('icon-vol-muted', true));
 
       const pickBtn = document.createElement('button');
       pickBtn.type = 'button';
@@ -2467,7 +2526,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         } else if (curSession.volume > 0) {
           islandSilencedApps.delete(curSession.processName);
         }
-        mBtn.textContent = nextMuted ? '🔇' : '🔊';
+        setIslandMuteIconState(mBtn, nextMuted);
         await invoke('set_app_session_mute', {
           processName: curSession.processName,
           muted: nextMuted,
@@ -2504,7 +2563,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           islandSilencedApps.delete(curSession.processName);
         }
         pctEl.textContent = `${val}%`;
-        mBtn.textContent = val === 0 ? '🔇' : '🔊';
+        setIslandMuteIconState(mBtn, val === 0);
         clearAutoHideTimer();
         throttled.schedule(val);
       });
@@ -2539,7 +2598,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (draggingMixerProc !== next.processName) {
             slider.value = String(next.volume);
             pctEl.textContent = `${next.volume}%`;
-            mBtn.textContent = next.muted || next.volume === 0 ? '🔇' : '🔊';
+            setIslandMuteIconState(mBtn, next.muted || next.volume === 0);
           }
         },
       };
@@ -2894,6 +2953,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     islandSleeping = true;
     isVisible = false;
     isHiding = false;
+    pendingRustHideGen = null;
     isPointerInside = false;
     isDraggingVol = false;
     isDraggingMaster = false;
@@ -2952,6 +3012,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     wakeSessionSeq += 1;
     clearTimers();
     clearUnfreezeTimer();
+    pendingRustHideGen = null;
     islandSleeping = false;
     isVisible = true;
     isHiding = false;
@@ -2980,8 +3041,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentWindowHeight = compactH;
     invoke('set_dynamic_island_height', { width: ISLAND_WIDTH, height: compactH }).catch(() => {});
 
-    revealRafId = requestAnimationFrame(() => {
-      revealRafId = null;
+    scheduleCapsuleReveal(() => {
       if (!islandSleeping && isVisible && !isHiding && activeLayer === 'media') {
         capsule.classList.add('island-visible');
         if (!isMixerOpen && !isDevicesOpen) {
@@ -3009,6 +3069,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const onPointerEnterCapsule = () => {
+    if (pendingRustHideGen !== null) return;
     isPointerInside = true;
     clearAutoHideTimer();
     clearUnfreezeTimer();
@@ -3276,6 +3337,48 @@ document.addEventListener('DOMContentLoaded', async () => {
         enterIslandSleep();
       }
     });
+    listen('slate://island-request-hide', (event) => {
+      const genId = Number(event?.payload?.genId) || null;
+      if (islandSleeping || activeLayer === 'none') {
+        if (genId) invoke('hide_dynamic_island', { genId }).catch(() => {});
+        return;
+      }
+      clearAutoHideTimer();
+      stopToastTimer();
+      if (hidingAnimTimer !== null) {
+        clearTimeout(hidingAnimTimer);
+        hidingAnimTimer = null;
+      }
+      if (revealRafId !== null) {
+        cancelAnimationFrame(revealRafId);
+        revealRafId = null;
+      }
+      if (revealRafId2 !== null) {
+        cancelAnimationFrame(revealRafId2);
+        revealRafId2 = null;
+      }
+      isPointerInside = false;
+      isMixerOpen = false;
+      isDevicesOpen = false;
+      isAwakeOpen = false;
+      mixerWrapEl?.classList.remove('is-open');
+      devicesWrapEl?.classList.remove('is-open');
+      awakeWrapEl?.classList.remove('is-open');
+      volTargetBtn?.classList.remove('is-expanded');
+      deviceBtn?.classList.remove('is-expanded');
+      awakeBtn?.classList.remove('is-expanded');
+      isHiding = true;
+      pendingRustHideGen = genId;
+      capsule.classList.remove('island-visible', 'is-visible');
+      capsule.classList.add('island-hiding');
+      const delay = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : HIDE_ANIM_MS;
+      hidingAnimTimer = setTimeout(() => {
+        hidingAnimTimer = null;
+        const finishGen = pendingRustHideGen;
+        enterIslandSleep();
+        invoke('hide_dynamic_island', finishGen ? { genId: finishGen } : {}).catch(() => {});
+      }, delay);
+    });
     listen('slate://island-wake', () => wakeIsland());
     listen('slate://island-notify', (event) => enqueueNotification(event?.payload));
     listen('slate://island-sys-notify', (event) => enqueueSystemNotification(event?.payload));
@@ -3295,7 +3398,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     listen('slate:island-visibility', (event) => {
       if (event?.payload?.visible) wakeIsland();
-      else if (activeLayer === 'media') enterIslandSleep();
+      else if (activeLayer === 'media' && !isHiding) enterIslandSleep();
     });
     listen('slate://audio-blacklist-changed', (event) => {
       if (Array.isArray(event?.payload)) {

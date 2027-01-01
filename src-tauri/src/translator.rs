@@ -14,7 +14,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::Manager;
 
 use crate::ocr::OcrPositionedLine;
@@ -25,22 +25,13 @@ use crate::surface::{
 
 const LRU_CAPACITY: usize = 512;
 const MAX_FULLSCREEN_BLOCKS: usize = 18;
+const MAX_GTX_BATCH_CHARS: usize = 3_000;
 const HTTP_CONNECT_TIMEOUT_MS: u64 = 7_000;
 const HTTP_TIMEOUT_MS: u64 = 11_500;
-const FAST_POOL_WARM_TTL_MS: u64 = 50_000;
-const FAST_CHUNK_CONCURRENCY: usize = 6;
 
 static ACTIVE_SESSION_ID: AtomicU64 = AtomicU64::new(0);
 static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static ACTIVE_OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
-static LAST_FAST_OK_MS: AtomicU64 = AtomicU64::new(0);
-
-fn epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextBlock {
@@ -213,11 +204,20 @@ pub fn spawn_startup_warmup() {
             };
             let client_cloned = client.clone();
             tauri::async_runtime::spawn(async move {
-                let probe_url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ru&dt=t&q=Ready";
-                if let Ok(resp) = client_cloned.get(probe_url).send().await {
+                let probe_url =
+                    "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t";
+                if let Ok(resp) = client_cloned
+                    .post(probe_url)
+                    .header(
+                        "Content-Type",
+                        "application/x-www-form-urlencoded;charset=UTF-8",
+                    )
+                    .body("q=Ready")
+                    .send()
+                    .await
+                {
                     if resp.status().is_success() {
                         let _ = resp.bytes().await;
-                        LAST_FAST_OK_MS.store(epoch_ms(), Ordering::Relaxed);
                     }
                 }
             });
@@ -902,21 +902,159 @@ fn url_encode(input: &str) -> String {
     out
 }
 
-async fn fetch_gtx_json_with_failover(
+pub fn sanitize_gtx_batch_piece(raw: &str) -> String {
+    let replaced: String = raw
+        .chars()
+        .map(|c| match c {
+            '⟦' => '[',
+            '⟧' => ']',
+            other => other,
+        })
+        .collect();
+    replaced.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn split_into_gtx_chunks(items: &[String], max_chars: usize) -> Vec<std::ops::Range<usize>> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let limit = max_chars.max(32);
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    let mut cur_chars = 0usize;
+
+    for (i, item) in items.iter().enumerate() {
+        // Overhead accounts for "⟦NN⟧ " prefix + "\n" separator.
+        let piece_len = item.chars().count().saturating_add(8);
+        if i > start && cur_chars.saturating_add(piece_len) > limit {
+            ranges.push(start..i);
+            start = i;
+            cur_chars = piece_len;
+        } else {
+            cur_chars = cur_chars.saturating_add(piece_len);
+        }
+    }
+    ranges.push(start..items.len());
+    ranges
+}
+
+pub fn pack_gtx_batch(items: &[String]) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => sanitize_gtx_batch_piece(&items[0]),
+        _ => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| format!("⟦{i}⟧ {}", sanitize_gtx_batch_piece(item)))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+pub fn unpack_gtx_batch(raw_translated: &str, expected_len: usize) -> Option<Vec<String>> {
+    if expected_len == 0 {
+        return Some(Vec::new());
+    }
+    if expected_len == 1 {
+        let trimmed = raw_translated.trim();
+        let cleaned = if let Some(rest) = trimmed.strip_prefix('⟦') {
+            if let Some(close_pos) = rest.find('⟧') {
+                let inner = rest[..close_pos].trim();
+                if !inner.is_empty() && inner.bytes().all(|b| b.is_ascii_digit()) {
+                    rest[close_pos + '⟧'.len_utf8()..].trim()
+                } else {
+                    trimmed
+                }
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        };
+        return Some(vec![cleaned.to_string()]);
+    }
+
+    let mut tags: Vec<(usize, usize, usize)> = Vec::new();
+    let mut iter = raw_translated.char_indices().peekable();
+    while let Some((open_byte, ch)) = iter.next() {
+        if ch != '⟦' {
+            continue;
+        }
+        let inner_start = open_byte + ch.len_utf8();
+        let mut close_info: Option<(usize, usize)> = None;
+        for (b, c2) in iter.by_ref() {
+            if c2 == '⟧' {
+                close_info = Some((b, b + c2.len_utf8()));
+                break;
+            }
+            if c2 == '⟦' || c2 == '\n' {
+                break;
+            }
+        }
+        if let Some((close_byte, after_close)) = close_info {
+            let inner = raw_translated[inner_start..close_byte].trim();
+            if !inner.is_empty() && inner.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(idx) = inner.parse::<usize>() {
+                    tags.push((open_byte, after_close, idx));
+                }
+            }
+        }
+    }
+
+    if tags.len() != expected_len {
+        return None;
+    }
+    if !raw_translated[..tags[0].0].trim().is_empty() {
+        return None;
+    }
+    for (k, &(_, _, idx)) in tags.iter().enumerate() {
+        if idx != k {
+            return None;
+        }
+    }
+
+    let mut out = Vec::with_capacity(expected_len);
+    for k in 0..expected_len {
+        let content_start = tags[k].1;
+        let content_end = if k + 1 < expected_len {
+            tags[k + 1].0
+        } else {
+            raw_translated.len()
+        };
+        out.push(raw_translated[content_start..content_end].trim().to_string());
+    }
+    Some(out)
+}
+
+fn is_slavic_lang(tag: &str) -> bool {
+    let low = tag.trim().to_ascii_lowercase();
+    let base = low.split('-').next().unwrap_or(&low);
+    matches!(base, "ru" | "uk" | "be" | "bg" | "sr" | "mk")
+}
+
+async fn fetch_gtx_post_with_failover(
     client: &reqwest::Client,
     target_lang: &str,
     text: &str,
 ) -> Result<serde_json::Value, String> {
     let tl = url_encode(target_lang);
-    let q = url_encode(text);
+    let form_body = format!("q={}", url_encode(text));
     let primary_url = format!(
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t&q={q}"
+        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t"
     );
 
-    match client.get(&primary_url).send().await {
+    match client
+        .post(&primary_url)
+        .header(
+            "Content-Type",
+            "application/x-www-form-urlencoded;charset=UTF-8",
+        )
+        .body(form_body.clone())
+        .send()
+        .await
+    {
         Ok(resp) if resp.status().is_success() => {
             if let Ok(val) = resp.json::<serde_json::Value>().await {
-                LAST_FAST_OK_MS.store(epoch_ms(), Ordering::Relaxed);
                 return Ok(val);
             }
         }
@@ -940,51 +1078,142 @@ async fn fetch_gtx_json_with_failover(
 
     // Automatic instant failover to secondary mirror host if cold start / DNS / socket hiccupped.
     let fallback_url = format!(
-        "https://translate.google.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t&q={q}"
+        "https://translate.google.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t"
     );
-    let resp = client.get(&fallback_url).send().await.map_err(|e| {
-        crate::diagnostics::record_warn(
-            "ocr",
-            format!(
-                "Translator fallback endpoint failed (timeout={}, connect={}): {e}",
-                e.is_timeout(),
-                e.is_connect()
-            ),
-        );
-        format!("fast_http_err:{e}")
-    })?;
+    let resp = client
+        .post(&fallback_url)
+        .header(
+            "Content-Type",
+            "application/x-www-form-urlencoded;charset=UTF-8",
+        )
+        .body(form_body)
+        .send()
+        .await
+        .map_err(|e| {
+            crate::diagnostics::record_warn(
+                "ocr",
+                format!(
+                    "Translator fallback endpoint failed (timeout={}, connect={}): {e}",
+                    e.is_timeout(),
+                    e.is_connect()
+                ),
+            );
+            format!("fast_http_err:{e}")
+        })?;
     if !resp.status().is_success() {
         return Err(format!("fast_http_status:{}", resp.status()));
     }
-    let val = resp
-        .json::<serde_json::Value>()
+    resp.json::<serde_json::Value>()
         .await
-        .map_err(|e| format!("fast_json_err:{e}"))?;
-    LAST_FAST_OK_MS.store(epoch_ms(), Ordering::Relaxed);
-    Ok(val)
+        .map_err(|e| format!("fast_json_err:{e}"))
 }
 
-async fn translate_one_fast_gtx(
-    client: &reqwest::Client,
-    text: &str,
-    expected_source_lang: &str,
+async fn resolve_gtx_batches_with_fetcher<F, Fut>(
+    items: &[String],
+    source_lang: &str,
     target_lang: &str,
-) -> Result<String, String> {
-    // Always query with sl=auto so Google returns its independent language detection in `val[2]`!
-    let val = fetch_gtx_json_with_failover(client, target_lang, text).await?;
-    let Some((translated, detected_lang)) = parse_gtx_response_with_lang(&val) else {
-        return Ok(String::new());
-    };
-    if !is_valid_translated_output(
-        text,
-        &translated,
-        detected_lang.as_deref(),
-        expected_source_lang,
-        target_lang,
-    ) {
-        return Ok(String::new());
+    max_chars: usize,
+    mut fetch: F,
+) -> Result<Vec<String>, String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: std::future::Future<Output = Result<(String, Option<String>), String>>,
+{
+    let mut out = vec![String::new(); items.len()];
+    let mut queue: VecDeque<std::ops::Range<usize>> =
+        split_into_gtx_chunks(items, max_chars).into_iter().collect();
+    let mut any_ok = false;
+    let mut first_err: Option<String> = None;
+
+    while let Some(range) = queue.pop_front() {
+        let slice = &items[range.clone()];
+        let packed = pack_gtx_batch(slice);
+        let (raw_combined, detected_lang) = match fetch(packed).await {
+            Ok(pair) => {
+                any_ok = true;
+                pair
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                continue;
+            }
+        };
+
+        match unpack_gtx_batch(&raw_combined, slice.len()) {
+            Some(unpacked) => {
+                let batch_is_already_slavic = detected_lang
+                    .as_deref()
+                    .is_some_and(is_slavic_lang)
+                    && matches!(target_lang, "ru" | "uk")
+                    && !matches!(source_lang, "ru" | "uk");
+                if batch_is_already_slavic && slice.len() == 1 {
+                    continue;
+                }
+                if batch_is_already_slavic && slice.len() > 1 {
+                    // Whole multi-block batch was classified as Slavic; skip only if no block passes
+                    // strict English validation (otherwise split to check individually).
+                    let any_en = slice.iter().any(|s| looks_like_real_english(s));
+                    if !any_en {
+                        continue;
+                    }
+                    let mid = range.start + slice.len() / 2;
+                    queue.push_front(mid..range.end);
+                    queue.push_front(range.start..mid);
+                    continue;
+                }
+                let per_item_det = if slice.len() == 1 {
+                    detected_lang.as_deref()
+                } else {
+                    None
+                };
+                for (offset, tr) in unpacked.into_iter().enumerate() {
+                    if is_valid_translated_output(
+                        &slice[offset],
+                        &tr,
+                        per_item_det,
+                        source_lang,
+                        target_lang,
+                    ) {
+                        out[range.start + offset] = tr;
+                    }
+                }
+            }
+            None if slice.len() > 1 => {
+                let mid = range.start + slice.len() / 2;
+                queue.push_front(mid..range.end);
+                queue.push_front(range.start..mid);
+            }
+            None => {}
+        }
     }
-    Ok(translated)
+
+    if !any_ok {
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+    }
+    Ok(out)
+}
+
+async fn translate_batch_fast_gtx(
+    client: &reqwest::Client,
+    texts: &[String],
+    source_lang: &str,
+    target_lang: &str,
+) -> Result<Vec<String>, String> {
+    resolve_gtx_batches_with_fetcher(
+        texts,
+        source_lang,
+        target_lang,
+        MAX_GTX_BATCH_CHARS,
+        |packed| async move {
+            let val = fetch_gtx_post_with_failover(client, target_lang, &packed).await?;
+            Ok(parse_gtx_response_with_lang(&val).unwrap_or_else(|| (String::new(), None)))
+        },
+    )
+    .await
 }
 
 pub fn parse_gtx_response_with_lang(val: &serde_json::Value) -> Option<(String, Option<String>)> {
@@ -1210,80 +1439,7 @@ pub async fn translate_texts_cached(
                 .await?
             }
             _ => {
-                let mut out = Vec::with_capacity(missing_texts.len());
-                let mut first_err: Option<String> = None;
-                let mut any_ok = false;
-
-                // Cold-pool guard: if no request succeeded in the last 50s and we have multiple blocks,
-                // run block #0 alone FIRST so reqwest negotiates a single HTTP/2 (`h2`) TLS connection
-                // instead of opening 18 simultaneous cold TCP+TLS+CertChain+DNS connections at startup!
-                let now = epoch_ms();
-                let last_ok = LAST_FAST_OK_MS.load(Ordering::Relaxed);
-                let pool_is_cold =
-                    last_ok == 0 || now.saturating_sub(last_ok) > FAST_POOL_WARM_TTL_MS;
-
-                let mut start_offset = 0usize;
-                if pool_is_cold && missing_texts.len() > 1 {
-                    match translate_one_fast_gtx(
-                        client,
-                        &missing_texts[0],
-                        source_lang,
-                        target_lang,
-                    )
-                    .await
-                    {
-                        Ok(tr) => {
-                            any_ok = true;
-                            out.push(tr);
-                        }
-                        Err(e) => {
-                            first_err = Some(e);
-                            out.push(String::new());
-                        }
-                    }
-                    start_offset = 1;
-                }
-
-                // Multiplex remaining blocks in bounded waves of 6 over the warm HTTP/2 connection.
-                for chunk in missing_texts[start_offset..].chunks(FAST_CHUNK_CONCURRENCY) {
-                    let mut handles = Vec::with_capacity(chunk.len());
-                    for txt in chunk {
-                        let c = client.clone();
-                        let q = txt.clone();
-                        let sl = source_lang.to_string();
-                        let tl = target_lang.to_string();
-                        handles.push(tauri::async_runtime::spawn(async move {
-                            translate_one_fast_gtx(&c, &q, &sl, &tl).await
-                        }));
-                    }
-                    for h in handles {
-                        match h.await {
-                            Ok(Ok(tr)) => {
-                                any_ok = true;
-                                out.push(tr);
-                            }
-                            Ok(Err(e)) => {
-                                if first_err.is_none() {
-                                    first_err = Some(e);
-                                }
-                                out.push(String::new());
-                            }
-                            Err(e) => {
-                                if first_err.is_none() {
-                                    first_err = Some(e.to_string());
-                                }
-                                out.push(String::new());
-                            }
-                        }
-                    }
-                }
-
-                if !any_ok {
-                    if let Some(err) = first_err {
-                        return Err(err);
-                    }
-                }
-                out
+                translate_batch_fast_gtx(client, &missing_texts, source_lang, target_lang).await?
             }
         };
 
@@ -1836,7 +1992,7 @@ mod win_ar_overlay {
                 let pad_x = 12;
                 let pad_y = 6;
                 let max_text_w = (plate.w + 34).clamp(96, (mon_w - 28).max(96));
-                let mut chosen_font_px = plate.target_font_px.clamp(12, 19);
+                let mut chosen_font_px = plate.target_font_px.clamp(12, 30);
                 let mut measured_w = plate.w;
                 let mut measured_h = plate.h;
 
@@ -2012,6 +2168,17 @@ mod win_ar_overlay {
     }
 
     #[allow(unsafe_op_in_unsafe_fn)]
+    unsafe fn begin_close_overlay(hwnd: HWND) {
+        // Unregister VK_ESCAPE immediately at close start (not 70ms later after fade-out).
+        let _ = UnregisterHotKey(hwnd, ESC_HOTKEY_ID);
+        OVERLAY_ACTIVE.store(false, Ordering::SeqCst);
+        if let Ok(mut c) = render_cache_slot().lock() {
+            c.closing = true;
+        }
+        let _ = SetTimer(hwnd, FADE_TIMER_ID, 14, None);
+    }
+
+    #[allow(unsafe_op_in_unsafe_fn)]
     unsafe extern "system" fn overlay_wnd_proc(
         hwnd: HWND,
         msg: u32,
@@ -2076,22 +2243,17 @@ mod win_ar_overlay {
             }
             WM_HOTKEY => {
                 if wparam.0 as i32 == ESC_HOTKEY_ID {
-                    if let Ok(mut c) = render_cache_slot().lock() {
-                        c.closing = true;
-                    }
-                    let _ = SetTimer(hwnd, FADE_TIMER_ID, 14, None);
+                    begin_close_overlay(hwnd);
                 }
                 LRESULT(0)
             }
             WM_APP_CLOSE_OVERLAY | WM_CLOSE => {
-                if let Ok(mut c) = render_cache_slot().lock() {
-                    c.closing = true;
-                }
-                let _ = SetTimer(hwnd, FADE_TIMER_ID, 14, None);
+                begin_close_overlay(hwnd);
                 LRESULT(0)
             }
             WM_DESTROY => {
                 let _ = KillTimer(hwnd, FADE_TIMER_ID);
+                let _ = UnregisterHotKey(hwnd, ESC_HOTKEY_ID);
                 if let Ok(mut c) = render_cache_slot().lock() {
                     c.bgra = Vec::new();
                     c.closing = false;
@@ -2167,6 +2329,14 @@ mod win_ar_overlay {
                 };
 
                 ACTIVE_OVERLAY_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+                if ACTIVE_SESSION_ID.load(Ordering::SeqCst) != session_id {
+                    ACTIVE_OVERLAY_HWND
+                        .compare_exchange(hwnd.0 as isize, 0, Ordering::SeqCst, Ordering::SeqCst)
+                        .ok();
+                    OVERLAY_ACTIVE.store(false, Ordering::SeqCst);
+                    let _ = DestroyWindow(hwnd);
+                    return;
+                }
                 OVERLAY_ACTIVE.store(true, Ordering::SeqCst);
 
                 let _esc_guard = EscHotkeyGuard::register(hwnd);
@@ -2181,11 +2351,12 @@ mod win_ar_overlay {
                 let _ = SetTimer(hwnd, FADE_TIMER_ID, 15, None);
 
                 if ACTIVE_SESSION_ID.load(Ordering::SeqCst) != session_id {
+                    let _ = UnregisterHotKey(hwnd, ESC_HOTKEY_ID);
                     let _ = DestroyWindow(hwnd);
                 }
 
                 let mut msg = MSG::default();
-                while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+                while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
@@ -2356,7 +2527,8 @@ pub fn toggle_screen_translate_for_hotkey(app: &tauri::AppHandle) {
                                 y: b.y,
                                 w: b.w,
                                 h: b.h,
-                                target_font_px: (b.avg_line_h - 2).clamp(12, 19),
+                                target_font_px: ((b.avg_line_h as f32 * 0.88).round() as i32)
+                                    .clamp(12, 30),
                             })
                             .collect();
 
@@ -2572,5 +2744,202 @@ mod tests {
             "soft ambient drop shadow should appear below capsule"
         );
         assert_eq!(buf[0 + 3], 0, "far corner stays transparent");
+    }
+
+    #[test]
+    fn packs_and_unpacks_numbered_gtx_batches_and_splits_oversized_chunks() {
+        // 1-item fast path (no marker overhead)
+        let single = vec!["Iron Greatsword".to_string()];
+        assert_eq!(pack_gtx_batch(&single), "Iron Greatsword");
+        assert_eq!(
+            unpack_gtx_batch("Железный большой меч", 1),
+            Some(vec!["Железный большой меч".to_string()])
+        );
+        // Strips stray marker if translator ever echoed one on single item
+        assert_eq!(
+            unpack_gtx_batch("⟦0⟧ Железный меч", 1),
+            Some(vec!["Железный меч".to_string()])
+        );
+
+        // Multi-item batch with literal brackets in source text sanitized cleanly
+        let items = vec![
+            "Use ⟦E⟧ to open".to_string(),
+            "Press\nQ\tto heal".to_string(),
+            "Appearance & wallpapers".to_string(),
+        ];
+        let packed = pack_gtx_batch(&items);
+        assert_eq!(
+            packed,
+            "⟦0⟧ Use [E] to open\n⟦1⟧ Press Q to heal\n⟦2⟧ Appearance & wallpapers"
+        );
+        // Tolerates optional whitespace inserted inside marker brackets by Google Translate
+        let mock_resp = "⟦0⟧ Используйте [E] для открытия\n⟦ 1 ⟧ Нажмите Q для лечения\n⟦2⟧ Внешний вид и обои";
+        assert_eq!(
+            unpack_gtx_batch(mock_resp, 3),
+            Some(vec![
+                "Используйте [E] для открытия".to_string(),
+                "Нажмите Q для лечения".to_string(),
+                "Внешний вид и обои".to_string(),
+            ])
+        );
+
+        // Out-of-order / missing marker / leading detached text must return None
+        assert_eq!(unpack_gtx_batch("⟦1⟧ A\n⟦0⟧ B", 2), None);
+        assert_eq!(unpack_gtx_batch("⟦0⟧ A only", 2), None);
+        assert_eq!(unpack_gtx_batch("Oops ⟦0⟧ A\n⟦1⟧ B", 2), None);
+
+        // Chunk splitter keeps each batch under limit while always making progress
+        let big_items = vec![
+            "a".repeat(1_800),
+            "b".repeat(1_800),
+            "c".repeat(400),
+        ];
+        let chunks = split_into_gtx_chunks(&big_items, MAX_GTX_BATCH_CHARS);
+        assert_eq!(chunks, vec![0..1, 1..3]);
+    }
+
+    #[test]
+    fn binary_split_fallback_recovers_when_batch_separator_breaks() {
+        let items = vec![
+            "Iron Greatsword".to_string(),
+            "Press E to interact".to_string(),
+            "Appearance & wallpapers".to_string(),
+            "Start minimized".to_string(),
+            "Show / hide Slate".to_string(),
+        ];
+        let dict = |src: &str| -> &'static str {
+            match src {
+                "Iron Greatsword" => "Железный большой меч",
+                "Press E to interact" => "Нажмите E для взаимодействия",
+                "Appearance & wallpapers" => "Оформление и обои",
+                "Start minimized" => "Запускать свёрнутым",
+                "Show / hide Slate" => "Показать / скрыть Slate",
+                _ => "",
+            }
+        };
+        let calls = std::cell::RefCell::new(Vec::<usize>::new());
+        let rt = tauri::async_runtime::handle();
+        let translated = rt
+            .block_on(resolve_gtx_batches_with_fetcher(
+                &items,
+                "en",
+                "ru",
+                MAX_GTX_BATCH_CHARS,
+                |packed| {
+                    let count = packed.matches('⟦').count().max(1);
+                    calls.borrow_mut().push(count);
+                    async move {
+                        if count >= 4 {
+                            // Simulate translator corrupting/dropping a marker on large batch
+                            Ok((
+                                "Сломанный ответ без правильных маркеров".to_string(),
+                                Some("en".to_string()),
+                            ))
+                        } else if count == 1 {
+                            Ok((dict(packed.trim()).to_string(), Some("en".to_string())))
+                        } else {
+                            let lines: Vec<String> = packed
+                                .lines()
+                                .map(|line| {
+                                    if let Some(pos) = line.find('⟧') {
+                                        let idx_part = &line[..pos + '⟧'.len_utf8()];
+                                        let body = line[pos + '⟧'.len_utf8()..].trim();
+                                        format!("{idx_part} {}", dict(body))
+                                    } else {
+                                        dict(line.trim()).to_string()
+                                    }
+                                })
+                                .collect();
+                            Ok((lines.join("\n"), Some("en".to_string())))
+                        }
+                    }
+                },
+            ))
+            .expect("binary split fallback should succeed");
+
+        assert_eq!(
+            translated,
+            vec![
+                "Железный большой меч".to_string(),
+                "Нажмите E для взаимодействия".to_string(),
+                "Оформление и обои".to_string(),
+                "Запускать свёрнутым".to_string(),
+                "Показать / скрыть Slate".to_string(),
+            ]
+        );
+        // First call attempted all 5 in 1 request, then split into 2 + 3
+        assert_eq!(*calls.borrow(), vec![5, 2, 3]);
+    }
+
+    #[test]
+    fn partial_lru_hit_fetches_only_uncached_blocks_and_caches_each_individually() {
+        let mut cache = LruCache::new();
+        let prefix = "v2:fast:en:ru:";
+        cache.insert(format!("{prefix}Settings"), "Настройки".to_string());
+        cache.insert(format!("{prefix}Inventory"), "Инвентарь".to_string());
+
+        let screen_blocks = vec![
+            "Settings".to_string(),
+            "Iron Greatsword".to_string(),
+            "Inventory".to_string(),
+            "Press E to interact".to_string(),
+        ];
+
+        let mut results: Vec<Option<String>> = vec![None; screen_blocks.len()];
+        let mut missing_indices = Vec::new();
+        let mut missing_texts = Vec::new();
+        for (i, t) in screen_blocks.iter().enumerate() {
+            let key = format!("{prefix}{}", t.trim());
+            if let Some(hit) = cache.get(&key) {
+                results[i] = Some(hit);
+            } else {
+                missing_indices.push(i);
+                missing_texts.push(t.trim().to_string());
+            }
+        }
+
+        // Only the 2 uncached blocks should go into the network batch
+        assert_eq!(missing_indices, vec![1, 3]);
+        assert_eq!(
+            missing_texts,
+            vec!["Iron Greatsword".to_string(), "Press E to interact".to_string()]
+        );
+
+        let rt = tauri::async_runtime::handle();
+        let fetched = rt
+            .block_on(resolve_gtx_batches_with_fetcher(
+                &missing_texts,
+                "en",
+                "ru",
+                MAX_GTX_BATCH_CHARS,
+                |packed| async move {
+                    assert_eq!(packed, "⟦0⟧ Iron Greatsword\n⟦1⟧ Press E to interact");
+                    Ok((
+                        "⟦0⟧ Железный большой меч\n⟦1⟧ Нажмите E для взаимодействия".to_string(),
+                        Some("en".to_string()),
+                    ))
+                },
+            ))
+            .expect("batch translate ok");
+
+        for (miss_pos, tr) in fetched.into_iter().enumerate() {
+            let orig_idx = missing_indices[miss_pos];
+            cache.insert(format!("{prefix}{}", missing_texts[miss_pos]), tr.clone());
+            results[orig_idx] = Some(tr);
+        }
+
+        let final_out: Vec<String> = results.into_iter().map(|v| v.unwrap()).collect();
+        assert_eq!(
+            final_out,
+            vec![
+                "Настройки".to_string(),
+                "Железный большой меч".to_string(),
+                "Инвентарь".to_string(),
+                "Нажмите E для взаимодействия".to_string(),
+            ]
+        );
+        // Every block is now cached individually
+        assert_eq!(cache.get(&format!("{prefix}Iron Greatsword")).as_deref(), Some("Железный большой меч"));
+        assert_eq!(cache.get(&format!("{prefix}Press E to interact")).as_deref(), Some("Нажмите E для взаимодействия"));
     }
 }

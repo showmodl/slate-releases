@@ -18,6 +18,7 @@ const UPSCALE_MAX_DIM: i32 = 2800;
 const OCR_BORDER_PAD: i32 = 16;
 const DARK_BG_LUMA_THRESHOLD: u8 = 95;
 const MAX_OCR_BASE64_BYTES: usize = 12 * 1024 * 1024;
+pub const MAX_AR_CAPTURE_WIDTH: i32 = 1920;
 
 static LAST_OVERLAY_SHOWN_MS: AtomicU64 = AtomicU64::new(0);
 static OCR_OPENING: AtomicBool = AtomicBool::new(false);
@@ -390,6 +391,60 @@ pub fn pad_bgra_border(
     Ok((out, out_w, out_h))
 }
 
+/// Computes target capture resolution for full-monitor AR OCR (downscaling >1920px monitors
+/// proportionally with rounded aspect ratio so 2K/4K/ultrawide screens map back without drift).
+pub fn compute_ar_capture_dims(orig_w: i32, orig_h: i32) -> Result<(i32, i32), String> {
+    if orig_w <= 0 || orig_h <= 0 {
+        return Err("invalid_capture_size".to_string());
+    }
+    if orig_w <= MAX_AR_CAPTURE_WIDTH {
+        return Ok((orig_w, orig_h));
+    }
+    let dst_w = MAX_AR_CAPTURE_WIDTH;
+    let dst_h = (((orig_h as i64) * (dst_w as i64) + (orig_w as i64 / 2)) / (orig_w as i64))
+        .max(1) as i32;
+    Ok((dst_w, dst_h))
+}
+
+/// Maps a WinRT `OcrWord` bounding rectangle from the padded downscaled capture bitmap back into
+/// monitor-local physical pixels `[0..orig_w, 0..orig_h]` using `f64` precision (zero edge drift
+/// on `2560×1440` / `3840×2160` at 100%, 125%, 150%, or 200% Windows DPI).
+pub fn map_padded_ocr_box_to_monitor(
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+    pad: i32,
+    cap_w: i32,
+    cap_h: i32,
+    orig_w: i32,
+    orig_h: i32,
+) -> Option<(i32, i32, i32, i32)> {
+    if orig_w <= 0 || orig_h <= 0 || cap_w <= 0 || cap_h <= 0 {
+        return None;
+    }
+    if !(min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite())
+        || min_x >= max_x
+        || min_y >= max_y
+    {
+        return None;
+    }
+    let scale_x = (orig_w as f64) / (cap_w as f64);
+    let scale_y = (orig_h as f64) / (cap_h as f64);
+    let pad_f = pad as f64;
+
+    let rx = ((min_x as f64 - pad_f) * scale_x).round() as i32;
+    let ry = ((min_y as f64 - pad_f) * scale_y).round() as i32;
+    let rx2 = ((max_x as f64 - pad_f) * scale_x).round() as i32;
+    let ry2 = ((max_y as f64 - pad_f) * scale_y).round() as i32;
+
+    let clamped_x = rx.clamp(0, (orig_w - 1).max(0));
+    let clamped_y = ry.clamp(0, (orig_h - 1).max(0));
+    let clamped_w = (rx2 - clamped_x).clamp(4, (orig_w - clamped_x).max(4));
+    let clamped_h = (ry2 - clamped_y).clamp(4, (orig_h - clamped_y).max(4));
+    Some((clamped_x, clamped_y, clamped_w, clamped_h))
+}
+
 pub fn invert_bgra_rgb(bgra: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bgra.len());
     for chunk in bgra.chunks_exact(4) {
@@ -612,9 +667,10 @@ pub fn extract_first_url(text: &str) -> Option<String> {
 #[cfg(windows)]
 mod win_ocr {
     use super::{
-        assemble_ocr_lines, compute_ocr_capture_dims, estimate_bg_luma, invert_bgra_rgb,
-        pad_bgra_border, score_ocr_result, select_auto_candidate_tags, DARK_BG_LUMA_THRESHOLD,
-        OCR_BORDER_PAD, OcrLanguageInfo, OcrOverlayBounds, OcrPositionedLine, OcrResultPayload,
+        assemble_ocr_lines, compute_ar_capture_dims, compute_ocr_capture_dims, estimate_bg_luma,
+        invert_bgra_rgb, map_padded_ocr_box_to_monitor, pad_bgra_border, score_ocr_result,
+        select_auto_candidate_tags, DARK_BG_LUMA_THRESHOLD, OCR_BORDER_PAD, OcrLanguageInfo,
+        OcrOverlayBounds, OcrPositionedLine, OcrResultPayload,
     };
     use std::ffi::c_void;
     use windows::core::HSTRING;
@@ -1142,16 +1198,11 @@ mod win_ocr {
         w: i32,
         h: i32,
     ) -> Result<(Vec<u8>, i32, i32), String> {
-        if w <= 0 || h <= 0 {
-            return Err("invalid_capture_size".to_string());
-        }
-        const MAX_AR_CAPTURE_WIDTH: i32 = 1920;
-        if w <= MAX_AR_CAPTURE_WIDTH {
+        let (dst_w, dst_h) = compute_ar_capture_dims(w, h)?;
+        if dst_w == w && dst_h == h {
             let px = capture_screen_rect_bgra_1to1(x, y, w, h)?;
             return Ok((px, w, h));
         }
-        let dst_w = MAX_AR_CAPTURE_WIDTH;
-        let dst_h = (((h as i64) * (dst_w as i64)) / (w as i64)).max(1) as i32;
         let byte_len = (dst_w as usize)
             .checked_mul(dst_h as usize)
             .and_then(|px| px.checked_mul(4))
@@ -1481,9 +1532,6 @@ mod win_ocr {
 
         let lines_vec = result.Lines().map_err(|e| e.to_string())?;
         let count = lines_vec.Size().map_err(|e| e.to_string())?;
-        let scale_x = (orig_w.max(1) as f32) / (cap_w.max(1) as f32);
-        let scale_y = (orig_h.max(1) as f32) / (cap_h.max(1) as f32);
-        let pad = OCR_BORDER_PAD as f32;
         let check_en = source_lang.trim().is_empty()
             || source_lang.eq_ignore_ascii_case("en")
             || source_lang.eq_ignore_ascii_case("auto");
@@ -1548,16 +1596,20 @@ mod win_ocr {
             if kept_words.is_empty() || min_x >= max_x || min_y >= max_y {
                 continue;
             }
+            let Some((clamped_x, clamped_y, clamped_w, clamped_h)) = map_padded_ocr_box_to_monitor(
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+                OCR_BORDER_PAD,
+                cap_w,
+                cap_h,
+                orig_w,
+                orig_h,
+            ) else {
+                continue;
+            };
             let joined = kept_words.join(" ");
-            let rx = ((min_x - pad) * scale_x).round() as i32;
-            let ry = ((min_y - pad) * scale_y).round() as i32;
-            let rx2 = ((max_x - pad) * scale_x).round() as i32;
-            let ry2 = ((max_y - pad) * scale_y).round() as i32;
-
-            let clamped_x = rx.clamp(0, (orig_w - 1).max(0));
-            let clamped_y = ry.clamp(0, (orig_h - 1).max(0));
-            let clamped_w = (rx2 - clamped_x).clamp(4, (orig_w - clamped_x).max(4));
-            let clamped_h = (ry2 - clamped_y).clamp(4, (orig_h - clamped_y).max(4));
 
             out.push(OcrPositionedLine {
                 text: joined,
@@ -2255,5 +2307,71 @@ mod tests {
         assert_eq!(super::extract_first_url("напиши на test@gmail.com"), None);
         assert_eq!(super::extract_first_url("файл main.rs версия v2.2.1"), None);
         assert_eq!(super::extract_first_url("обычный текст"), None);
+    }
+
+    #[test]
+    fn inverse_scales_2k_and_4k_ocr_boxes_accurately_across_dpi_and_multimonitor() {
+        // 1. 2560x1440 (2K @ 125% or 150% Windows DPI — physical monitor bounds are 2560x1440):
+        // Downscales cleanly 4:3 -> 1920x1080 (scale = 1.3333333333).
+        let (cap_w, cap_h) = super::compute_ar_capture_dims(2560, 1440).unwrap();
+        assert_eq!((cap_w, cap_h), (1920, 1080));
+
+        // Simulate physical boxes at top-left, center (125% DPI ~25px font), and far bottom-right
+        // on a secondary 2K monitor shifted to origin (-2560, 0) or (1920, 180).
+        for &(mon_origin_x, mon_origin_y) in &[(0, 0), (-2560, 0), (1920, 180)] {
+            for &(phys_x, phys_y, phys_w, phys_h) in &[
+                (24, 32, 320, 28),      // top-left HUD / menu title (125% DPI)
+                (1120, 680, 460, 36),   // center item tooltip (150% DPI)
+                (2180, 1364, 356, 44),  // bottom-right corner prompt near 2560x1440 edge
+            ] {
+                let pad = super::OCR_BORDER_PAD;
+                let bmp_x0 = (phys_x as f64) * (cap_w as f64 / 2560.0) + (pad as f64);
+                let bmp_y0 = (phys_y as f64) * (cap_h as f64 / 1440.0) + (pad as f64);
+                let bmp_x1 =
+                    ((phys_x + phys_w) as f64) * (cap_w as f64 / 2560.0) + (pad as f64);
+                let bmp_y1 =
+                    ((phys_y + phys_h) as f64) * (cap_h as f64 / 1440.0) + (pad as f64);
+
+                let (mx, my, mw, mh) = super::map_padded_ocr_box_to_monitor(
+                    bmp_x0 as f32,
+                    bmp_y0 as f32,
+                    bmp_x1 as f32,
+                    bmp_y1 as f32,
+                    pad,
+                    cap_w,
+                    cap_h,
+                    2560,
+                    1440,
+                )
+                .unwrap();
+
+                assert!((mx - phys_x).abs() <= 1, "x drift on 2K: got {mx}, expected {phys_x}");
+                assert!((my - phys_y).abs() <= 1, "y drift on 2K: got {my}, expected {phys_y}");
+                assert!((mw - phys_w).abs() <= 1, "w drift on 2K: got {mw}, expected {phys_w}");
+                assert!((mh - phys_h).abs() <= 1, "h drift on 2K: got {mh}, expected {phys_h}");
+
+                // Screen-space coordinate on UpdateLayeredWindow positioned at (mon_origin_x, mon_origin_y):
+                let screen_x = mon_origin_x + mx;
+                let screen_y = mon_origin_y + my;
+                assert!((screen_x - (mon_origin_x + phys_x)).abs() <= 1);
+                assert!((screen_y - (mon_origin_y + phys_y)).abs() <= 1);
+            }
+        }
+
+        // 2. 3840x2160 (4K @ 150% or 200% DPI) -> 1920x1080 (exact 2.0x factor).
+        assert_eq!(super::compute_ar_capture_dims(3840, 2160).unwrap(), (1920, 1080));
+        let mapped_4k = super::map_padded_ocr_box_to_monitor(
+            16.0 + 1800.0,
+            16.0 + 1000.0,
+            16.0 + 1900.0,
+            16.0 + 1030.0,
+            16,
+            1920,
+            1080,
+            3840,
+            2160,
+        )
+        .unwrap();
+        assert_eq!(mapped_4k, (3600, 2000, 200, 60));
     }
 }

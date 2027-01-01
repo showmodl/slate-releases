@@ -36,6 +36,7 @@ mod startup_toast;
 mod surface;
 mod sys_monitor;
 mod system_app;
+mod translator;
 mod updater;
 mod web_clipper;
 mod web_panels;
@@ -231,6 +232,7 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 games::warmup_games_filter(warmup_app);
             });
+            translator::spawn_startup_warmup();
 
             if let Some(main_win) = app.get_window("main") {
                 settings::install_display_change_hook(app.handle(), &main_win);
@@ -507,9 +509,12 @@ pub fn run() {
             ocr::cancel_screen_ocr,
             ocr::get_ocr_languages,
             ocr::complete_screen_ocr,
+            ocr::complete_screen_ocr_translate,
             ocr::ocr_clipboard_image,
             ocr::ocr_image_bytes,
             ocr::ai_panel_inject_text,
+            translator::trigger_screen_translate,
+            translator::dismiss_screen_translate,
             screen_tools::start_screen_pin,
             screen_tools::start_color_picker,
             screen_tools::get_overlay_capture_meta,

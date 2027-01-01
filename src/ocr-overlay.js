@@ -1,6 +1,7 @@
 import { initI18n, t, applyTranslations, onLanguageChange } from './i18n.js';
 
 const OCR_LANG_KEY = 'slate_ocr_lang';
+const OCR_MODE_KEY = 'slate_ocr_mode';
 const MIN_SELECTION_PX = 10;
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -10,6 +11,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const dimsEl = document.getElementById('ocr-dims');
   const hudEl = document.getElementById('ocr-hud');
   const langSelect = document.getElementById('ocr-lang-select');
+  const modeCopyBtn = document.getElementById('ocr-mode-copy');
+  const modeTranslateBtn = document.getElementById('ocr-mode-translate');
 
   const invoke = (cmd, args = {}) => {
     const fn = window.__TAURI__?.core?.invoke;
@@ -37,6 +40,32 @@ document.addEventListener('DOMContentLoaded', async () => {
       // ignore storage errors
     }
   };
+
+  const getSelectedMode = () => {
+    try {
+      return localStorage.getItem(OCR_MODE_KEY) === 'translate' ? 'translate' : 'copy';
+    } catch {
+      return 'copy';
+    }
+  };
+
+  const applyModeVisuals = (mode) => {
+    const isTr = mode === 'translate';
+    document.body.classList.toggle('is-translate-mode', isTr);
+    modeCopyBtn?.classList.toggle('is-active', !isTr);
+    modeTranslateBtn?.classList.toggle('is-active', isTr);
+  };
+
+  const setSelectedMode = (mode) => {
+    const clean = mode === 'translate' ? 'translate' : 'copy';
+    try {
+      localStorage.setItem(OCR_MODE_KEY, clean);
+    } catch {
+      // ignore storage errors
+    }
+    applyModeVisuals(clean);
+  };
+  applyModeVisuals(getSelectedMode());
 
   const shortLangCode = (tag) => {
     const clean = String(tag || '').trim();
@@ -117,6 +146,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   hudEl?.addEventListener('mousedown', (e) => e.stopPropagation());
   hudEl?.addEventListener('click', (e) => e.stopPropagation());
   langSelect?.addEventListener('change', () => setSelectedLang(langSelect.value));
+  modeCopyBtn?.addEventListener('click', () => setSelectedMode('copy'));
+  modeTranslateBtn?.addEventListener('click', () => setSelectedMode('translate'));
 
   stage?.addEventListener('pointerdown', (e) => {
     if (e.button === 2) {
@@ -150,7 +181,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const vw = Math.max(1, window.innerWidth);
     const vh = Math.max(1, window.innerHeight);
-    invoke('complete_screen_ocr', {
+    const cmd =
+      getSelectedMode() === 'translate' ? 'complete_screen_ocr_translate' : 'complete_screen_ocr';
+    invoke(cmd, {
       normX: rect.left / vw,
       normY: rect.top / vh,
       normW: rect.w / vw,
@@ -168,6 +201,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.key === 'Escape') {
       e.preventDefault();
       cancel();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      setSelectedMode(getSelectedMode() === 'translate' ? 'copy' : 'translate');
     }
   });
 
@@ -186,6 +222,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof listen === 'function') {
     listen('slate://ocr-overlay-opened', (ev) => {
       resetVisuals();
+      applyModeVisuals(getSelectedMode());
       applyTranslations(document);
       populateLangSelect(ev?.payload?.languages || availableLangs);
     });

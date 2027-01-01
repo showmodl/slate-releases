@@ -16,7 +16,9 @@ use crate::settings::{
 
 static HOTKEYS_SUSPENDED: AtomicBool = AtomicBool::new(false);
 static LAST_MIC_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_TRANSLATE_TOGGLE_MS: AtomicU64 = AtomicU64::new(0);
 const MIC_TOGGLE_DEBOUNCE_MS: u64 = 250;
+const TRANSLATE_TOGGLE_DEBOUNCE_MS: u64 = 260;
 static REGISTERED_HOTKEYS: OnceLock<Mutex<RegisteredHotkeys>> = OnceLock::new();
 static HOTKEY_STATUSES: OnceLock<Mutex<Vec<HotkeyStatus>>> = OnceLock::new();
 
@@ -58,6 +60,7 @@ struct RegisteredHotkeys {
     toggle_mic_mute: Option<Shortcut>,
     toggle_ai_panel: Option<Shortcut>,
     screen_ocr: Option<Shortcut>,
+    screen_translate: Option<Shortcut>,
     screen_pin: Option<Shortcut>,
     color_picker: Option<Shortcut>,
     peek_window: Option<Shortcut>,
@@ -196,6 +199,7 @@ fn normalize_and_validate_hotkeys(hotkeys: &HotkeySettings) -> Result<HotkeySett
         toggle_mic_mute: normalize_shortcut_str(&hotkeys.toggle_mic_mute)?,
         toggle_ai_panel: normalize_optional_shortcut_str(&hotkeys.toggle_ai_panel)?,
         screen_ocr: normalize_shortcut_str(&hotkeys.screen_ocr)?,
+        screen_translate: normalize_optional_shortcut_str(&hotkeys.screen_translate)?,
         screen_pin: normalize_optional_shortcut_str(&hotkeys.screen_pin)?,
         color_picker: normalize_optional_shortcut_str(&hotkeys.color_picker)?,
         peek_window: normalize_optional_shortcut_str(&hotkeys.peek_window)?,
@@ -209,6 +213,7 @@ fn normalize_and_validate_hotkeys(hotkeys: &HotkeySettings) -> Result<HotkeySett
         &normalized.toggle_mic_mute,
         &normalized.toggle_ai_panel,
         &normalized.screen_ocr,
+        &normalized.screen_translate,
         &normalized.screen_pin,
         &normalized.color_picker,
         &normalized.peek_window,
@@ -243,6 +248,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
         ("toggleMicMute", hotkeys.toggle_mic_mute.as_str(), false),
         ("toggleAiPanel", hotkeys.toggle_ai_panel.as_str(), true),
         ("screenOcr", hotkeys.screen_ocr.as_str(), false),
+        ("screenTranslate", hotkeys.screen_translate.as_str(), true),
         ("screenPin", hotkeys.screen_pin.as_str(), true),
         ("colorPicker", hotkeys.color_picker.as_str(), true),
         ("peekWindow", hotkeys.peek_window.as_str(), true),
@@ -266,6 +272,7 @@ fn register_lenient(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Vec<Str
                         "toggleMicMute" => next.toggle_mic_mute = Some(sc),
                         "toggleAiPanel" => next.toggle_ai_panel = Some(sc),
                         "screenOcr" => next.screen_ocr = Some(sc),
+                        "screenTranslate" => next.screen_translate = Some(sc),
                         "screenPin" => next.screen_pin = Some(sc),
                         "colorPicker" => next.color_picker = Some(sc),
                         "peekWindow" => next.peek_window = Some(sc),
@@ -325,6 +332,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let mic_sc = parse_shortcut(&hotkeys.toggle_mic_mute)?;
     let ai_sc = parse_optional_shortcut(&hotkeys.toggle_ai_panel)?;
     let ocr_sc = parse_shortcut(&hotkeys.screen_ocr)?;
+    let translate_sc = parse_optional_shortcut(&hotkeys.screen_translate)?;
     let pin_sc = parse_optional_shortcut(&hotkeys.screen_pin)?;
     let picker_sc = parse_optional_shortcut(&hotkeys.color_picker)?;
     let peek_sc = parse_optional_shortcut(&hotkeys.peek_window)?;
@@ -334,7 +342,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
     let _ = gs.unregister_all();
 
     let mut next = RegisteredHotkeys::default();
-    let mut statuses = Vec::with_capacity(10);
+    let mut statuses = Vec::with_capacity(11);
     for (action, raw, sc_opt) in [
         ("toggleMain", hotkeys.toggle_main.as_str(), Some(main_sc)),
         ("toggleIsland", hotkeys.toggle_island.as_str(), Some(island_sc)),
@@ -343,6 +351,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
         ("toggleMicMute", hotkeys.toggle_mic_mute.as_str(), Some(mic_sc)),
         ("toggleAiPanel", hotkeys.toggle_ai_panel.as_str(), ai_sc),
         ("screenOcr", hotkeys.screen_ocr.as_str(), Some(ocr_sc)),
+        ("screenTranslate", hotkeys.screen_translate.as_str(), translate_sc),
         ("screenPin", hotkeys.screen_pin.as_str(), pin_sc),
         ("colorPicker", hotkeys.color_picker.as_str(), picker_sc),
         ("peekWindow", hotkeys.peek_window.as_str(), peek_sc),
@@ -371,6 +380,7 @@ fn register_strict(app: &tauri::AppHandle, hotkeys: &HotkeySettings) -> Result<(
             "toggleMicMute" => next.toggle_mic_mute = Some(sc),
             "toggleAiPanel" => next.toggle_ai_panel = Some(sc),
             "screenOcr" => next.screen_ocr = Some(sc),
+            "screenTranslate" => next.screen_translate = Some(sc),
             "screenPin" => next.screen_pin = Some(sc),
             "colorPicker" => next.color_picker = Some(sc),
             "peekWindow" => next.peek_window = Some(sc),
@@ -445,6 +455,21 @@ pub fn handle_shortcut_event(app: &tauri::AppHandle, shortcut: &Shortcut, state:
         tauri::async_runtime::spawn_blocking(move || {
             let _ = crate::mic_mute::apply_mic_mute_action(&app_handle, None, true);
         });
+        return;
+    }
+
+    if reg.screen_translate.as_ref() == Some(shortcut) {
+        // Screen Translate explicitly works inside fullscreen / borderless games (bypasses game_guard).
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let prev_ms = LAST_TRANSLATE_TOGGLE_MS.load(Ordering::Relaxed);
+        if !should_allow_mic_toggle(prev_ms, now_ms, TRANSLATE_TOGGLE_DEBOUNCE_MS) {
+            return;
+        }
+        LAST_TRANSLATE_TOGGLE_MS.store(now_ms, Ordering::Relaxed);
+        crate::translator::toggle_screen_translate_for_hotkey(app);
         return;
     }
 
@@ -652,16 +677,18 @@ mod tests {
             validated.toggle_mic_mute,
             validated.toggle_ai_panel,
             validated.screen_ocr,
+            validated.screen_translate,
             validated.screen_pin,
             validated.color_picker,
             validated.peek_window,
+            validated.quick_clipboard,
         ];
         let mut set = HashSet::new();
         for s in all {
             assert!(!s.is_empty());
             assert!(set.insert(s), "duplicate default");
         }
-        assert_eq!(set.len(), 9);
+        assert_eq!(set.len(), 11);
     }
 
     #[test]

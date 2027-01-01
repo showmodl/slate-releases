@@ -3993,6 +3993,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           { field: 'quickClipboard', labelKey: 'settings.hotkeyQuickClipboard', clearable: true },
           { field: 'toggleMicMute', labelKey: 'settings.hotkeyMicMute' },
           { field: 'toggleAiPanel', labelKey: 'settings.hotkeyToggleAiPanel', clearable: true },
+          { field: 'screenTranslate', labelKey: 'settings.hotkeyScreenTranslate', clearable: true },
           { field: 'screenOcr', labelKey: 'settings.hotkeyScreenOcr' },
           { field: 'screenPin', labelKey: 'settings.hotkeyScreenPin', clearable: true },
           { field: 'colorPicker', labelKey: 'settings.hotkeyColorPicker', clearable: true },
@@ -4702,7 +4703,133 @@ document.addEventListener('DOMContentLoaded', async () => {
         grpHkList.cardEl.append(hkList, hkStatusEl);
         const grpHkGuard = createSettingsGroup({ labelKey: 'settingsNav.grpHotkeysGuard' });
         grpHkGuard.cardEl.append(gameGuardToggle.item);
-        settingsShell.panes.hotkeys.append(grpHkList.groupEl, grpHkGuard.groupEl);
+
+        // --- Screen Translator compact settings card ---
+        const grpTranslator = createSettingsGroup({ labelKey: 'translator.sectionTitle' });
+        const trSourceSelect = document.createElement('select');
+        trSourceSelect.className = 'slate-select';
+        const TR_SOURCE_LANGS = [
+          { val: 'en', label: 'English (EN)' },
+          { val: 'ja', label: '日本語 (JA)' },
+          { val: 'de', label: 'Deutsch (DE)' },
+          { val: 'fr', label: 'Français (FR)' },
+          { val: 'es', label: 'Español (ES)' },
+          { val: 'ko', label: '한국어 (KO)' },
+          { val: 'zh', label: '中文 (ZH)' },
+          { val: 'pl', label: 'Polski (PL)' },
+          { val: 'it', label: 'Italiano (IT)' },
+          { val: 'pt', label: 'Português (PT)' },
+          { val: 'auto', labelKey: 'ocr.langAuto' },
+        ];
+        const trTargetSelect = document.createElement('select');
+        trTargetSelect.className = 'slate-select';
+        const TR_TARGET_LANGS = [
+          { val: 'auto', labelKey: 'translator.langTargetAuto' },
+          { val: 'ru', label: 'Русский (RU)' },
+          { val: 'uk', label: 'Українська (UK)' },
+          { val: 'en', label: 'English (EN)' },
+        ];
+        const trEngineSelect = document.createElement('select');
+        trEngineSelect.className = 'slate-select';
+        const TR_ENGINES = [
+          { val: 'fast', labelKey: 'translator.engineFast' },
+          { val: 'gemini', labelKey: 'translator.engineGemini' },
+          { val: 'lmstudio', labelKey: 'translator.engineLmStudio' },
+        ];
+
+        const populateTranslatorSelects = () => {
+          const prevSrc = trSourceSelect.value;
+          const prevTgt = trTargetSelect.value;
+          const prevEng = trEngineSelect.value;
+          trSourceSelect.replaceChildren();
+          TR_SOURCE_LANGS.forEach((it) => {
+            const opt = document.createElement('option');
+            opt.value = it.val;
+            opt.textContent = it.labelKey ? t(it.labelKey) : it.label;
+            trSourceSelect.appendChild(opt);
+          });
+          trTargetSelect.replaceChildren();
+          TR_TARGET_LANGS.forEach((it) => {
+            const opt = document.createElement('option');
+            opt.value = it.val;
+            opt.textContent = it.labelKey ? t(it.labelKey) : it.label;
+            trTargetSelect.appendChild(opt);
+          });
+          trEngineSelect.replaceChildren();
+          TR_ENGINES.forEach((it) => {
+            const opt = document.createElement('option');
+            opt.value = it.val;
+            opt.textContent = t(it.labelKey);
+            trEngineSelect.appendChild(opt);
+          });
+          if (prevSrc) trSourceSelect.value = prevSrc;
+          if (prevTgt) trTargetSelect.value = prevTgt;
+          if (prevEng) trEngineSelect.value = prevEng;
+        };
+        populateTranslatorSelects();
+
+        const trSourceRow = createSettingsRow({
+          title: t('translator.sourceLang'),
+          desc: t('translator.sourceLangDesc'),
+          controlEl: trSourceSelect,
+          searchTags: 'translator screen translate ocr source language english japanese game переводчик язык оригинала перекладач',
+        });
+        const trTargetRow = createSettingsRow({
+          title: t('translator.targetLang'),
+          controlEl: trTargetSelect,
+          searchTags: 'translator target language russian ukrainian переводчик язык перевода перекладач',
+        });
+        const trEngineRow = createSettingsRow({
+          title: t('translator.engine'),
+          desc: t('translator.engineDesc'),
+          controlEl: trEngineSelect,
+          searchTags: 'translator engine gemini flash api lm studio local fast переводчик движок перекладач',
+        });
+
+        const trGeminiWrap = document.createElement('div');
+        trGeminiWrap.className = 'slate-row';
+        const trGeminiInput = document.createElement('input');
+        trGeminiInput.type = 'password';
+        trGeminiInput.className = 'slate-input';
+        trGeminiInput.placeholder = t('translator.geminiKeyPlaceholder');
+        trGeminiInput.autocomplete = 'off';
+        const trGeminiSaveBtn = document.createElement('button');
+        trGeminiSaveBtn.type = 'button';
+        trGeminiSaveBtn.className = 'slate-btn slate-btn-sm';
+        trGeminiSaveBtn.textContent = t('translator.saveBtn');
+        trGeminiWrap.append(trGeminiInput, trGeminiSaveBtn);
+        const trGeminiRow = createSettingsRow({
+          title: t('translator.geminiKeyLabel'),
+          controlEl: trGeminiWrap,
+          searchTags: 'gemini api key translator ключ переводчик',
+        });
+
+        const trLmWrap = document.createElement('div');
+        trLmWrap.className = 'slate-row';
+        const trLmInput = document.createElement('input');
+        trLmInput.type = 'text';
+        trLmInput.className = 'slate-input';
+        trLmInput.placeholder = 'http://127.0.0.1:1234';
+        const trLmSaveBtn = document.createElement('button');
+        trLmSaveBtn.type = 'button';
+        trLmSaveBtn.className = 'slate-btn slate-btn-sm';
+        trLmSaveBtn.textContent = t('translator.saveBtn');
+        trLmWrap.append(trLmInput, trLmSaveBtn);
+        const trLmRow = createSettingsRow({
+          title: t('translator.lmStudioUrlLabel'),
+          controlEl: trLmWrap,
+          searchTags: 'lm studio local ai url translator локальный ии переводчик',
+        });
+
+        grpTranslator.cardEl.append(
+          trSourceRow.rowEl,
+          trTargetRow.rowEl,
+          trEngineRow.rowEl,
+          trGeminiRow.rowEl,
+          trLmRow.rowEl,
+        );
+
+        settingsShell.panes.hotkeys.append(grpHkList.groupEl, grpHkGuard.groupEl, grpTranslator.groupEl);
 
         const grpIslandNotifs = createSettingsGroup({ labelKey: 'settingsNav.grpIslandNotifs' });
         grpIslandNotifs.cardEl.append(islandNotifToggle.item, dndStatusRow, telegramHintRow, testNotifRowObj.rowEl);
@@ -4887,6 +5014,10 @@ document.addEventListener('DOMContentLoaded', async () => {
               typeof loadedCfg?.hotkeys?.toggleAiPanel === 'string'
                 ? loadedCfg.hotkeys.toggleAiPanel
                 : 'Alt+Shift+A',
+            screenTranslate:
+              typeof loadedCfg?.hotkeys?.screenTranslate === 'string'
+                ? loadedCfg.hotkeys.screenTranslate
+                : 'Alt+T',
             screenOcr: loadedCfg?.hotkeys?.screenOcr || 'Alt+Shift+T',
             screenPin:
               typeof loadedCfg?.hotkeys?.screenPin === 'string'
@@ -4905,6 +5036,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             typeof loadedCfg?.disable_hotkeys_in_fullscreen_games === 'boolean'
               ? loadedCfg.disable_hotkeys_in_fullscreen_games
               : true,
+          translator: {
+            sourceLang: loadedCfg?.translator?.sourceLang || 'en',
+            targetLang: loadedCfg?.translator?.targetLang || 'auto',
+            engine: loadedCfg?.translator?.engine || 'fast',
+            geminiApiKey: loadedCfg?.translator?.geminiApiKey || '',
+            lmstudioUrl: loadedCfg?.translator?.lmstudioUrl || 'http://127.0.0.1:1234',
+          },
           clipboard_auto_paste:
             typeof loadedCfg?.clipboard_auto_paste === 'boolean'
               ? loadedCfg.clipboard_auto_paste
@@ -5001,6 +5139,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           quickClipboard: 'Alt+V',
           toggleMicMute: 'Alt+Shift+M',
           toggleAiPanel: 'Alt+Shift+A',
+          screenTranslate: 'Alt+T',
           screenOcr: 'Alt+Shift+T',
           screenPin: 'Alt+Shift+P',
           colorPicker: 'Alt+Shift+C',
@@ -5296,6 +5435,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           renderNotificationSourceChips();
           gameGuardToggle.input.checked = Boolean(currentCfg.disable_hotkeys_in_fullscreen_games);
           renderHotkeysUI();
+          const trCfg = currentCfg.translator || {};
+          trSourceSelect.value = trCfg.sourceLang || 'en';
+          trTargetSelect.value = trCfg.targetLang || 'auto';
+          trEngineSelect.value = trCfg.engine || 'fast';
+          trGeminiInput.value = trCfg.geminiApiKey || '';
+          trLmInput.value = trCfg.lmstudioUrl || 'http://127.0.0.1:1234';
+          trGeminiRow.rowEl.hidden = trEngineSelect.value !== 'gemini';
+          trLmRow.rowEl.hidden = trEngineSelect.value !== 'lmstudio';
           greetingToggle.input.checked = currentCfg.startup_greeting_enabled;
           monitorSelect.value = currentCfg.target_monitor || '';
           syncCloseBtnTooltip(currentCfg.close_to_tray);
@@ -5405,6 +5552,18 @@ document.addEventListener('DOMContentLoaded', async () => {
           }
           renderHotkeysUI();
           if (hkStatusKey) hkStatusEl.textContent = t(hkStatusKey);
+          populateTranslatorSelects();
+          if (trSourceRow.titleEl) trSourceRow.titleEl.textContent = t('translator.sourceLang');
+          if (trSourceRow.descEl) trSourceRow.descEl.textContent = t('translator.sourceLangDesc');
+          if (trTargetRow.titleEl) trTargetRow.titleEl.textContent = t('translator.targetLang');
+          if (trEngineRow.titleEl) trEngineRow.titleEl.textContent = t('translator.engine');
+          if (trEngineRow.descEl) trEngineRow.descEl.textContent = t('translator.engineDesc');
+          if (trGeminiRow.titleEl) trGeminiRow.titleEl.textContent = t('translator.geminiKeyLabel');
+          if (trLmRow.titleEl) trLmRow.titleEl.textContent = t('translator.lmStudioUrlLabel');
+          trGeminiInput.placeholder = t('translator.geminiKeyPlaceholder');
+          trGeminiSaveBtn.textContent = t('translator.saveBtn');
+          trLmSaveBtn.textContent = t('translator.saveBtn');
+          syncControls();
           renderDataSyncUI();
           exportPathsCtrl?.refreshTexts();
           backupTitle.textContent = t('backup.sectionTitle');
@@ -5497,6 +5656,47 @@ document.addEventListener('DOMContentLoaded', async () => {
             { minimize_on_game_launch: enabled },
             enabled ? 'settings.statusGameMinOn' : 'settings.statusGameMinOff',
           );
+        });
+
+        const saveTranslatorPatch = (patch) => {
+          const nextTr = {
+            sourceLang: currentCfg.translator?.sourceLang || 'en',
+            targetLang: currentCfg.translator?.targetLang || 'auto',
+            engine: currentCfg.translator?.engine || 'fast',
+            geminiApiKey: currentCfg.translator?.geminiApiKey || '',
+            lmstudioUrl: currentCfg.translator?.lmstudioUrl || 'http://127.0.0.1:1234',
+            ...patch,
+          };
+          persistCfg({ translator: nextTr }, 'translator.statusSaved');
+        };
+        trSourceSelect.addEventListener('change', () => {
+          saveTranslatorPatch({ sourceLang: trSourceSelect.value });
+        });
+        trTargetSelect.addEventListener('change', () => {
+          saveTranslatorPatch({ targetLang: trTargetSelect.value });
+        });
+        trEngineSelect.addEventListener('change', () => {
+          trGeminiRow.rowEl.hidden = trEngineSelect.value !== 'gemini';
+          trLmRow.rowEl.hidden = trEngineSelect.value !== 'lmstudio';
+          saveTranslatorPatch({ engine: trEngineSelect.value });
+        });
+        trGeminiSaveBtn.addEventListener('click', () => {
+          saveTranslatorPatch({ geminiApiKey: trGeminiInput.value.trim() });
+        });
+        trGeminiInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            saveTranslatorPatch({ geminiApiKey: trGeminiInput.value.trim() });
+          }
+        });
+        trLmSaveBtn.addEventListener('click', () => {
+          saveTranslatorPatch({ lmstudioUrl: trLmInput.value.trim() || 'http://127.0.0.1:1234' });
+        });
+        trLmInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            saveTranslatorPatch({ lmstudioUrl: trLmInput.value.trim() || 'http://127.0.0.1:1234' });
+          }
         });
 
         clipboardAutoPasteToggle.input.addEventListener('change', () => {

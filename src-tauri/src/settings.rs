@@ -22,6 +22,7 @@ pub const DEFAULT_HOTKEY_SCREEN_PIN: &str = "Alt+Shift+P";
 pub const DEFAULT_HOTKEY_COLOR_PICKER: &str = "Alt+Shift+C";
 pub const DEFAULT_HOTKEY_PEEK_WINDOW: &str = "Alt+Q";
 pub const DEFAULT_HOTKEY_QUICK_CLIPBOARD: &str = "Alt+V";
+pub const DEFAULT_HOTKEY_SCREEN_TRANSLATE: &str = "Alt+T";
 const DISPLAY_SETTLE_DELAY: Duration = Duration::from_millis(200);
 
 static DISPLAY_SETTLE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -67,6 +68,10 @@ fn default_hotkey_quick_clipboard() -> String {
     DEFAULT_HOTKEY_QUICK_CLIPBOARD.to_string()
 }
 
+fn default_hotkey_screen_translate() -> String {
+    DEFAULT_HOTKEY_SCREEN_TRANSLATE.to_string()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HotkeySettings {
@@ -82,6 +87,8 @@ pub struct HotkeySettings {
     pub toggle_ai_panel: String,
     #[serde(default = "default_hotkey_screen_ocr", alias = "screen_ocr")]
     pub screen_ocr: String,
+    #[serde(default = "default_hotkey_screen_translate", alias = "screen_translate")]
+    pub screen_translate: String,
     #[serde(default = "default_hotkey_screen_pin", alias = "screen_pin")]
     pub screen_pin: String,
     #[serde(default = "default_hotkey_color_picker", alias = "color_picker")]
@@ -101,6 +108,7 @@ impl Default for HotkeySettings {
             toggle_mic_mute: default_hotkey_toggle_mic_mute(),
             toggle_ai_panel: default_hotkey_toggle_ai_panel(),
             screen_ocr: default_hotkey_screen_ocr(),
+            screen_translate: default_hotkey_screen_translate(),
             screen_pin: default_hotkey_screen_pin(),
             color_picker: default_hotkey_color_picker(),
             peek_window: default_hotkey_peek_window(),
@@ -312,6 +320,74 @@ pub struct PocketWindowPref {
     pub title: String,
 }
 
+fn default_translator_source_lang() -> String {
+    "en".to_string()
+}
+
+fn default_translator_target_lang() -> String {
+    "auto".to_string()
+}
+
+fn default_translator_engine() -> String {
+    "fast".to_string()
+}
+
+fn default_translator_lmstudio_url() -> String {
+    "http://127.0.0.1:1234".to_string()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TranslatorSettings {
+    #[serde(default = "default_translator_source_lang", alias = "source_lang")]
+    pub source_lang: String,
+    #[serde(default = "default_translator_target_lang", alias = "target_lang")]
+    pub target_lang: String,
+    #[serde(default = "default_translator_engine")]
+    pub engine: String,
+    #[serde(default, alias = "gemini_api_key")]
+    pub gemini_api_key: String,
+    #[serde(default = "default_translator_lmstudio_url", alias = "lmstudio_url")]
+    pub lmstudio_url: String,
+}
+
+impl Default for TranslatorSettings {
+    fn default() -> Self {
+        Self {
+            source_lang: default_translator_source_lang(),
+            target_lang: default_translator_target_lang(),
+            engine: default_translator_engine(),
+            gemini_api_key: String::new(),
+            lmstudio_url: default_translator_lmstudio_url(),
+        }
+    }
+}
+
+pub fn normalize_translator_settings(cfg: &mut TranslatorSettings) {
+    let src = cfg.source_lang.trim().to_ascii_lowercase();
+    cfg.source_lang = match src.as_str() {
+        "en" | "ja" | "de" | "fr" | "es" | "ko" | "zh" | "pl" | "it" | "pt" | "auto" => src,
+        _ => default_translator_source_lang(),
+    };
+    let tgt = cfg.target_lang.trim().to_ascii_lowercase();
+    cfg.target_lang = match tgt.as_str() {
+        "auto" | "ru" | "uk" | "en" => tgt,
+        _ => default_translator_target_lang(),
+    };
+    let eng = cfg.engine.trim().to_ascii_lowercase();
+    cfg.engine = match eng.as_str() {
+        "fast" | "gemini" | "lmstudio" => eng,
+        _ => default_translator_engine(),
+    };
+    cfg.gemini_api_key = cfg.gemini_api_key.trim().chars().take(256).collect();
+    let url = cfg.lmstudio_url.trim().trim_end_matches('/').to_string();
+    cfg.lmstudio_url = if url.starts_with("http://") || url.starts_with("https://") {
+        url.chars().take(256).collect()
+    } else {
+        default_translator_lmstudio_url()
+    };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -366,6 +442,8 @@ pub struct AppSettings {
     pub quick_capture_pos: Option<SavedWindowPos>,
     #[serde(default, alias = "pocketWindow")]
     pub pocket_window: Option<PocketWindowPref>,
+    #[serde(default, alias = "translator")]
+    pub translator: TranslatorSettings,
 }
 
 pub(crate) fn default_surface_shell() -> String {
@@ -400,6 +478,7 @@ impl Default for AppSettings {
             auto_sleep_web_panels: false,
             quick_capture_pos: None,
             pocket_window: None,
+            translator: TranslatorSettings::default(),
         }
     }
 }
@@ -450,6 +529,8 @@ pub struct UpdateAppSettingsInput {
     pub material_you_seed: Option<String>,
     #[serde(default, alias = "autoSleepWebPanels")]
     pub auto_sleep_web_panels: Option<bool>,
+    #[serde(default, alias = "translator")]
+    pub translator: Option<TranslatorSettings>,
 }
 
 impl Default for UpdateAppSettingsInput {
@@ -476,6 +557,7 @@ impl Default for UpdateAppSettingsInput {
             surface_lite_in_game_mode: None,
             material_you_seed: None,
             auto_sleep_web_panels: None,
+            translator: None,
         }
     }
 }
@@ -506,6 +588,13 @@ impl SettingsState {
 
     pub fn pocket_window(&self) -> Option<PocketWindowPref> {
         self.0.lock().ok().and_then(|s| s.pocket_window.clone())
+    }
+
+    pub fn translator_settings(&self) -> TranslatorSettings {
+        self.0
+            .lock()
+            .map(|s| s.translator.clone())
+            .unwrap_or_default()
     }
 
     pub fn close_to_tray(&self) -> bool {
@@ -692,6 +781,9 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
             .unwrap_or_else(|_| default_hotkey_toggle_ai_panel());
     settings.hotkeys.screen_ocr = normalize_shortcut_str(&settings.hotkeys.screen_ocr)
         .unwrap_or_else(|_| default_hotkey_screen_ocr());
+    settings.hotkeys.screen_translate =
+        normalize_optional_shortcut_str(&settings.hotkeys.screen_translate)
+            .unwrap_or_else(|_| default_hotkey_screen_translate());
     settings.hotkeys.screen_pin = normalize_optional_shortcut_str(&settings.hotkeys.screen_pin)
         .unwrap_or_else(|_| default_hotkey_screen_pin());
     settings.hotkeys.color_picker = normalize_optional_shortcut_str(&settings.hotkeys.color_picker)
@@ -701,6 +793,7 @@ pub(crate) fn normalize_settings(settings: &mut AppSettings) {
     settings.hotkeys.quick_clipboard =
         normalize_optional_shortcut_str(&settings.hotkeys.quick_clipboard)
             .unwrap_or_else(|_| default_hotkey_quick_clipboard());
+    normalize_translator_settings(&mut settings.translator);
 
     if settings.hotkeys.toggle_main == DEFAULT_HOTKEY_TOGGLE_MAIN {
         if let Ok(legacy) = normalize_shortcut_str(&settings.toggle_hotkey) {
@@ -720,6 +813,7 @@ fn deduplicate_hotkeys(hk: &mut HotkeySettings) {
         DEFAULT_HOTKEY_QUICK_CAPTURE,
         DEFAULT_HOTKEY_TOGGLE_MIC_MUTE,
         DEFAULT_HOTKEY_SCREEN_OCR,
+        DEFAULT_HOTKEY_SCREEN_TRANSLATE,
         DEFAULT_HOTKEY_SCREEN_PIN,
         DEFAULT_HOTKEY_COLOR_PICKER,
         DEFAULT_HOTKEY_TOGGLE_AI_PANEL,
@@ -733,6 +827,7 @@ fn deduplicate_hotkeys(hk: &mut HotkeySettings) {
         (&mut hk.quick_capture, DEFAULT_HOTKEY_QUICK_CAPTURE, false),
         (&mut hk.toggle_mic_mute, DEFAULT_HOTKEY_TOGGLE_MIC_MUTE, false),
         (&mut hk.screen_ocr, DEFAULT_HOTKEY_SCREEN_OCR, false),
+        (&mut hk.screen_translate, DEFAULT_HOTKEY_SCREEN_TRANSLATE, true),
         (&mut hk.screen_pin, DEFAULT_HOTKEY_SCREEN_PIN, true),
         (&mut hk.color_picker, DEFAULT_HOTKEY_COLOR_PICKER, true),
         (&mut hk.toggle_ai_panel, DEFAULT_HOTKEY_TOGGLE_AI_PANEL, true),
@@ -1389,6 +1484,9 @@ pub(crate) fn merge_app_settings(prev: &AppSettings, settings: UpdateAppSettings
             .unwrap_or(prev.auto_sleep_web_panels),
         quick_capture_pos: prev.quick_capture_pos,
         pocket_window: prev.pocket_window.clone(),
+        translator: settings
+            .translator
+            .unwrap_or_else(|| prev.translator.clone()),
     };
     normalize_settings(&mut full);
     full
@@ -2002,16 +2100,18 @@ mod tests {
             defs.toggle_mic_mute,
             defs.toggle_ai_panel,
             defs.screen_ocr,
+            defs.screen_translate,
             defs.screen_pin,
             defs.color_picker,
             defs.peek_window,
+            defs.quick_clipboard,
         ];
         let mut set = std::collections::HashSet::new();
         for raw in fields {
             let norm = super::normalize_shortcut_str(&raw).expect("valid default hotkey");
             assert!(set.insert(norm), "duplicate default hotkey: {raw}");
         }
-        assert_eq!(set.len(), 9);
+        assert_eq!(set.len(), 11);
     }
 
     #[test]

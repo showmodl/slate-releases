@@ -44,6 +44,16 @@ pub struct OcrResultPayload {
     pub lines_count: usize,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrPositionedLine {
+    pub text: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OcrOverlayBounds {
     pub origin_x: i32,
@@ -604,7 +614,7 @@ mod win_ocr {
     use super::{
         assemble_ocr_lines, compute_ocr_capture_dims, estimate_bg_luma, invert_bgra_rgb,
         pad_bgra_border, score_ocr_result, select_auto_candidate_tags, DARK_BG_LUMA_THRESHOLD,
-        OCR_BORDER_PAD, OcrLanguageInfo, OcrOverlayBounds, OcrResultPayload,
+        OCR_BORDER_PAD, OcrLanguageInfo, OcrOverlayBounds, OcrPositionedLine, OcrResultPayload,
     };
     use std::ffi::c_void;
     use windows::core::HSTRING;
@@ -1125,6 +1135,487 @@ mod win_ocr {
             .map_err(|e| format!("GetSoftwareBitmapAsync wait failed: {e}"))?;
         recognize_software_bitmap(&bitmap, lang_tag)
     }
+
+    pub fn capture_monitor_for_ar_ocr(
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    ) -> Result<(Vec<u8>, i32, i32), String> {
+        if w <= 0 || h <= 0 {
+            return Err("invalid_capture_size".to_string());
+        }
+        const MAX_AR_CAPTURE_WIDTH: i32 = 1920;
+        if w <= MAX_AR_CAPTURE_WIDTH {
+            let px = capture_screen_rect_bgra_1to1(x, y, w, h)?;
+            return Ok((px, w, h));
+        }
+        let dst_w = MAX_AR_CAPTURE_WIDTH;
+        let dst_h = (((h as i64) * (dst_w as i64)) / (w as i64)).max(1) as i32;
+        let byte_len = (dst_w as usize)
+            .checked_mul(dst_h as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| "capture_overflow".to_string())?;
+
+        let dst_bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: dst_w,
+                biHeight: -dst_h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                biSizeImage: byte_len as u32,
+                ..Default::default()
+            },
+            bmiColors: [Default::default()],
+        };
+
+        unsafe {
+            let screen_dc = GetDC(HWND::default());
+            if screen_dc.is_invalid() {
+                return Err("GetDC failed".to_string());
+            }
+            let _screen_guard = ScreenDcGuard(screen_dc);
+
+            let dst_dc = CreateCompatibleDC(screen_dc);
+            if dst_dc.is_invalid() {
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let _dst_dc_guard = MemDcGuard(dst_dc);
+
+            let mut bits_ptr: *mut c_void = std::ptr::null_mut();
+            let dst_bmp =
+                CreateDIBSection(dst_dc, &dst_bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0)
+                    .map_err(|e| format!("CreateDIBSection failed: {e}"))?;
+            if bits_ptr.is_null() {
+                let _ = DeleteObject(HGDIOBJ(dst_bmp.0));
+                return Err("CreateDIBSection null buffer".to_string());
+            }
+            let prev_dst = SelectObject(dst_dc, HGDIOBJ(dst_bmp.0));
+            let _dst_bmp_guard = SelectedObjGuard {
+                hdc: dst_dc,
+                prev: prev_dst,
+                owned: HGDIOBJ(dst_bmp.0),
+            };
+
+            let tmp_dc = CreateCompatibleDC(screen_dc);
+            if tmp_dc.is_invalid() {
+                return Err("CreateCompatibleDC (tmp) failed".to_string());
+            }
+            let _tmp_dc_guard = MemDcGuard(tmp_dc);
+            let tmp_bmp = CreateCompatibleBitmap(screen_dc, w, h);
+            if tmp_bmp.is_invalid() {
+                return Err("CreateCompatibleBitmap failed".to_string());
+            }
+            let prev_tmp = SelectObject(tmp_dc, HGDIOBJ(tmp_bmp.0));
+            let _tmp_bmp_guard = SelectedObjGuard {
+                hdc: tmp_dc,
+                prev: prev_tmp,
+                owned: HGDIOBJ(tmp_bmp.0),
+            };
+            BitBlt(tmp_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY)
+                .map_err(|e| format!("BitBlt failed: {e}"))?;
+            let _ = SetStretchBltMode(dst_dc, HALFTONE);
+            let _ = SetBrushOrgEx(dst_dc, 0, 0, None);
+            if !StretchBlt(dst_dc, 0, 0, dst_w, dst_h, tmp_dc, 0, 0, w, h, SRCCOPY).as_bool() {
+                return Err("StretchBlt failed".to_string());
+            }
+
+            let _ = GdiFlush();
+            let mut pixels = std::slice::from_raw_parts(bits_ptr as *const u8, byte_len).to_vec();
+            for chunk in pixels.chunks_exact_mut(4) {
+                chunk[3] = 0xFF;
+            }
+            Ok((pixels, dst_w, dst_h))
+        }
+    }
+
+    fn resolve_single_fast_engine(source_lang: &str) -> Result<(OcrEngine, String), String> {
+        let clean = source_lang.trim().to_ascii_lowercase();
+        if !clean.is_empty() && clean != "auto" {
+            if let Ok(langs) = OcrEngine::AvailableRecognizerLanguages() {
+                if let Ok(count) = langs.Size() {
+                    let prefix = format!("{clean}-");
+                    for i in 0..count {
+                        if let Ok(lang) = langs.GetAt(i) {
+                            if let Ok(tag) = lang.LanguageTag() {
+                                let tag_str = tag.to_string();
+                                let tag_low = tag_str.to_ascii_lowercase();
+                                if tag_low == clean || tag_low.starts_with(&prefix) {
+                                    if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                                        return Ok((engine, tag_str));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(lang) = Language::CreateLanguage(&HSTRING::from(clean.as_str())) {
+                if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                    let used = engine
+                        .RecognizerLanguage()
+                        .and_then(|l| l.LanguageTag())
+                        .map(|s| s.to_string())
+                        .unwrap_or(clean);
+                    return Ok((engine, used));
+                }
+            }
+            return Err(format!("ocr_lang_missing:{clean}"));
+        }
+
+        // For "auto", prefer English first if installed, otherwise user profile language.
+        if let Ok(langs) = OcrEngine::AvailableRecognizerLanguages() {
+            if let Ok(count) = langs.Size() {
+                let mut first_opt = None;
+                for i in 0..count {
+                    if let Ok(lang) = langs.GetAt(i) {
+                        if let Ok(tag) = lang.LanguageTag() {
+                            let tag_str = tag.to_string();
+                            if tag_str.to_ascii_lowercase().starts_with("en") {
+                                if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                                    return Ok((engine, tag_str));
+                                }
+                            }
+                            if first_opt.is_none() {
+                                first_opt = Some((lang, tag_str));
+                            }
+                        }
+                    }
+                }
+                if let Some((lang, tag_str)) = first_opt {
+                    if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                        return Ok((engine, tag_str));
+                    }
+                }
+            }
+        }
+        if let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() {
+            let used = engine
+                .RecognizerLanguage()
+                .and_then(|l| l.LanguageTag())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|_| "auto".to_string());
+            return Ok((engine, used));
+        }
+        Err("no_ocr_language_installed".to_string())
+    }
+
+    #[derive(Clone, Copy)]
+    struct CyrBox {
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+    }
+
+    fn is_unmistakably_cyrillic_char(c: char) -> bool {
+        // Excludes Cyrillic lookalikes of Latin letters (А,В,С,Е,Н,І,К,М,О,Р,Т,Х / а,с,е,і,о,р,у,х)
+        // so Ukrainian/Russian OCR can never misclassify English "in"/"item" as Cyrillic via 'і'.
+        matches!(
+            c,
+            'Б' | 'Г' | 'Д' | 'Ё' | 'Ж' | 'З' | 'И' | 'Й' | 'Л' | 'П' | 'У' | 'Ф' | 'Ц' | 'Ч'
+                | 'Ш' | 'Щ' | 'Ъ' | 'Ы' | 'Ь' | 'Э' | 'Ю' | 'Я' | 'Ї' | 'Є' | 'Ґ'
+                | 'б' | 'г' | 'д' | 'ё' | 'ж' | 'з' | 'и' | 'й' | 'л' | 'п' | 'ф' | 'ц' | 'ч'
+                | 'ш' | 'щ' | 'ъ' | 'ы' | 'ь' | 'э' | 'ю' | 'я' | 'ї' | 'є' | 'ґ'
+        )
+    }
+
+    fn is_authentic_cyrillic_token(raw: &str) -> bool {
+        let trimmed = raw.trim_matches(|c: char| !c.is_alphabetic() && !c.is_ascii_digit());
+        if trimmed.is_empty() {
+            return false;
+        }
+        let mut cyr = 0usize;
+        let mut uniq_cyr = 0usize;
+        let mut digits = 0usize;
+        for c in trimmed.chars() {
+            if ('\u{0400}'..='\u{04FF}').contains(&c) {
+                cyr += 1;
+                if is_unmistakably_cyrillic_char(c) {
+                    uniq_cyr += 1;
+                }
+            } else if c.is_ascii_digit() {
+                digits += 1;
+            }
+        }
+        if cyr == 0 || digits > 0 {
+            return false;
+        }
+        if uniq_cyr >= 1 {
+            return true;
+        }
+        // Pure-homoglyph real Russian/Ukrainian words (composed only of а,в,е,к,м,н,о,р,с,т,у,х,і)
+        let low: String = trimmed.chars().flat_map(|c| c.to_lowercase()).collect();
+        matches!(
+            low.as_str(),
+            "а" | "в" | "к" | "о" | "с" | "у" | "не" | "на" | "по" | "то" | "но" | "он" | "та"
+                | "це" | "як" | "окно" | "окна" | "тема" | "море" | "место" | "текст" | "скоро"
+                | "карта" | "маска" | "атака" | "слово" | "снова" | "около" | "кроме" | "экран"
+                | "меню" | "звук" | "сеть" | "сцена" | "сцены" | "хром" | "курс" | "рост"
+        )
+    }
+
+    fn resolve_cyrillic_guard_engines(source_lang: &str) -> Vec<OcrEngine> {
+        let clean = source_lang.trim().to_ascii_lowercase();
+        if clean.starts_with("ru") || clean.starts_with("uk") {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let Ok(langs) = OcrEngine::AvailableRecognizerLanguages() else {
+            return out;
+        };
+        let Ok(count) = langs.Size() else {
+            return out;
+        };
+        let mut has_ru = false;
+        let mut has_uk = false;
+        for i in 0..count {
+            if let Ok(lang) = langs.GetAt(i) {
+                if let Ok(tag) = lang.LanguageTag() {
+                    let low = tag.to_string().to_ascii_lowercase();
+                    if !has_ru && (low == "ru" || low.starts_with("ru-")) {
+                        if let Ok(eng) = OcrEngine::TryCreateFromLanguage(&lang) {
+                            out.push(eng);
+                            has_ru = true;
+                        }
+                    } else if !has_uk && (low == "uk" || low.starts_with("uk-")) {
+                        if let Ok(eng) = OcrEngine::TryCreateFromLanguage(&lang) {
+                            out.push(eng);
+                            has_uk = true;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn collect_cyrillic_boxes_from_result(
+        res: &windows::Media::Ocr::OcrResult,
+        out: &mut Vec<CyrBox>,
+    ) {
+        let Ok(lines) = res.Lines() else {
+            return;
+        };
+        let lcount = lines.Size().unwrap_or(0);
+        for li in 0..lcount {
+            let Ok(line) = lines.GetAt(li) else {
+                continue;
+            };
+            let Ok(words) = line.Words() else {
+                continue;
+            };
+            let wcount = words.Size().unwrap_or(0);
+            for wi in 0..wcount {
+                let Ok(w) = words.GetAt(wi) else {
+                    continue;
+                };
+                let Ok(txt) = w.Text() else {
+                    continue;
+                };
+                if !is_authentic_cyrillic_token(&txt.to_string()) {
+                    continue;
+                }
+                if let Ok(r) = w.BoundingRect() {
+                    if r.Width > 0.5 && r.Height > 0.5 {
+                        out.push(CyrBox {
+                            x0: r.X,
+                            y0: r.Y,
+                            x1: r.X + r.Width,
+                            y1: r.Y + r.Height,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn overlaps_cyrillic_box(wx0: f32, wy0: f32, wx1: f32, wy1: f32, cyr_boxes: &[CyrBox]) -> bool {
+        let w_area = ((wx1 - wx0).max(1.0)) * ((wy1 - wy0).max(1.0));
+        for cb in cyr_boxes {
+            let ix0 = wx0.max(cb.x0);
+            let iy0 = wy0.max(cb.y0);
+            let ix1 = wx1.min(cb.x1);
+            let iy1 = wy1.min(cb.y1);
+            if ix1 > ix0 && iy1 > iy0 {
+                let inter = (ix1 - ix0) * (iy1 - iy0);
+                let c_area = ((cb.x1 - cb.x0).max(1.0)) * ((cb.y1 - cb.y0).max(1.0));
+                if inter >= 0.30 * w_area.min(c_area) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn extract_positioned_lines(
+        engine: &OcrEngine,
+        cyr_guard_engines: &[OcrEngine],
+        bitmap: &SoftwareBitmap,
+        cap_w: i32,
+        cap_h: i32,
+        orig_w: i32,
+        orig_h: i32,
+        source_lang: &str,
+    ) -> Result<Vec<OcrPositionedLine>, String> {
+        // Launch source OCR and Cyrillic guard OCR concurrently on WinRT threadpool.
+        let src_async = engine
+            .RecognizeAsync(bitmap)
+            .map_err(|e| format!("RecognizeAsync failed: {e}"))?;
+        let cyr_asyncs: Vec<_> = cyr_guard_engines
+            .iter()
+            .filter_map(|ce| ce.RecognizeAsync(bitmap).ok())
+            .collect();
+
+        let result = src_async
+            .get()
+            .map_err(|e| format!("OCR recognition failed: {e}"))?;
+        let mut cyr_boxes: Vec<CyrBox> = Vec::new();
+        for op in cyr_asyncs {
+            if let Ok(cres) = op.get() {
+                collect_cyrillic_boxes_from_result(&cres, &mut cyr_boxes);
+            }
+        }
+
+        let lines_vec = result.Lines().map_err(|e| e.to_string())?;
+        let count = lines_vec.Size().map_err(|e| e.to_string())?;
+        let scale_x = (orig_w.max(1) as f32) / (cap_w.max(1) as f32);
+        let scale_y = (orig_h.max(1) as f32) / (cap_h.max(1) as f32);
+        let pad = OCR_BORDER_PAD as f32;
+        let check_en = source_lang.trim().is_empty()
+            || source_lang.eq_ignore_ascii_case("en")
+            || source_lang.eq_ignore_ascii_case("auto");
+        let mut out = Vec::with_capacity(count as usize);
+
+        for i in 0..count {
+            let Ok(line) = lines_vec.GetAt(i) else {
+                continue;
+            };
+            let Ok(words) = line.Words() else {
+                continue;
+            };
+            let wcount = words.Size().unwrap_or(0);
+            if wcount == 0 {
+                continue;
+            }
+
+            let mut kept_words: Vec<String> = Vec::with_capacity(wcount as usize);
+            let mut min_x = f32::MAX;
+            let mut min_y = f32::MAX;
+            let mut max_x = f32::MIN;
+            let mut max_y = f32::MIN;
+
+            for wi in 0..wcount {
+                let Ok(word) = words.GetAt(wi) else {
+                    continue;
+                };
+                let Ok(wtxt_hs) = word.Text() else {
+                    continue;
+                };
+                let wtxt = wtxt_hs.to_string();
+                let wtrim = wtxt.trim();
+                if wtrim.is_empty() {
+                    continue;
+                }
+                let Ok(r) = word.BoundingRect() else {
+                    continue;
+                };
+                if r.Width <= 0.5 || r.Height <= 0.5 {
+                    continue;
+                }
+
+                // Drop any word box where native Russian/Ukrainian OCR found authentic Cyrillic
+                // (unless it is a verified uniquely-Latin English dictionary word).
+                if !cyr_boxes.is_empty()
+                    && overlaps_cyrillic_box(r.X, r.Y, r.X + r.Width, r.Y + r.Height, &cyr_boxes)
+                {
+                    let keep_as_en = check_en
+                        && crate::translator::is_verified_uniquely_english_word(wtrim);
+                    if !keep_as_en {
+                        continue;
+                    }
+                }
+
+                kept_words.push(wtrim.to_string());
+                min_x = min_x.min(r.X);
+                min_y = min_y.min(r.Y);
+                max_x = max_x.max(r.X + r.Width);
+                max_y = max_y.max(r.Y + r.Height);
+            }
+
+            if kept_words.is_empty() || min_x >= max_x || min_y >= max_y {
+                continue;
+            }
+            let joined = kept_words.join(" ");
+            let rx = ((min_x - pad) * scale_x).round() as i32;
+            let ry = ((min_y - pad) * scale_y).round() as i32;
+            let rx2 = ((max_x - pad) * scale_x).round() as i32;
+            let ry2 = ((max_y - pad) * scale_y).round() as i32;
+
+            let clamped_x = rx.clamp(0, (orig_w - 1).max(0));
+            let clamped_y = ry.clamp(0, (orig_h - 1).max(0));
+            let clamped_w = (rx2 - clamped_x).clamp(4, (orig_w - clamped_x).max(4));
+            let clamped_h = (ry2 - clamped_y).clamp(4, (orig_h - clamped_y).max(4));
+
+            out.push(OcrPositionedLine {
+                text: joined,
+                x: clamped_x,
+                y: clamped_y,
+                w: clamped_w,
+                h: clamped_h,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn recognize_bgra_positioned_lines(
+        pixels: &[u8],
+        cap_w: i32,
+        cap_h: i32,
+        orig_w: i32,
+        orig_h: i32,
+        source_lang: &str,
+    ) -> Result<(Vec<OcrPositionedLine>, String), String> {
+        let _com = ComGuard::init()?;
+        let (engine, used_tag) = resolve_single_fast_engine(source_lang)?;
+        let cyr_guards = resolve_cyrillic_guard_engines(&used_tag);
+        let bg_luma = estimate_bg_luma(pixels, cap_w, cap_h);
+        let (padded, pad_w, pad_h) = pad_bgra_border(pixels, cap_w, cap_h, OCR_BORDER_PAD)?;
+        let bitmap = software_bitmap_from_bgra(&padded, pad_w, pad_h)?;
+
+        let mut lines = extract_positioned_lines(
+            &engine,
+            &cyr_guards,
+            &bitmap,
+            cap_w,
+            cap_h,
+            orig_w,
+            orig_h,
+            source_lang,
+        )?;
+        if lines.is_empty() && bg_luma < DARK_BG_LUMA_THRESHOLD {
+            let inverted = invert_bgra_rgb(&padded);
+            if let Ok(inv_bmp) = software_bitmap_from_bgra(&inverted, pad_w, pad_h) {
+                if let Ok(inv_lines) = extract_positioned_lines(
+                    &engine,
+                    &cyr_guards,
+                    &inv_bmp,
+                    cap_w,
+                    cap_h,
+                    orig_w,
+                    orig_h,
+                    source_lang,
+                ) {
+                    if !inv_lines.is_empty() {
+                        lines = inv_lines;
+                    }
+                }
+            }
+        }
+        Ok((lines, used_tag))
+    }
 }
 
 #[cfg(not(windows))]
@@ -1160,6 +1651,44 @@ mod win_ocr {
     ) -> Result<OcrResultPayload, String> {
         Err("Screen OCR is supported only on Windows".to_string())
     }
+    pub fn capture_monitor_for_ar_ocr(
+        _x: i32,
+        _y: i32,
+        _w: i32,
+        _h: i32,
+    ) -> Result<(Vec<u8>, i32, i32), String> {
+        Err("Screen OCR is supported only on Windows".to_string())
+    }
+    pub fn recognize_bgra_positioned_lines(
+        _pixels: &[u8],
+        _cap_w: i32,
+        _cap_h: i32,
+        _orig_w: i32,
+        _orig_h: i32,
+        _source_lang: &str,
+    ) -> Result<(Vec<super::OcrPositionedLine>, String), String> {
+        Err("Screen OCR is supported only on Windows".to_string())
+    }
+}
+
+pub(crate) fn capture_monitor_for_ar_ocr(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<(Vec<u8>, i32, i32), String> {
+    win_ocr::capture_monitor_for_ar_ocr(x, y, w, h)
+}
+
+pub(crate) fn recognize_bgra_positioned_lines(
+    pixels: &[u8],
+    cap_w: i32,
+    cap_h: i32,
+    orig_w: i32,
+    orig_h: i32,
+    source_lang: &str,
+) -> Result<(Vec<OcrPositionedLine>, String), String> {
+    win_ocr::recognize_bgra_positioned_lines(pixels, cap_w, cap_h, orig_w, orig_h, source_lang)
 }
 
 pub(crate) fn get_cursor_monitor_physical_bounds() -> Result<(i32, i32, i32, i32), String> {
@@ -1325,6 +1854,87 @@ pub async fn complete_screen_ocr(
         crate::island::push_ocr_toast(&app, false, String::new());
     }
     Ok(res)
+}
+
+#[tauri::command]
+pub async fn complete_screen_ocr_translate(
+    app: tauri::AppHandle,
+    overlay_state: tauri::State<'_, OcrOverlayState>,
+    clipboard_state: tauri::State<'_, crate::clipboard::ClipboardState>,
+    norm_x: f64,
+    norm_y: f64,
+    norm_w: f64,
+    norm_h: f64,
+    lang: Option<String>,
+) -> Result<OcrResultPayload, String> {
+    hide_ocr_overlay(&app);
+
+    let bounds = overlay_state
+        .0
+        .lock()
+        .map(|g| *g)
+        .map_err(|_| "OcrOverlayState lock poisoned".to_string())?;
+    let (x, y, w, h) = norm_rect_to_physical(
+        bounds.origin_x,
+        bounds.origin_y,
+        bounds.width,
+        bounds.height,
+        norm_x,
+        norm_y,
+        norm_w,
+        norm_h,
+    )?;
+
+    let preferred_src = lang.filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("auto"));
+    let fallback_src = app
+        .try_state::<crate::settings::SettingsState>()
+        .map(|s| s.translator_settings().source_lang)
+        .unwrap_or_else(|| "en".to_string());
+    let ocr_lang = preferred_src.or_else(|| {
+        if fallback_src == "auto" {
+            None
+        } else {
+            Some(fallback_src)
+        }
+    });
+
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(std::time::Duration::from_millis(55));
+        win_ocr::recognize_screen_region(x, y, w, h, ocr_lang.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if res.text.trim().is_empty() {
+        crate::island::push_ocr_toast(&app, false, String::new());
+        return Ok(res);
+    }
+
+    let joined = crate::translator::collapse_region_lines_for_translation(&res.text);
+    match crate::translator::translate_single_region_text(&app, &joined, &res.language).await {
+        Ok((translated, badge)) => {
+            let _ = crate::clipboard::store_and_write_text_to_clipboard(
+                &app,
+                &clipboard_state,
+                &translated,
+            );
+            crate::island::push_translate_toast(&app, true, badge, translated.clone());
+            Ok(OcrResultPayload {
+                text: translated,
+                language: res.language,
+                lines_count: res.lines_count,
+            })
+        }
+        Err(err_msg) => {
+            let _ = crate::clipboard::store_and_write_text_to_clipboard(
+                &app,
+                &clipboard_state,
+                &res.text,
+            );
+            crate::island::push_translate_toast(&app, false, String::new(), err_msg);
+            Ok(res)
+        }
+    }
 }
 
 #[tauri::command]

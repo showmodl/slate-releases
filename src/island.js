@@ -948,13 +948,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (isOcrToast) {
       const ok = kind === 'ocr_ok' || kind === 'ocr_note_saved';
       capsule.classList.add(ok ? 'island-toast-ocr-ok' : 'island-toast-ocr-empty');
-      badge = 'OCR';
-      title =
-        kind === 'ocr_note_saved'
-          ? t('ocr.toastSavedToNote')
-          : ok
-            ? t('ocr.toastCopied')
-            : t('ocr.toastEmpty');
+      if (item.id === 'translate-result') {
+        badge = String(item.title || '').trim() || t('translator.toastBadge');
+        title = ok
+          ? t('translator.toastCopied')
+          : String(item.subtitle || '').trim() || t('ocr.toastEmpty');
+        if (!ok) subtitle = '';
+      } else {
+        badge = 'OCR';
+        title =
+          kind === 'ocr_note_saved'
+            ? t('ocr.toastSavedToNote')
+            : ok
+              ? t('ocr.toastCopied')
+              : t('ocr.toastEmpty');
+      }
     } else if (isKeepAwakeToast) {
       capsule.classList.add('island-toast-keep-awake');
       badge = t('keepAwake.toastBadge');

@@ -453,6 +453,14 @@ const ICON_PATHS = {
     '<path d="M12 17v5"/>',
     '<path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   ],
+  translate: [
+    '<path d="m5 8 6 6"/>',
+    '<path d="m4 14 6-6 2-3"/>',
+    '<path d="M2 5h12"/>',
+    '<path d="M7 2h1"/>',
+    '<path d="m22 22-5-10-5 10"/>',
+    '<path d="M14 18h6"/>',
+  ],
   pinFilled: [
     '<path d="M12 17v5"/>',
     '<path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" fill="currentColor" fill-opacity="0.28"/>',
@@ -940,6 +948,7 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   let isSnippetsView = false;
   let editingSnippetId = null;
   let paletteHotkeys = {
+    screenTranslate: 'Alt + T',
     screenOcr: 'Alt + Shift + T',
     screenPin: 'Alt + Shift + P',
     colorPicker: 'Alt + Shift + C',
@@ -959,6 +968,8 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
   const applyHotkeySettingsObj = (hk) => {
     if (!hk || typeof hk !== 'object') return;
     paletteHotkeys = {
+      screenTranslate:
+        typeof hk.screenTranslate === 'string' ? formatHotkeyLabel(hk.screenTranslate) : 'Alt + T',
       screenOcr: typeof hk.screenOcr === 'string' ? formatHotkeyLabel(hk.screenOcr) : 'Alt + Shift + T',
       screenPin: typeof hk.screenPin === 'string' ? formatHotkeyLabel(hk.screenPin) : 'Alt + Shift + P',
       colorPicker: typeof hk.colorPicker === 'string' ? formatHotkeyLabel(hk.colorPicker) : 'Alt + Shift + C',
@@ -1328,6 +1339,16 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         keywords: 'configure widgets space modules layout edit \u043d\u0430\u0441\u0442\u0440\u043e\u0438\u0442\u044c \u0432\u0438\u0434\u0436\u0435\u0442\u044b \u043f\u0440\u043e\u0441\u0442\u0440\u0430\u043d\u0441\u0442\u0432\u0430 \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u0442\u0438 \u0432\u0456\u0434\u0436\u0435\u0442\u0438',
         kind: 'main-action',
         actionType: 'configure-space-widgets',
+      },
+      {
+        id: 'slate:screen-translate',
+        category: 'slate',
+        icon: 'translate',
+        title: t('palette.actionScreenTranslate'),
+        subtitle: paletteHotkeys.screenTranslate,
+        keywords:
+          'translate screen game overlay ocr subtitle english russian ukrainian \u043f\u0435\u0440\u0435\u0432\u043e\u0434 \u043f\u0435\u0440\u0435\u0432\u0435\u0441\u0442\u0438 \u044d\u043a\u0440\u0430\u043d \u0438\u0433\u0440\u0430 \u043f\u0435\u0440\u0435\u043a\u043b\u0430\u0434 \u043f\u0435\u0440\u0435\u043a\u043b\u0430\u0441\u0442\u0438 \u0435\u043a\u0440\u0430\u043d',
+        kind: 'screen-translate',
       },
       {
         id: 'slate:screen-ocr',
@@ -2313,6 +2334,12 @@ export function createCommandPaletteView({ container, shellEl, invoke, emit, onC
         setStatus(t('palette.calc.copied'), 1200);
         await new Promise((r) => setTimeout(r, 140));
         await onClose(true);
+        return;
+      }
+
+      if (item.kind === 'screen-translate') {
+        await onClose(false);
+        invoke('trigger_screen_translate').catch(() => {});
         return;
       }
 

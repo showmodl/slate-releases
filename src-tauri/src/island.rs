@@ -1090,6 +1090,82 @@ pub fn push_ocr_toast(app: &tauri::AppHandle, found: bool, full_text: String) {
     let _ = push_notification_internal(app, payload);
 }
 
+pub fn push_translate_toast(
+    app: &tauri::AppHandle,
+    ok: bool,
+    badge_title: String,
+    full_text: String,
+) {
+    if !ok {
+        let payload = IslandNotificationPayload {
+            id: "translate-result".to_string(),
+            kind: "ocr_empty".to_string(),
+            title: badge_title,
+            subtitle: full_text,
+            urgency: "warn".to_string(),
+            duration_ms: 3400,
+            sound: "normal".to_string(),
+            interactive: false,
+            actions: Vec::new(),
+            ocr_text: None,
+            detected_url: None,
+            accent_color: None,
+        };
+        let _ = push_notification_internal(app, payload);
+        return;
+    }
+
+    let bounded_text = truncate_utf8_bytes(full_text.trim(), 16 * 1024);
+    let detected_url = crate::ocr::extract_first_url(&bounded_text);
+    if let Ok(mut slot) = ocr_context_slot().lock() {
+        *slot = Some(OcrToastContext {
+            text: bounded_text.clone(),
+            detected_url: detected_url.clone(),
+        });
+    }
+
+    let compact = bounded_text
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ");
+    let subtitle = if compact.chars().count() > 160 {
+        let mut s: String = compact.chars().take(159).collect();
+        s.push('…');
+        s
+    } else {
+        compact
+    };
+
+    let actions = vec![
+        IslandNotificationAction {
+            id: "ocr_to_note".to_string(),
+            label: "To Notepad".to_string(),
+            primary: true,
+        },
+        IslandNotificationAction {
+            id: "ocr_to_ai".to_string(),
+            label: "To AI Panel".to_string(),
+            primary: false,
+        },
+    ];
+
+    let payload = IslandNotificationPayload {
+        id: "translate-result".to_string(),
+        kind: "ocr_ok".to_string(),
+        title: badge_title,
+        subtitle,
+        urgency: "calm".to_string(),
+        duration_ms: 7500,
+        sound: "normal".to_string(),
+        interactive: true,
+        actions,
+        ocr_text: Some(bounded_text),
+        detected_url,
+        accent_color: None,
+    };
+    let _ = push_notification_internal(app, payload);
+}
+
 #[tauri::command]
 pub fn push_pomodoro_toast(
     app: tauri::AppHandle,

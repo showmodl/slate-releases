@@ -9,6 +9,9 @@
       --ocr-accent: #38bdf8;
       color-scheme: dark;
     }
+    body.is-translate-mode {
+      --ocr-accent: #818cf8;
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100vw;
@@ -113,6 +116,32 @@
     .ocr-lang-select[hidden] {
       display: none;
     }
+    .ocr-mode-group {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      gap: 2px;
+    }
+    .ocr-mode-btn {
+      height: 22px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: rgba(241, 245, 249, 0.72);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .ocr-mode-btn.is-active {
+      background: var(--ocr-accent);
+      color: #090d16;
+    }
   </style>
   <script type="module" src="ocr-overlay.js" defer></script>
 </head>
@@ -132,6 +161,10 @@
         </svg>
       </span>
       <span id="ocr-hint" class="ocr-hud-hint" data-i18n="ocr.overlayHint">Select a text area · Esc to cancel</span>
+      <div id="ocr-mode-group" class="ocr-mode-group" role="group">
+        <button type="button" id="ocr-mode-copy" class="ocr-mode-btn is-active" data-mode="copy" data-i18n="ocr.modeCopy">Copy</button>
+        <button type="button" id="ocr-mode-translate" class="ocr-mode-btn" data-mode="translate" data-i18n="ocr.modeTranslate">Translate</button>
+      </div>
       <select id="ocr-lang-select" class="ocr-lang-select" hidden></select>
     </div>
   </div>
